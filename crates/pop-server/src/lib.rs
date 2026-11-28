@@ -448,7 +448,7 @@ pub fn routes() -> Vec<Route> {
             handler: get(prints::everyone),
         },
         // What a slicer asks first, with a key, to test the connection
-        // (OctoPrint's; #37). The one route a key reaches so far.
+        // (OctoPrint's; #37).
         Route {
             method: Method::GET,
             path: "/api/version",
@@ -467,6 +467,41 @@ pub fn routes() -> Vec<Route> {
             need: Need::Key,
             reach: Reach::Anywhere,
             handler: post(slicer_upload::upload).layer(axum::extract::DefaultBodyLimit::disable()),
+        },
+        // What Cura's OctoPrint plugin reads besides (#37; slicer_upload):
+        // its key check, and the printer and job it polls, read-only.
+        Route {
+            method: Method::GET,
+            path: "/api/settings",
+            effect: Effect::Read,
+            need: Need::Key,
+            reach: Reach::Anywhere,
+            handler: get(slicer_upload::settings),
+        },
+        Route {
+            method: Method::GET,
+            path: "/api/printer",
+            effect: Effect::Read,
+            need: Need::Key,
+            reach: Reach::Anywhere,
+            handler: get(slicer_upload::printer),
+        },
+        Route {
+            method: Method::GET,
+            path: "/api/job",
+            effect: Effect::Read,
+            need: Need::Key,
+            reach: Reach::Anywhere,
+            handler: get(slicer_upload::job),
+        },
+        // And its select, after a queued upload: taken, and nothing done.
+        Route {
+            method: Method::POST,
+            path: "/api/files/local/{id}",
+            effect: Effect::Read,
+            need: Need::Key,
+            reach: Reach::Anywhere,
+            handler: post(slicer_upload::select),
         },
         Route {
             method: Method::GET,

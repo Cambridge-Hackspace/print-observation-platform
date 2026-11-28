@@ -441,6 +441,12 @@ pub fn client_address(
     Some(canonical(client))
 }
 
+/// Whether `peer` is one of `[access].trusted_proxies`, whose word on a
+/// request (how it was forwarded) may be taken.
+pub fn is_trusted_proxy(access: &Access, peer: Option<IpAddr>) -> bool {
+    peer.is_some_and(|p| within(&access.trusted_proxies, canonical(p)))
+}
+
 /// The addresses a forwarding header names, oldest first, or None if the
 /// request carries no forwarding header. A header present but unreadable is
 /// an empty chain, which no request passes as local.

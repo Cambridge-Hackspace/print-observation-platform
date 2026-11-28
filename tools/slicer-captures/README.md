@@ -1,8 +1,8 @@
 # Slicer captures
 
-What PrusaSlicer, SuperSlicer and OrcaSlicer send to an OctoPrint, recorded
-byte for byte, for `crates/pop-server/tests/slicer_uploads.rs` (#37). The
-recordings are in `crates/pop-server/tests/fixtures/slicer-uploads/`.
+What PrusaSlicer, SuperSlicer, OrcaSlicer and Cura send to an OctoPrint,
+recorded byte for byte, for `crates/pop-server/tests/slicer_uploads.rs`
+(#37). The recordings are in `crates/pop-server/tests/fixtures/slicer-uploads/`.
 
 The slicers upload only from their windows, so the requests were not taken
 from the running programs. Each was sent instead by `replay.c`, which makes
@@ -46,3 +46,32 @@ U=http://127.0.0.1:18765
 ```
 
 and so on for each slicer, as the test file names them.
+
+## Cura
+
+Cura reaches an OctoPrint through a third-party plugin, fieldOfView's
+OctoPrint Connection (v3.7.3, in Cura 5.14.0). It runs only inside Cura, so
+`cura_qt.py` makes the Qt calls its code makes, in its order: the add-printer
+dialog's key check (`GET /api/settings`), the printer and job it polls, the
+upload as "Queue job" sends it (a `path` part, then the file), and its
+`{"command": "select"}` to the end point it cuts from the upload's
+`Location`. The module's docstring names the source each comes from.
+
+`record.py` answers the upload with an absolute `Location`, as OctoPrint
+does: Qt drops one without a scheme, which is how POP's first answer was
+found wanting.
+
+These were made on 2026-11-28 with Ubuntu 26.04's PyQt6 and Qt 6.10.2. Cura
+bundles its own Qt, so its headers may differ in small ways; the parts,
+their headers and the file are the plugin's.
+
+```sh
+apt-get install python3-pyqt6
+python3 record.py 18765 caps &
+QT_QPA_PLATFORM=offscreen python3 cura_qt.py http://127.0.0.1:18765 \
+  CAPTURED-KEY cura-ender3.gcode CE3_box.gcode
+```
+
+The requests land in `caps/` in order, as `cura-settings.http`,
+`cura-printer.http`, `cura-job.http`, `cura-upload.http` and
+`cura-select.http`.

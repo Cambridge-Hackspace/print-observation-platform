@@ -1,0 +1,11 @@
+POST /api/files/local/CAPTURED-ID HTTP/1.1
+Host: 127.0.0.1:18765
+X-Api-Key: CAPTURED-KEY
+User-Agent: cura/5.14.0 OctoPrintPlugin/3.7.3
+Content-Type: application/json
+Content-Length: 21
+Connection: Keep-Alive
+Accept-Encoding: zstd, br, gzip, deflate
+Accept-Language: en,*
+
+{"command": "select"}

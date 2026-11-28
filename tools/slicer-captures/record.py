@@ -34,10 +34,16 @@ while True:
     n += 1
     name = f"{n:02d}-{method}-{path.strip('/').replace('/', '_')}.http"
     open(os.path.join(out, name), "wb").write(head + b"\r\n\r\n" + body)
+    extra = ""
     if method == "GET":
         reply, code = VERSION, "200 OK"
-    else:
+    elif path == "/api/files/local":
         reply, code = {"done": True, "files": {"local": {"name": "x", "origin": "local"}}}, "201 Created"
-    b = json.dumps(reply).encode()
-    c.sendall(f"HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {len(b)}\r\nConnection: close\r\n\r\n".encode() + b)
+        # Where Cura's plugin sends its select next; absolute, as OctoPrint
+        # answers, since Qt drops a Location with no scheme.
+        extra = f"Location: http://127.0.0.1:{port}/api/files/local/CAPTURED-ID\r\n"
+    else:
+        reply, code = None, "204 No Content"
+    b = b"" if reply is None else json.dumps(reply).encode()
+    c.sendall(f"HTTP/1.1 {code}\r\n{extra}Content-Type: application/json\r\nContent-Length: {len(b)}\r\nConnection: close\r\n\r\n".encode() + b)
     c.close()

@@ -176,11 +176,12 @@ factor for admins online is #175 (gap 18).
   `SameSite=Lax` and no CORS, that is POP's defence against cross-site
   request forgery.
   `crates/pop-server/tests/users.rs::a_request_that_changes_something_must_be_json`.
-  The one exception is the slicer's upload (`POST /api/files/local`, #37),
-  a form, as slicers send it. It answers only a personal API key in
-  `X-Api-Key`, a header another site's form cannot set, and a member's
-  cookie does not stand in for the key; no other route a cookie reaches
-  takes a form.
+  The one exception is what slicers write with a key (#37): the upload
+  (`POST /api/files/local`), a form, as slicers send it, and Cura's select
+  after it (`POST /api/files/local/{id}`), which changes nothing. They
+  answer only a personal API key in `X-Api-Key`, a header another site's
+  form cannot set, and a member's cookie does not stand in for the key; no
+  other route a cookie reaches takes a form.
   `crates/pop-server/tests/slicer_uploads.rs::without_its_key_an_upload_stores_nothing`,
   `crates/pop-server/tests/slicer_uploads.rs::only_a_key_route_takes_a_form`.
 
@@ -282,8 +283,9 @@ docs/integrations/training.md.
   else (`pop_…`).
   `crates/pop-server/tests/api_keys.rs::a_key_is_shown_once_and_kept_only_as_a_hash`,
   `web/src/lib/phone/Keys.test.ts`, `web/src/lib/feedback/redact.test.ts`.
-- Good only on routes marked for keys (`Need::Key`: so far the slicer's
-  connection test). On every other route, a request carrying a live
+- Good only on routes marked for keys (`Need::Key`: what a slicer reads
+  and sends as OctoPrint's, #37: the connection test, the upload, and
+  what Cura's plugin reads besides, none of which reaches a printer). On every other route, a request carrying a live
   admin's key is answered exactly as the same request without it, inside
   the space and outside: a key reaches nothing local-only, controls no
   printer, changes no setting, and a session does not stand in for one.
