@@ -7,10 +7,15 @@
 //! recorded byte for byte (tools/slicer-captures/README.md). Here each is
 //! replayed as it was recorded, its captured key swapped for a live one.
 //!
+//! Cura's are from its OctoPrint plugin's Qt calls, made through Ubuntu's
+//! PyQt6 by tools/slicer-captures/cura_qt.py: its key check, the printer and
+//! job it polls, its upload, and its select after it.
+//!
 //! What this does not prove: the bytes of each slicer's own build of libcurl
-//! (they bundle their own; these came from libcurl 8.18.0), and Cura, whose
-//! OctoPrint support is a third-party plugin that wants more of OctoPrint
-//! than an upload (see the PR for #37).
+//! (they bundle their own; these came from libcurl 8.18.0), or of the Qt Cura
+//! bundles; and that Cura's plugin, which runs only inside Cura, reads POP's
+//! answers as its source (v3.7.3) reads them. The answers are checked here
+//! against what that source reads, not by the plugin itself.
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -135,7 +140,10 @@ fn parse(raw: &[u8]) -> Recorded {
 
 struct Res {
     code: StatusCode,
+    headers: axum::http::HeaderMap,
+    /// The body as JSON, or Null when it is not.
     body: Value,
+    text: String,
 }
 
 impl Pop {
@@ -158,8 +166,21 @@ impl Pop {
     /// Replay `raw` as it was recorded, with `key` in place of the one
     /// captured (None: with no key at all), and `extra` headers added.
     async fn replay(&self, raw: &[u8], key: Option<&str>, extra: &[(&str, &str)]) -> Res {
+        self.replay_to(raw, None, key, extra).await
+    }
+
+    /// As `replay`, sent to `uri` in place of the one recorded, if given.
+    async fn replay_to(
+        &self,
+        raw: &[u8],
+        uri: Option<&str>,
+        key: Option<&str>,
+        extra: &[(&str, &str)],
+    ) -> Res {
         let r = parse(raw);
-        let mut req = Request::builder().method(r.method).uri(&r.uri);
+        let mut req = Request::builder()
+            .method(r.method)
+            .uri(uri.unwrap_or(&r.uri));
         let mut had_key = false;
         for (k, v) in &r.headers {
             if k.eq_ignore_ascii_case("x-api-key") {
@@ -181,10 +202,13 @@ impl Pop {
             .insert(ConnectInfo(REMOTE.parse::<SocketAddr>().unwrap()));
         let res = self.app.clone().oneshot(req).await.unwrap();
         let code = res.status();
+        let headers = res.headers().clone();
         let b = res.into_body().collect().await.unwrap().to_bytes();
         Res {
             code,
+            headers,
             body: serde_json::from_slice(&b).unwrap_or(Value::Null),
+            text: String::from_utf8_lossy(&b).into_owned(),
         }
     }
 
@@ -430,14 +454,13 @@ async fn a_full_member_is_told_why_in_the_slicer() {
     );
     let r = pop.replay(&raw, Some(&pop.key), &[]).await;
     assert_eq!(r.code, StatusCode::CONFLICT);
-    // The slicers show the body's text in their error.
-    assert!(
-        r.body["error"]
-            .as_str()
-            .unwrap()
-            .contains("at most 1 prints"),
-        "{}",
-        r.body
+    // The slicers show the body in their error, and Cura's plugin only a
+    // text/plain one: so the reason is the body, as text.
+    assert!(r.text.contains("at most 1 prints"), "{}", r.text);
+    assert!(!r.text.starts_with('{'), "{}", r.text);
+    assert_eq!(
+        r.headers[header::CONTENT_TYPE].to_str().unwrap(),
+        "text/plain; charset=utf-8"
     );
     assert_eq!(pop.arriving(), Vec::<PathBuf>::new());
 }
@@ -480,7 +503,16 @@ async fn only_a_key_route_takes_a_form() {
     for r in pop_server::routes() {
         let writes = matches!(r.method, Method::POST | Method::PUT | Method::PATCH);
         if writes && r.need == pop_server::access::Need::Key {
-            assert_eq!((r.method.as_str(), r.path), ("POST", "/api/files/local"));
+            assert!(
+                [
+                    ("POST", "/api/files/local"),
+                    ("POST", "/api/files/local/{id}"),
+                ]
+                .contains(&(r.method.as_str(), r.path)),
+                "{} {}",
+                r.method,
+                r.path
+            );
         }
     }
     let pop = pop().await;
@@ -593,4 +625,206 @@ async fn a_form_is_bounded_in_its_fields() {
     );
     assert_eq!(pop.prints().await.len(), 2);
     assert_eq!(pop.arriving(), Vec::<PathBuf>::new());
+}
+
+// ---- Cura ---------------------------------------------------------------------------
+
+/// Where Cura's plugin sends its select: the end point it cuts from the
+/// Location after "api/", under the address it was given for the tower.
+fn end_point(location: &str) -> String {
+    format!("/api/{}", location.split_once("api/").unwrap().1)
+}
+
+/// What Cura's OctoPrint plugin (v3.7.3) needs of each answer, from its
+/// source, before it offers an upload.
+#[tokio::test]
+async fn curas_plugin_takes_the_key_and_connects() {
+    let pop = pop().await;
+    // Adding the printer: the key is good only on a 200 from settings
+    // (DiscoverOctoPrintAction.py), and bad on a 401.
+    let r = pop
+        .replay(&capture("cura-settings.http"), Some(&pop.key), &[])
+        .await;
+    assert_eq!(r.code, StatusCode::OK, "{}", r.text);
+    assert!(r.body.is_object(), "{}", r.text);
+    // It reads features from it; POP claims none.
+    for claim in ["feature", "webcam", "plugins"] {
+        assert!(r.body.get(claim).is_none(), "{claim}: {}", r.text);
+    }
+    // Connected: on a 200 or a 409 from the printer. A 409 is "offline".
+    let r = pop
+        .replay(&capture("cura-printer.http"), Some(&pop.key), &[])
+        .await;
+    assert_eq!(r.code, StatusCode::CONFLICT, "{}", r.text);
+    // The job: it reads job.file.name and every field of progress, and
+    // fails without them; the state "Offline".
+    let r = pop
+        .replay(&capture("cura-job.http"), Some(&pop.key), &[])
+        .await;
+    assert_eq!(r.code, StatusCode::OK, "{}", r.text);
+    assert!(r.body["job"]["file"].get("name").is_some(), "{}", r.text);
+    for f in ["printTime", "completion", "printTimeLeft"] {
+        assert!(r.body["progress"].get(f).is_some(), "{f}: {}", r.text);
+    }
+    assert_eq!(r.body["state"], "Offline");
+
+    for c in ["cura-settings.http", "cura-printer.http", "cura-job.http"] {
+        for key in [None, Some("pop_not-a-key")] {
+            let r = pop.replay(&capture(c), key, &[]).await;
+            assert_eq!(r.code, StatusCode::UNAUTHORIZED, "{c} {key:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn curas_queued_upload_is_stored_and_its_select_changes_nothing() {
+    let pop = pop().await;
+    let r = pop
+        .replay(&capture("cura-upload.http"), Some(&pop.key), &[])
+        .await;
+    assert_eq!(r.code, StatusCode::CREATED, "{}", r.text);
+    let mine = pop.prints().await;
+    assert_eq!(mine.len(), 1);
+    let p = &mine[0];
+    let id = p["id"].as_str().unwrap();
+    assert_eq!(p["filename"], "CE3_box.gcode");
+    assert_eq!(p["owner"]["id"], pop.grace_id);
+    assert_eq!(pop.print_file(id), gcode_fixture("cura-ender3.gcode"));
+    // Absolute, as the client reached POP (the recorded Host): Qt drops a
+    // Location with no scheme.
+    let location = r.headers[header::LOCATION].to_str().unwrap();
+    assert_eq!(
+        location,
+        format!("http://127.0.0.1:18765/api/files/local/{id}")
+    );
+    let location = end_point(location);
+
+    let audit = |db: SqlitePool| async move {
+        sqlx::query_as::<_, (String, String)>("SELECT kind, summary FROM audit ORDER BY id")
+            .fetch_all(&db)
+            .await
+            .unwrap()
+    };
+    let before = audit(pop.db.clone()).await;
+    let r = pop
+        .replay_to(
+            &capture("cura-select.http"),
+            Some(&location),
+            Some(&pop.key),
+            &[],
+        )
+        .await;
+    assert_eq!(r.code, StatusCode::NO_CONTENT, "{}", r.text);
+    // Taken, and nothing done: the print waits as it did, and nothing is
+    // recorded.
+    assert_eq!(pop.prints().await, mine);
+    assert_eq!(audit(pop.db.clone()).await, before);
+}
+
+#[tokio::test]
+async fn curas_select_reaches_only_its_owners_waiting_print() {
+    let pop = pop().await;
+    let up = pop
+        .replay(&capture("cura-upload.http"), Some(&pop.key), &[])
+        .await;
+    assert_eq!(up.code, StatusCode::CREATED, "{}", up.text);
+    let location = end_point(up.headers[header::LOCATION].to_str().unwrap());
+    let select = capture("cura-select.http");
+    let send = |uri: String, key: Option<String>, body: Option<&'static str>| {
+        let pop = &pop;
+        let select = &select;
+        async move {
+            let mut raw = select.clone();
+            if let Some(b) = body {
+                let rec = parse(&raw);
+                let at = raw.len() - rec.body.len();
+                raw.truncate(at);
+                // Content-Length is the recorded body's; keep it right.
+                let head = String::from_utf8(raw).unwrap().replace(
+                    &format!("Content-Length: {}", rec.body.len()),
+                    &format!("Content-Length: {}", b.len()),
+                );
+                raw = head.into_bytes();
+                raw.extend_from_slice(b.as_bytes());
+            }
+            pop.replay_to(&raw, Some(&uri), key.as_deref(), &[]).await
+        }
+    };
+    let key = Some(pop.key.clone());
+    assert_eq!(
+        send(location.clone(), key.clone(), None).await.code,
+        StatusCode::NO_CONTENT
+    );
+
+    // To start it is refused, and says where it starts.
+    let r = send(
+        location.clone(),
+        key.clone(),
+        Some(r#"{"command": "select", "print": true}"#),
+    )
+    .await;
+    assert_eq!(r.code, StatusCode::CONFLICT, "{}", r.text);
+    assert!(r.text.contains("tap in at the tower"), "{}", r.text);
+    // A command POP has no use for.
+    let r = send(
+        location.clone(),
+        key.clone(),
+        Some(r#"{"command": "slice"}"#),
+    )
+    .await;
+    assert_eq!(r.code, StatusCode::BAD_REQUEST, "{}", r.text);
+    // No such print.
+    let r = send(
+        "/api/files/local/0123456789abcdef0123456789abcdef".into(),
+        key.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(r.code, StatusCode::NOT_FOUND, "{}", r.text);
+    // Without the key, or with another member's.
+    assert_eq!(
+        send(location.clone(), None, None).await.code,
+        StatusCode::UNAUTHORIZED
+    );
+    let u = users::create(
+        &pop.db,
+        NewAccount {
+            username: "linus",
+            name: "linus",
+            role: Role::Admin,
+            password: "a long enough password",
+        },
+        &Actor::command_line(),
+    )
+    .await
+    .unwrap();
+    let t = users::start_session(&pop.db, &u, false).await.unwrap();
+    let mut req = Request::post("/api/keys")
+        .header(header::COOKIE, format!("pop_session={t}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"name": "Cura"}).to_string()))
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo(REMOTE.parse::<SocketAddr>().unwrap()));
+    let res = pop.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let b = res.into_body().collect().await.unwrap().to_bytes();
+    let theirs = serde_json::from_slice::<Value>(&b).unwrap()["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let r = send(location.clone(), Some(theirs), None).await;
+    assert_eq!(
+        r.code,
+        StatusCode::NOT_FOUND,
+        "an admin's key too: {}",
+        r.text
+    );
+    // Once it has expired.
+    sqlx::query("UPDATE prints SET expired_at = 1")
+        .execute(&pop.db)
+        .await
+        .unwrap();
+    let r = send(location, key, None).await;
+    assert_eq!(r.code, StatusCode::NOT_FOUND, "{}", r.text);
 }
