@@ -131,7 +131,19 @@ fn factory(
         Connection::PrusaLink { url } => Some(Arc::new(move || {
             Box::new(PrusaLink::new(url.clone(), login.clone())) as Box<dyn Driver>
         })),
-        Connection::UsbSerial { .. } => None,
+        // On the kiosk box's USB port (#34): POP is its print host.
+        Connection::UsbSerial { device } => match pop_printers::marlin::device_and_baud(&device) {
+            Ok((path, baud)) => Some(Arc::new(move || {
+                Box::new(pop_printers::marlin::UsbSerial::new(
+                    device.clone(),
+                    pop_printers::marlin::serial(path.clone(), baud),
+                )) as Box<dyn Driver>
+            })),
+            Err(e) => {
+                tracing::error!("{e}");
+                None
+            }
+        },
     }
 }
 

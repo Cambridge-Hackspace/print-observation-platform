@@ -255,6 +255,7 @@ async fn an_address_that_cannot_be_used_names_the_field_and_why() {
         ("octoprint", "gopher://host", "use http:// or https://"),
         ("bambu", "http://192.168.1.50", "IP address or name alone"),
         ("usb_serial", "ttyACM0", "/dev/ttyACM0"),
+        ("usb_serial", "/dev/ttyUSB0@fast", "/dev/ttyUSB0@250000"),
     ] {
         let p = problems(&with(
             voron,

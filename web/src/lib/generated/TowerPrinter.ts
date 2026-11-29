@@ -17,7 +17,7 @@ id: string, name: string,
 state: PrinterState, 
 /**
  * Whether POP has a driver for how this printer connects. When it has
- * not (USB, so far), the printer is listed but
+ * not (a Bambu printer whose access code POP lacks), the printer is listed but
  * always reads offline.
  */
 watched: boolean, 
