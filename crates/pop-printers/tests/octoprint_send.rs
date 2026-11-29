@@ -17,6 +17,7 @@ fn print(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> PrintFile {
     PrintFile {
         path,
         name: name.into(),
+        plate: 1,
     }
 }
 
@@ -187,6 +188,7 @@ async fn an_octoprint_pop_cannot_reach_is_said_to_be_unreachable_and_a_missing_f
     let gone = PrintFile {
         path: dir.path().join("nowhere"),
         name: "a.gcode".into(),
+        plate: 1,
     };
     let e = send(&fake.url(), None, gone).await.unwrap_err();
     assert!(

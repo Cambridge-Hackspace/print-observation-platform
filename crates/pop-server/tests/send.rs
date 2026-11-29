@@ -1130,3 +1130,79 @@ async fn one_prints_wish_is_not_taken_for_a_later_print_of_the_same_name() {
         "grace's wish went with her print"
     );
 }
+
+/// Point the Voron's sends at a fake Bambu printer (#32).
+fn bambu_sends(pop: &Pop, fake: &pop_printers::fakes::bambu::FakeBambu) {
+    let (host, port, ftps) = (fake.host(), fake.port(), fake.ftps_port());
+    let pins: Arc<dyn pop_printers::bambu::PinStore> =
+        Arc::new(pop_printers::bambu::MemoryPins::default());
+    pop.state.senders.set(
+        &pop.voron,
+        Some(Arc::new(move || {
+            let mut b = pop_printers::bambu::Bambu::new(
+                host.clone(),
+                "01S00C123456789",
+                "12345678",
+                pins.clone(),
+            );
+            b.port = port;
+            b.ftps_port = ftps;
+            Box::new(b) as Box<dyn pop_printers::Driver>
+        })),
+    );
+}
+
+#[tokio::test]
+async fn a_bambu_printer_is_sent_the_3mf_whole_and_starts_the_chosen_plate() {
+    let pop = pop("Ender-3 V2", "").await;
+    let fake = pop_printers::fakes::bambu::FakeBambu::start("01S00C123456789", "12345678").await;
+    bambu_sends(&pop, &fake);
+    let id = pop
+        .store(
+            &pop.grace,
+            "bracket.gcode.3mf",
+            "orcaslicer-ender3v2.gcode.3mf",
+        )
+        .await;
+    let (code, body) = pop.send(&id, &pop.grace, true).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["sent_as"], "bracket.gcode.3mf");
+    assert_eq!(
+        fake.files()["bracket.gcode.3mf"],
+        fixture("orcaslicer-ender3v2.gcode.3mf"),
+        "the archive, whole"
+    );
+    let start = fake
+        .requests()
+        .into_iter()
+        .find(|r| r.pointer("/print/command").and_then(Value::as_str) == Some("project_file"))
+        .unwrap();
+    assert_eq!(start["print"]["param"], "Metadata/plate_1.gcode");
+    assert_eq!(
+        pop.sends().await,
+        [(
+            "grace".into(),
+            "Voron 2.4".into(),
+            "bracket.gcode.3mf".into(),
+            false
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_bambu_printer_is_not_sent_plain_g_code() {
+    let pop = pop("MK4S", "").await;
+    let fake = pop_printers::fakes::bambu::FakeBambu::start("01S00C123456789", "12345678").await;
+    bambu_sends(&pop, &fake);
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let (code, body) = pop.send(&id, &pop.grace, true).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"],
+        "The Voron 2.4 is a Bambu printer, and POP sends it only a sliced .gcode.3mf. Export the plate from Bambu Studio or OrcaSlicer as a .gcode.3mf and send that."
+    );
+    assert!(fake.ftp_commands().is_empty(), "nothing sent");
+    assert_eq!(pop.waiting(&pop.grace).await, ["plate.gcode"]);
+}

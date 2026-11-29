@@ -16,6 +16,7 @@ pub mod errors;
 #[cfg(feature = "fakes")]
 pub mod fakes;
 pub mod fleet;
+pub mod ftps;
 pub mod login;
 pub mod moonraker;
 pub mod octoprint;

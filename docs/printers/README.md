@@ -49,7 +49,7 @@ never staged on it early. In order:
    the print is still waiting, and the printer is as it was.
 
 Klipper printers (Moonraker), printers behind OctoPrint, and Prusa printers
-through PrusaLink are sent prints now; Bambu printers follow (#32). A printer may tidy the
+through PrusaLink, and Bambu printers (#32), are sent prints. A printer may tidy the
 name of a file it is given (OctoPrint turns spaces into underscores): POP
 keeps the name the printer gave it, which is how the tower knows whose print
 a printer is on.

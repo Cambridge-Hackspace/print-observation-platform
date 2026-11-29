@@ -25,6 +25,7 @@ fn print(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> PrintFile {
     PrintFile {
         path,
         name: name.into(),
+        plate: 1,
     }
 }
 
@@ -220,6 +221,7 @@ async fn a_missing_file_asks_nothing_and_an_unreachable_printer_is_said_to_be() 
     let gone = PrintFile {
         path: dir.path().join("nowhere"),
         name: "a.gcode".into(),
+        plate: 1,
     };
     let e = send(&fake.url(), None, gone).await.unwrap_err();
     assert!(
