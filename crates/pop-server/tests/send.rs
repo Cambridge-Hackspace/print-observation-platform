@@ -802,3 +802,74 @@ async fn binary_gcode_goes_only_to_a_printer_that_prints_it() {
         "sent whole, as it was uploaded"
     );
 }
+
+#[tokio::test]
+async fn todays_numbers_count_what_was_sent_what_needed_a_hand_and_its_filament() {
+    let pop = pop("MK4S", "").await;
+    let numbers = |since: i64| {
+        let pop = &pop;
+        async move {
+            let (code, body) = pop
+                .request(
+                    Method::GET,
+                    &format!("/api/admin/numbers?today={since}&week=0"),
+                    &pop.ada,
+                    REMOTE,
+                    None,
+                )
+                .await;
+            assert_eq!(code, StatusCode::OK, "{body}");
+            body
+        }
+    };
+    assert_eq!(
+        numbers(0).await["today"],
+        json!({"started": 0, "needed_hand": 0, "grams": 0.0})
+    );
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    assert_eq!(pop.send(&id, &pop.grace, false).await.0, StatusCode::OK);
+    pop.until("printing", |p| p.state.status == PrinterStatus::Printing)
+        .await;
+    // The fixture says 0.96 g.
+    assert_eq!(
+        numbers(0).await["today"],
+        json!({"started": 1, "needed_hand": 0, "grams": 0.96})
+    );
+    // It stops for a hand: counted once, however long it waits.
+    pop.printer
+        .set(json!({"print_stats": {"state": "error", "message": "Heater extruder not heating"}}));
+    pop.until("needing a hand", |p| {
+        p.state.status == PrinterStatus::NeedsHand
+    })
+    .await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while numbers(0).await["today"]["needed_hand"] != 1 {
+        assert!(tokio::time::Instant::now() < deadline, "never counted");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let n = numbers(0).await;
+    assert_eq!(n["today"]["needed_hand"], 1);
+    assert_eq!(n["week"], n["today"]);
+    // Before today began, by the desk's clock: none of it.
+    let later = pop_server::users::now() + 60;
+    let n = numbers(later).await;
+    assert_eq!(n["today"]["started"], 0);
+    assert_eq!(
+        n["week"]["started"], 1,
+        "the week counts from its own start"
+    );
+    // Only an admin's.
+    let (code, _) = pop
+        .request(
+            Method::GET,
+            "/api/admin/numbers?today=0&week=0",
+            &pop.grace,
+            LOCAL,
+            None,
+        )
+        .await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+}

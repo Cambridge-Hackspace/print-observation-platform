@@ -84,6 +84,7 @@ fn export(dir: &Path) {
     NewModelAlias::export_all_to(dir).unwrap();
     CheckSettings::export_all_to(dir).unwrap();
     CheckVerdict::export_all_to(dir).unwrap();
+    pop_server::api::TodaysNumbers::export_all_to(dir).unwrap();
     NewCheckMode::export_all_to(dir).unwrap();
     pop_server::send::SendPrint::export_all_to(dir).unwrap();
     pop_server::send::SendRefused::export_all_to(dir).unwrap();
