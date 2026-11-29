@@ -31,4 +31,9 @@ group_chat: boolean,
 /**
  * Feedback filed as GitHub issues.
  */
-feedback: boolean, };
+feedback: boolean, 
+/**
+ * Personal messages to members, through this sign-in provider's relay
+ * (#70), by its name.
+ */
+messages: string | null, };

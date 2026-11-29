@@ -21,6 +21,7 @@ pub mod health;
 pub mod keys;
 pub mod kiosks;
 pub mod line;
+pub mod messages;
 pub mod models;
 pub mod notices;
 pub mod notify;
@@ -116,6 +117,8 @@ pub struct AppState {
     pub card_sign_ins: Option<card_sign_in::CardSignIns>,
     /// Where training comes from (#17).
     pub training: config::Training,
+    /// Whose relay sends members their messages (#70), by its name.
+    pub messages: Option<String>,
     /// What is on each printer's bed (#36).
     pub beds: bed::Beds,
     /// How to send each running printer a print (#45), kept by the runner.
@@ -161,6 +164,7 @@ impl AppState {
             sign_ins: None,
             card_sign_ins: None,
             training: config::Training::default(),
+            messages: None,
         }
     }
 
@@ -182,6 +186,12 @@ impl AppState {
     /// Where training comes from (#17). Without this, POP's desk.
     pub fn with_training(mut self, training: config::Training) -> Self {
         self.training = training;
+        self
+    }
+
+    /// Say messages go through this provider's relay (#70).
+    pub fn with_messages(mut self, provider: impl Into<String>) -> Self {
+        self.messages = Some(provider.into());
         self
     }
 

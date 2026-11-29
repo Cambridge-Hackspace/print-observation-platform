@@ -46,6 +46,14 @@ pub struct Lines {
     pub changed: Arc<Notify>,
 }
 
+/// A turn just given: to whom, and until when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Given {
+    pub user_id: i64,
+    pub name: String,
+    pub until: i64,
+}
+
 /// Whether a printer can take a print now: idle or done, and its bed clear.
 pub fn free(p: &TowerPrinter) -> bool {
     use pop_printers::PrinterStatus::{Done, Idle};
@@ -151,13 +159,13 @@ impl Lines {
 
     /// Move every line on at `at`: a turn run out is over, and a free printer
     /// with no one's turn gives the first in line theirs, for `hold` seconds.
-    /// Who has a turn now, as (printer, their name).
+    /// Who has a turn now, by printer.
     pub async fn advance(
         &self,
         printers: &[TowerPrinter],
         at: i64,
         hold: i64,
-    ) -> Result<Vec<(String, String)>, sqlx::Error> {
+    ) -> Result<Vec<(String, Given)>, sqlx::Error> {
         let over = sqlx::query("DELETE FROM printer_lines WHERE turn_until < ?")
             .bind(at)
             .execute(&self.db)
@@ -179,7 +187,14 @@ impl Lines {
                 .bind(first.user_id)
                 .execute(&self.db)
                 .await?;
-                given.push((printer, first.name.clone()));
+                given.push((
+                    printer,
+                    Given {
+                        user_id: first.user_id,
+                        name: first.name.clone(),
+                        until: at + hold,
+                    },
+                ));
             }
         }
         if over > 0 || !given.is_empty() {
@@ -196,6 +211,7 @@ pub fn spawn(
     mut tower: watch::Receiver<Vec<TowerPrinter>>,
     notifier: crate::notify::Notifier,
     file: crate::config::Kiosk,
+    messages: Option<crate::messages::Messages>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
@@ -206,15 +222,35 @@ pub fn spawn(
                 .turn_hold_secs;
             match lines.advance(&printers, now(), i64::from(hold_secs)).await {
                 Ok(given) => {
-                    for (printer, who) in given {
+                    for (printer, turn) in given {
                         let name = printers
                             .iter()
                             .find(|p| p.id == printer)
                             .map_or("a printer", |p| p.name.as_str());
-                        let first = crate::notices::first_name(&who).unwrap_or(&who);
+                        let held = crate::notices::minutes(hold_secs);
+                        let first = crate::notices::first_name(&turn.name).unwrap_or(&turn.name);
+                        // To them alone (#70), then the group.
+                        if let Some(m) = &messages
+                            && let Err(e) = m
+                                .send(crate::messages::Message {
+                                    user_id: turn.user_id,
+                                    kind: "queue.your_turn",
+                                    title: format!("It's your turn on the {name}"),
+                                    body: Some(format!("It's held for you for {held}.")),
+                                    high: true,
+                                    dedupe_key: format!(
+                                        "turn:{printer}:{}:{}",
+                                        turn.user_id, turn.until
+                                    ),
+                                })
+                                .await
+                        {
+                            tracing::error!("keeping {}'s turn message: {e}", turn.name);
+                        }
+                        // Said once the message is kept, so a test that sees the
+                        // group told finds it.
                         notifier.post(format!(
-                            "{first}, it's your turn on the {name}: it's held for you for {}.",
-                            crate::notices::minutes(hold_secs)
+                            "{first}, it's your turn on the {name}: it's held for you for {held}."
                         ));
                     }
                 }

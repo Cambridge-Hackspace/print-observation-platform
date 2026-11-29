@@ -86,8 +86,12 @@ pub struct SignIns {
     pending: Arc<Mutex<HashMap<String, Pending>>>,
     /// POP's own access token at each provider, by its id, and when it
     /// stops being good (#17). Never a member's.
-    app_tokens: Arc<Mutex<HashMap<String, (String, Instant)>>>,
+    /// POP's own tokens, by provider and scope.
+    app_tokens: Arc<Mutex<HashMap<(String, &'static str), AppToken>>>,
 }
+
+/// One of POP's own tokens, and when it stops being used.
+type AppToken = (String, Instant);
 
 impl SignIns {
     pub fn new(providers: Vec<Provider>, public_url: &str) -> Self {
@@ -602,9 +606,10 @@ fn good_for(expires_in: Option<u64>) -> Duration {
 
 impl SignIns {
     /// POP's own access token at provider `p`, through the client-credentials
-    /// grant with `training:members`: kept until shortly before it expires.
-    async fn app_token(&self, p: &Provider) -> Result<String, String> {
-        if let Some((t, until)) = self.app_tokens.lock().unwrap().get(&p.id)
+    /// grant with `scope`, one token for each scope, so an app not given one
+    /// scope keeps the other: kept until shortly before it expires.
+    async fn app_token(&self, p: &Provider, scope: &'static str) -> Result<String, String> {
+        if let Some((t, until)) = self.app_tokens.lock().unwrap().get(&(p.id.clone(), scope))
             && Instant::now() < *until
         {
             return Ok(t.clone());
@@ -618,7 +623,7 @@ impl SignIns {
         let form = {
             let mut f = openidconnect::url::form_urlencoded::Serializer::new(String::new());
             f.append_pair("grant_type", "client_credentials");
-            f.append_pair("scope", TRAINING_SCOPE);
+            f.append_pair("scope", scope);
             f.finish()
         };
         // RFC 6749 2.3.1: each half form-encoded before the two are joined.
@@ -647,7 +652,7 @@ impl SignIns {
                 .and_then(Value::as_str)
                 .unwrap_or("refused");
             return Err(format!(
-                "its token endpoint refused POP's own token ({TRAINING_SCOPE}): {words}"
+                "its token endpoint refused POP's own token ({scope}): {words}"
             ));
         }
         let token = body
@@ -659,7 +664,7 @@ impl SignIns {
         self.app_tokens
             .lock()
             .unwrap()
-            .insert(p.id.clone(), (token.clone(), until));
+            .insert((p.id.clone(), scope), (token.clone(), until));
         Ok(token)
     }
 
@@ -684,9 +689,15 @@ impl SignIns {
         // away, say) is dropped, and a new one asked for once.
         for fresh in [false, true] {
             if fresh {
-                self.app_tokens.lock().unwrap().remove(&p.id);
+                self.app_tokens
+                    .lock()
+                    .unwrap()
+                    .remove(&(p.id.clone(), TRAINING_SCOPE));
             }
-            let token = self.app_token(p).await.map_err(ToolsFailed::Broken)?;
+            let token = self
+                .app_token(p, TRAINING_SCOPE)
+                .await
+                .map_err(ToolsFailed::Broken)?;
             let res = self
                 .http
                 .get(&url)
@@ -714,5 +725,108 @@ impl SignIns {
         Err(ToolsFailed::Broken(
             "its training refused POP's token".into(),
         ))
+    }
+}
+
+// ---- messaging a member, through CS:S's relay (#70) -------------------------
+
+/// The scope CS:S gives an app that messages members
+/// (Cambridge-Hackspace/cooperative-systems-spaces#226).
+pub(crate) const NOTIFY_SCOPE: &str = "notify:members";
+
+/// Why the relay did not take a message, and whether to try again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelayFailed {
+    /// Worth trying again: unreachable, busy, or over its limit.
+    Again(String),
+    /// Not: refused for what the message is.
+    Never(String),
+}
+
+impl std::fmt::Display for RelayFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RelayFailed::Again(e) | RelayFailed::Never(e) => f.write_str(e),
+        }
+    }
+}
+
+impl SignIns {
+    /// `method` `path` at provider `id`, as POP itself, with `body`: a token
+    /// CS:S stopped believing is asked for again, once.
+    async fn relay(
+        &self,
+        id: &str,
+        method: reqwest::Method,
+        path: &str,
+        body: &Value,
+    ) -> Result<(), RelayFailed> {
+        let p = self
+            .provider(id)
+            .ok_or_else(|| RelayFailed::Never(format!("no sign-in provider {id:?}")))?;
+        let url = format!("{}{path}", p.issuer.trim_end_matches('/'));
+        for fresh in [false, true] {
+            if fresh {
+                self.app_tokens
+                    .lock()
+                    .unwrap()
+                    .remove(&(p.id.clone(), NOTIFY_SCOPE));
+            }
+            let token = self
+                .app_token(p, NOTIFY_SCOPE)
+                .await
+                .map_err(RelayFailed::Again)?;
+            let res = self
+                .http
+                .request(method.clone(), &url)
+                .bearer_auth(&token)
+                .json(body)
+                .send()
+                .await
+                .map_err(|e| RelayFailed::Again(format!("{path}: {e}")))?;
+            let s = res.status();
+            if s.is_success() {
+                return Ok(());
+            }
+            if s == StatusCode::UNAUTHORIZED && !fresh {
+                continue;
+            }
+            let said = res.text().await.unwrap_or_default();
+            let why = format!("{path} answered {s}: {}", said.trim());
+            return Err(
+                if s.is_server_error() || s == StatusCode::TOO_MANY_REQUESTS {
+                    RelayFailed::Again(why)
+                } else {
+                    RelayFailed::Never(why)
+                },
+            );
+        }
+        Err(RelayFailed::Never(format!("{path} refused POP's token")))
+    }
+
+    /// Tell provider `id` which kinds of message POP sends, with the labels
+    /// members choose by (`PUT /api/notify/kinds`).
+    pub async fn declare_kinds(&self, id: &str, kinds: &[(&str, &str)]) -> Result<(), RelayFailed> {
+        let kinds: Vec<Value> = kinds
+            .iter()
+            .map(|(kind, label)| serde_json::json!({"kind": kind, "label": label}))
+            .collect();
+        self.relay(
+            id,
+            reqwest::Method::PUT,
+            "/api/notify/kinds",
+            &serde_json::json!({"kinds": kinds}),
+        )
+        .await
+    }
+
+    /// Hand provider `id` a message for the member it calls `sub`
+    /// (`POST /api/notify/members/{sub}`): it delivers it as they chose.
+    pub async fn notify(&self, id: &str, sub: &str, message: &Value) -> Result<(), RelayFailed> {
+        let path = format!(
+            "/api/notify/members/{}",
+            openidconnect::url::form_urlencoded::byte_serialize(sub.as_bytes()).collect::<String>()
+        );
+        self.relay(id, reqwest::Method::POST, &path, message).await
     }
 }

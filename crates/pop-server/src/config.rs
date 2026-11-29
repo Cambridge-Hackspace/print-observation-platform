@@ -36,6 +36,18 @@ pub struct Config {
     pub sign_in: SignIn,
     pub card_sign_in: CardSignIn,
     pub training: Training,
+    pub messages: Messages,
+}
+
+/// Personal messages to a member about their own print (#70), through
+/// CS:S's notification relay. Off while `provider` is empty.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct Messages {
+    /// The `[[sign_in.providers]]` that is CS:S, by its id. POP hands it
+    /// each message with its own client secret, and CS:S delivers it as the
+    /// member chose there.
+    pub provider: String,
 }
 
 /// Where training comes from (#17): which printers a member may use.
@@ -461,6 +473,32 @@ impl Config {
         Ok(())
     }
 
+    fn validate_messages(&self) -> Result<(), ConfigError> {
+        let m = &self.messages;
+        if m.provider.is_empty() {
+            return Ok(());
+        }
+        let Some(p) = self.sign_in.providers.iter().find(|p| p.id == m.provider) else {
+            return Err(err(
+                "messages.provider",
+                format!(
+                    "{:?}: expected the id of one of the [[sign_in.providers]], as \"css\", whose relay sends members their messages",
+                    m.provider
+                ),
+            ));
+        };
+        if p.client_secret.is_empty() {
+            return Err(err(
+                p.secret_var(),
+                format!(
+                    "is not set, with messages through {}: POP hands them over with its own client secret",
+                    p.label
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     fn validate_card_sign_in(&self) -> Result<(), ConfigError> {
         let c = &self.card_sign_in;
         if c.broker.is_empty() {
@@ -539,6 +577,7 @@ impl Config {
         }
         self.validate_card_sign_in()?;
         self.validate_training()?;
+        self.validate_messages()?;
         if !self.sign_in.providers.is_empty() && self.server.public_url.is_empty() {
             return Err(err(
                 "server.public_url",
@@ -685,6 +724,7 @@ impl Config {
             self.training.source = enum_value("POP_TRAINING_SOURCE", &v)?;
         }
         set("POP_TRAINING_PROVIDER", &mut self.training.provider);
+        set("POP_MESSAGES_PROVIDER", &mut self.messages.provider);
         set("POP_FEEDBACK_APP_ID", &mut self.feedback.app_id);
         for p in &mut self.sign_in.providers {
             let var = p.secret_var();
@@ -1091,6 +1131,36 @@ mod tests {
             toml::from_str::<Config>(&base.replace("\"css\"\nprovider", "\"saml\"\nprovider"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn messages_through_a_relay_need_a_provider_with_a_secret() {
+        let base = "[server]\npublic_url = \"https://pop.example.org\"\n[[sign_in.providers]]\nid = \"css\"\nlabel = \"CS:S\"\nissuer = \"https://css.example.org\"\nclient_id = \"pop\"\nclient_secret = \"s\"\n[messages]\nprovider = \"css\"\n";
+        let c: Config = toml::from_str(base).unwrap();
+        assert_eq!(c.messages.provider, "css");
+        assert_eq!(c.validate_sign_in(), Ok(()));
+        // Off, the default, needs nothing.
+        let off: Config =
+            toml::from_str(&base.replace("[messages]\nprovider = \"css\"\n", "")).unwrap();
+        assert_eq!(off.messages, Messages::default());
+        assert_eq!(off.validate_sign_in(), Ok(()));
+        for (edit, key) in [
+            (
+                base.replace("provider = \"css\"\n", "provider = \"bam\"\n"),
+                "messages.provider",
+            ),
+            (
+                base.replace("client_secret = \"s\"\n", ""),
+                "POP_SIGN_IN_CSS_CLIENT_SECRET",
+            ),
+        ] {
+            let c: Config = toml::from_str(&edit).unwrap();
+            assert_eq!(
+                c.validate_sign_in().map_err(|e| e.key),
+                Err(key.to_owned()),
+                "{edit}"
+            );
+        }
     }
 
     #[test]

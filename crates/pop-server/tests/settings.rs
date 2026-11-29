@@ -124,7 +124,8 @@ async fn the_desk_sets_the_kiosks_settings_over_the_files_and_back() {
     assert_eq!(
         body["adapters"],
         json!({"bam": false, "go2rtc": false, "sign_in": [], "cards": false,
-               "training": "local", "group_chat": false, "feedback": false})
+               "training": "local", "group_chat": false, "feedback": false,
+               "messages": null})
     );
 
     for (key, value) in [
