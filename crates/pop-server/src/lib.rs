@@ -7,6 +7,7 @@ pub mod assets;
 pub mod audit;
 pub mod auth;
 pub mod backup;
+pub mod bed;
 pub mod cameras;
 pub mod card_sign_in;
 pub mod config;
@@ -111,11 +112,14 @@ pub struct AppState {
     pub card_sign_ins: Option<card_sign_in::CardSignIns>,
     /// Where training comes from (#17).
     pub training: config::Training,
+    /// What is on each printer's bed (#36).
+    pub beds: bed::Beds,
 }
 
 impl AppState {
     pub fn new(db: SqlitePool, assets: Arc<dyn Assets>) -> Self {
         Self {
+            beds: bed::Beds::new(db.clone()),
             checks: Arc::new(vec![Arc::new(Database(db.clone()))]),
             db,
             events: Events::new(),

@@ -16,7 +16,7 @@ use http_body_util::BodyExt;
 use pop_printers::{Job, Layer, PrinterError, PrinterState, PrinterStatus};
 use pop_server::{
     AppState,
-    api::{GroupNotice, Role, ServerEvent, Snapshot, Status, TowerPrinter},
+    api::{GroupNotice, OnBed, Role, ServerEvent, Snapshot, Status, TowerPrinter},
     assets::Embedded,
     audit::Actor,
     config::{Access, Public},
@@ -56,6 +56,15 @@ fn printer(owner: &str) -> TowerPrinter {
         materials: vec!["PLA".into()],
         training: Some("basic".into()),
         camera: true,
+        // The last print, still on the bed (#36): its owner named as the
+        // job's is.
+        on_bed: Some(OnBed {
+            job: Some(Job {
+                name: "bracket.gcode".into(),
+                owner: Some(owner.into()),
+            }),
+            since: 1_700_000_000,
+        }),
     }
 }
 
@@ -129,6 +138,12 @@ const REVIEWED: &[&str] = &[
     "data.printers[].state.error.raw",
     "data.printers[].state.error.known",
     "data.printers[].state.error.key",
+    // The print on its bed (#36), named as the job is.
+    "data.printers[].on_bed",
+    "data.printers[].on_bed.since",
+    "data.printers[].on_bed.job",
+    "data.printers[].on_bed.job.name",
+    "data.printers[].on_bed.job.owner",
     // What the group chat was told.
     "data.told",
     "data.told[].printer",
@@ -299,8 +314,10 @@ async fn with_owner_names_off_the_public_sees_nobody_named() {
         assert!(!t.contains("Sam"), "{what}: {t}");
         assert!(!t.contains("Lee"), "{what}: {t}");
     }
-    // The precondition: what it is sent does carry the job and the notice.
+    // The precondition: what it is sent does carry the job, what is on the
+    // bed, and the notice.
     assert!(snapshot.contains("benchy.gcode"), "{snapshot}");
+    assert!(snapshot.contains("bracket.gcode"), "{snapshot}");
     assert!(
         snapshot.contains("Voron 2.4 needs a hand: the nozzle is clogged."),
         "{snapshot}"

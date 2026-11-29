@@ -304,6 +304,7 @@ mod tests {
             materials: vec![],
             training: None,
             camera: false,
+            on_bed: None,
         }
     }
 

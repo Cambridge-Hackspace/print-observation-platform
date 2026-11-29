@@ -15,7 +15,7 @@ const printer = (name: string, s: Partial<TowerPrinter['state']>): TowerPrinter 
   state: { status: 'idle', progress: null, layer: null, seconds_left: null, job: null, error: null, held: false, ...s },
   watched: true,
   materials: [],
-  training: null, camera: false,
+  training: null, camera: false, on_bed: null,
 });
 
 function pop(start: { me: User | null; printers?: TowerPrinter[] }) {

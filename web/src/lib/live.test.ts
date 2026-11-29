@@ -97,6 +97,24 @@ describe('parse', () => {
     expect(camera(with_(''))).toBe(false);
     expect(parse(with_('"camera":"yes",'))).toBeNull();
   });
+  it('reads what is on a printer’s bed, and nothing from a server that never said', () => {
+    const with_ = (onBed: string) =>
+      `{"type":"printers","data":[{"id":"a","name":"A","watched":true,"materials":[],"training":null,"camera":false,${onBed}"state":{"status":"idle","progress":null,"layer":null,"seconds_left":null,"job":null,"error":null,"held":false}}]}`;
+    const bed = (raw: string) => {
+      const e = parse(raw);
+      return e?.type === 'printers' ? e.data[0]?.on_bed : 'not read';
+    };
+    expect(bed(with_('"on_bed":{"job":{"name":"a.gcode","owner":"Sam"},"since":5},'))).toEqual({
+      job: { name: 'a.gcode', owner: 'Sam' },
+      since: 5,
+    });
+    expect(bed(with_('"on_bed":{"job":null,"since":5},'))).toEqual({ job: null, since: 5 });
+    expect(bed(with_('"on_bed":null,'))).toBeNull();
+    expect(bed(with_(''))).toBeNull();
+    for (const bad of ['"on_bed":{"job":null},', '"on_bed":{"job":{"owner":"Sam"},"since":5},', '"on_bed":true,']) {
+      expect(parse(with_(bad)), bad).toBeNull();
+    }
+  });
   it('reads the printers, as the server sends them', () => {
     // A frame as pop-server serializes it (tests/run.rs sees the same shape).
     const voron = {
@@ -113,7 +131,7 @@ describe('parse', () => {
       },
       watched: true,
       materials: ['PLA', 'PETG'],
-      training: 'advanced', camera: false,
+      training: 'advanced', camera: false, on_bed: null,
     };
     expect(parse(JSON.stringify({ type: 'printers', data: [voron] }))).toEqual({ type: 'printers', data: [voron] });
   });

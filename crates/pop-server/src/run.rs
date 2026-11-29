@@ -48,6 +48,9 @@ pub struct Runner {
     /// Told the cameras of the printers that run (#66); none when POP has
     /// no go2rtc, and then no printer reads as having a camera.
     pub cameras: Option<watch::Sender<crate::cameras::Wanted>>,
+    /// What is on each bed (#36): the runner tells it what each printer
+    /// reports, and screens are sent what it says.
+    pub beds: crate::bed::Beds,
 }
 
 /// A printer as it runs: its settings, and the access code it was given.
@@ -125,12 +128,21 @@ async fn run(mut r: Runner, tx: watch::Sender<Vec<TowerPrinter>>) {
                 reconcile(&r, &mut fleet, &mut running).await;
             }
             () = r.decided.notified() => reconcile(&r, &mut fleet, &mut running).await,
+            () = r.beds.cleared.notified() => {}
             u = updates.recv() => match u {
                 Ok(_) | Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => return,
             },
         }
-        publish(&r.events, &tx, &fleet, &running, r.cameras.is_some());
+        let on_beds = beds(&r.beds, &fleet, &running).await;
+        publish(
+            &r.events,
+            &tx,
+            &fleet,
+            &running,
+            &on_beds,
+            r.cameras.is_some(),
+        );
         if let Some(tx) = &r.cameras {
             cameras(tx, &running);
         }
@@ -289,11 +301,32 @@ fn cameras(tx: &watch::Sender<crate::cameras::Wanted>, running: &BTreeMap<String
 }
 
 /// Send every screen the tower's printers, if they changed.
+/// Tell the beds what each printer reports, and say what is on each (#36).
+/// A bed POP cannot read is said to have what it last had.
+async fn beds(
+    beds: &crate::bed::Beds,
+    fleet: &Fleet,
+    running: &BTreeMap<String, Running>,
+) -> BTreeMap<String, crate::api::OnBed> {
+    for id in running.keys() {
+        if let Some(state) = fleet.state(id)
+            && let Err(e) = beds.observe(id, &state).await
+        {
+            tracing::error!("what is on {id}'s bed: {e}");
+        }
+    }
+    beds.on_beds().await.unwrap_or_else(|e| {
+        tracing::error!("what is on the beds: {e}");
+        BTreeMap::new()
+    })
+}
+
 fn publish(
     events: &Events,
     tx: &watch::Sender<Vec<TowerPrinter>>,
     fleet: &Fleet,
     running: &BTreeMap<String, Running>,
+    on_beds: &BTreeMap<String, crate::api::OnBed>,
     cameras: bool,
 ) {
     let mut printers: Vec<TowerPrinter> = running
@@ -312,6 +345,7 @@ fn publish(
                     r.camera_login.as_ref(),
                 )
                 .is_some(),
+            on_bed: on_beds.get(id).cloned(),
         })
         .collect();
     printers.sort_by_key(|a| a.name.to_lowercase());

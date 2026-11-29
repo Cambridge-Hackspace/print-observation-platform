@@ -24,7 +24,10 @@ const printer = (name: string, s: PrinterState, more: Partial<TowerPrinter> = {}
   state: s,
   watched: true,
   materials: [],
-  training: null, camera: false,
+  training: null,
+  camera: false,
+  // As the server sends a finished print (#36): on the bed until cleared.
+  on_bed: s.status === 'done' ? { job: s.job, since: 0 } : null,
   ...more,
 });
 const screen = (printers: TowerPrinter[], public_url: string | null = null): ScreenState => ({
@@ -90,9 +93,9 @@ describe('the tower', () => {
   it('offers a printer’s camera, full screen, only for one that has a camera', async () => {
     const oncamera = vi.fn();
     const printers = [
-      printer('Voron 2.4', state({ status: 'printing', progress: 0.4 }), { camera: true }),
+      printer('Voron 2.4', state({ status: 'printing', progress: 0.4 }), { camera: true, on_bed: null }),
       printer('Mk4', state({ status: 'idle' })),
-      printer('Ender 3', state({ status: 'needs_hand', progress: 0.3 }), { camera: true }),
+      printer('Ender 3', state({ status: 'needs_hand', progress: 0.3 }), { camera: true, on_bed: null }),
     ];
     const r = render(TowerView, { screen: screen(printers), connection: 'live', now: NOW, oncamera });
     expect(r.queryByRole('button', { name: "Watch Mk4's camera" })).toBeNull();

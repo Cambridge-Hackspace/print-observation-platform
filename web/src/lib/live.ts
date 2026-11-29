@@ -15,6 +15,8 @@ import type { TowerPrinter } from './generated/TowerPrinter';
 import type { PrinterState } from './generated/PrinterState';
 import type { PrinterStatus } from './generated/PrinterStatus';
 import type { GroupNotice } from './generated/GroupNotice';
+import type { Job } from './generated/Job';
+import type { OnBed } from './generated/OnBed';
 
 export type Connection = 'connecting' | 'live' | 'reconnecting';
 
@@ -62,6 +64,21 @@ function nullable<T>(v: unknown, read: (v: unknown) => T | null): T | null | und
   return r === null ? undefined : r;
 }
 
+function readJob(j: unknown): Job | null {
+  const x = obj(j);
+  if (!x || !str(x.name)) return null;
+  const owner = nullable(x.owner, (w) => (str(w) ? w : null));
+  return owner === undefined ? null : { name: x.name, owner };
+}
+
+/** What is on a printer's bed (#36). */
+function onBed(v: unknown): OnBed | null {
+  const x = obj(v);
+  if (!x || !num(x.since)) return null;
+  const job = nullable(x.job, readJob);
+  return job === undefined ? null : { job, since: x.since };
+}
+
 function printerState(v: unknown): PrinterState | null {
   const o = obj(v);
   if (!o || !STATUSES.includes(o.status as PrinterStatus)) return null;
@@ -73,12 +90,7 @@ function printerState(v: unknown): PrinterState | null {
     const total = nullable(x.total, (t) => (num(t) ? t : null));
     return total === undefined ? null : { current: x.current, total };
   });
-  const job = nullable(o.job, (j) => {
-    const x = obj(j);
-    if (!x || !str(x.name)) return null;
-    const owner = nullable(x.owner, (w) => (str(w) ? w : null));
-    return owner === undefined ? null : { name: x.name, owner };
-  });
+  const job = nullable(o.job, readJob);
   const error = nullable(o.error, (e) => {
     const x = obj(e);
     if (!x || !str(x.words) || !str(x.raw) || typeof x.known !== 'boolean') return null;
@@ -109,7 +121,11 @@ function printer(v: unknown): TowerPrinter | null {
   // it, which had none.
   if (o.camera !== undefined && typeof o.camera !== 'boolean') return null;
   const camera = o.camera ?? false;
-  return { id: o.id, name: o.name, state, watched: o.watched, materials: [...o.materials], training, camera };
+  // What is on its bed (#36); absent from a server older than it, which
+  // never said.
+  const on_bed = o.on_bed === undefined ? null : nullable(o.on_bed, onBed);
+  if (on_bed === undefined) return null;
+  return { id: o.id, name: o.name, state, watched: o.watched, materials: [...o.materials], training, camera, on_bed };
 }
 
 /** Every printer, or null if any is not one. */

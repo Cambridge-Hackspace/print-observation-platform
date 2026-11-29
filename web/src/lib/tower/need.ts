@@ -8,8 +8,18 @@ export type Need = 'needs_hand' | 'printing' | 'done' | 'free' | 'offline';
 
 export const NEEDS: readonly Need[] = ['needs_hand', 'printing', 'done', 'free', 'offline'];
 
+/** The printer's status as people should take it: done while a print is on
+ *  its bed (#36), whatever the printer says, and not done once someone has
+ *  said the bed is cleared (#47), though it may still say so. */
+export function standing(p: TowerPrinter): TowerPrinter['state']['status'] {
+  const s = p.state.status;
+  if (s === 'idle' && p.on_bed) return 'done';
+  if (s === 'done' && !p.on_bed) return 'idle';
+  return s;
+}
+
 export function need(p: TowerPrinter): Need {
-  switch (p.state.status) {
+  switch (standing(p)) {
     case 'needs_hand':
       return 'needs_hand';
     case 'printing':
@@ -103,13 +113,16 @@ export interface Card {
 
 export function card(p: TowerPrinter, now: Date): Card {
   const s = p.state;
+  const status = standing(p);
+  // What is on the bed, once the printer has moved on from it.
+  const job = status === 'done' ? (p.on_bed?.job ?? s.job) : status === 'idle' ? null : s.job;
   const whose = (() => {
-    if (!s.job) return '';
-    const who = firstName(s.job.owner);
-    return who ? `${who}’s ${jobName(s.job.name)}` : jobName(s.job.name);
+    if (!job) return '';
+    const who = firstName(job.owner);
+    return who ? `${who}’s ${jobName(job.name)}` : jobName(job.name);
   })();
   const takes = p.materials.length ? `Takes ${list(p.materials)}` : '';
-  switch (s.status) {
+  switch (status) {
     case 'needs_hand': {
       const at = s.progress === null ? 'Stopped' : `Stopped at ${percent(s.progress)}`;
       return {

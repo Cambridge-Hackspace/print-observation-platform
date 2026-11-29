@@ -166,6 +166,19 @@ pub struct TowerPrinter {
     /// Whether it has a camera a member can watch (#61): one in BAM!, and a
     /// go2rtc to serve it.
     pub camera: bool,
+    /// The print on its bed, until someone says it is cleared (#36, #47);
+    /// none when the bed is clear. Its owner is named as the job's is.
+    pub on_bed: Option<OnBed>,
+}
+
+/// A print on a printer's bed (#36).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct OnBed {
+    /// The print, as its driver named it, when it did.
+    pub job: Option<pop_printers::Job>,
+    /// When POP first saw it there.
+    #[ts(type = "number")]
+    pub since: i64,
 }
 
 /// One message on the live-update stream (`GET /api/events`).
@@ -457,6 +470,8 @@ pub enum AuditKind {
     ModelAliasAdded,
     /// An admin took such an alias away.
     ModelAliasRemoved,
+    /// Someone said a printer's bed is cleared (#47).
+    BedCleared,
     /// A kind this build does not know, written by a newer POP. Shown, never
     /// hidden.
     Other,

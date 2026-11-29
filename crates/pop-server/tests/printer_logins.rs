@@ -110,6 +110,7 @@ async fn pop() -> Pop {
     let pins: Arc<dyn PinStore> = Arc::new(DbPins::load(db.clone()).await.unwrap());
     let (tower, _) = run::spawn(run::Runner {
         db: db.clone(),
+        beds: pop_server::bed::Beds::new(db.clone()),
         secrets: Secrets::new(KEY),
         fields: FieldMap::default(),
         view,
