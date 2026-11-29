@@ -125,8 +125,12 @@ describe('the phone app', () => {
     await waitFor(() => expect(r.getByRole('heading', { level: 1 }).textContent).toBe('You'));
     expect(r.getByTestId('phone').textContent).toContain('Signed in as Sam Lee (sam).');
     expect(r.queryByRole('link', { name: 'Open the admin desk' })).toBeNull();
+    // How to add POP to a slicer (#42), at this page's address: POP has no
+    // public one here.
+    expect(within(r.getByTestId('slicer-help')).getByTestId('address').textContent).toBe(location.origin);
     await fireEvent.click(r.getByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(r.getByTestId('phone').textContent).toContain('Sign in to send prints'));
+    expect(r.queryByTestId('slicer-help')).toBeNull();
     expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/session')).toBe(true);
   });
 
