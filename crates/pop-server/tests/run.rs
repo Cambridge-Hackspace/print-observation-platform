@@ -79,6 +79,7 @@ async fn pop(added: &[&str]) -> Pop {
     let state = AppState::new(db.clone(), Arc::new(Embedded));
     let (tower, _) = run::spawn(run::Runner {
         db: db.clone(),
+        beds: state.beds.clone(),
         secrets: Secrets::none(),
         fields: FieldMap::default(),
         view,
@@ -341,4 +342,108 @@ async fn without_go2rtc_no_printer_has_a_camera() {
     })
     .await;
     assert!(!named(&ps, "Voron 2.4").unwrap().camera);
+}
+
+#[tokio::test]
+async fn a_print_stays_on_the_bed_until_someone_says_it_is_cleared() {
+    // #36: the Voron finishes, goes back to standby, and still has the print
+    // on its bed, on every screen, until it is cleared.
+    let pop = pop(&["voron"]).await;
+    let id = pop.fake.id("voron").to_owned();
+    let on_bed = |ps: &[TowerPrinter]| {
+        named(ps, "Voron 2.4").and_then(|p| {
+            p.on_bed
+                .as_ref()
+                .map(|b| b.job.as_ref().map(|j| j.name.clone()))
+        })
+    };
+    let seen = until(&pop.tower, "the Voron idle", |ps| {
+        status(ps, "Voron 2.4").as_deref() == Some("idle")
+    })
+    .await;
+    assert_eq!(
+        on_bed(&seen),
+        None,
+        "a printer never seen printing is clear"
+    );
+    pop.printer
+        .set(json!({"print_stats": {"state": "printing", "filename": "a.gcode"}}));
+    until(&pop.tower, "a.gcode on the bed", |ps| {
+        on_bed(ps) == Some(Some("a.gcode".into()))
+    })
+    .await;
+    pop.printer
+        .set(json!({"print_stats": {"state": "standby", "filename": ""}}));
+    let seen = until(&pop.tower, "the Voron idle again", |ps| {
+        status(ps, "Voron 2.4").as_deref() == Some("idle")
+    })
+    .await;
+    assert_eq!(
+        on_bed(&seen),
+        Some(Some("a.gcode".into())),
+        "idle, and still on the bed"
+    );
+
+    let was = pop
+        .state
+        .beds
+        .clear(
+            &id,
+            "Voron 2.4",
+            &Actor {
+                id: None,
+                name: Some("Sam".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        was.and_then(|b| b.job).map(|j| j.name).as_deref(),
+        Some("a.gcode")
+    );
+    until(&pop.tower, "the bed clear", |ps| {
+        named(ps, "Voron 2.4").is_some_and(|p| p.on_bed.is_none())
+    })
+    .await;
+    let said: Vec<String> =
+        sqlx::query_scalar("SELECT summary FROM audit WHERE kind = 'bed_cleared'")
+            .fetch_all(&pop.db)
+            .await
+            .unwrap();
+    assert_eq!(said, ["Sam cleared Voron 2.4's bed of \"a.gcode\""]);
+    // Cleared again, there is nothing to clear, and nothing is recorded.
+    assert!(
+        pop.state
+            .beds
+            .clear(
+                &id,
+                "Voron 2.4",
+                &Actor {
+                    id: None,
+                    name: Some("Sam".into())
+                }
+            )
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    pop.printer
+        .set(json!({"print_stats": {"state": "printing", "filename": "b.gcode"}}));
+    until(&pop.tower, "b.gcode on the bed", |ps| {
+        on_bed(ps) == Some(Some("b.gcode".into()))
+    })
+    .await;
+    // Kept: a POP started again knows what is on the bed.
+    let again = pop_server::bed::Beds::new(pop.db.clone());
+    assert_eq!(
+        again
+            .on_bed(&id)
+            .await
+            .unwrap()
+            .and_then(|b| b.job)
+            .map(|j| j.name)
+            .as_deref(),
+        Some("b.gcode")
+    );
 }

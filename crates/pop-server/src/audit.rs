@@ -116,6 +116,7 @@ pub fn kind_str(k: AuditKind) -> &'static str {
         AuditKind::PrintExpired => "print_expired",
         AuditKind::ModelAliasAdded => "model_alias_added",
         AuditKind::ModelAliasRemoved => "model_alias_removed",
+        AuditKind::BedCleared => "bed_cleared",
         AuditKind::Other => "other",
     }
 }
@@ -167,6 +168,7 @@ fn kind_from(s: &str) -> AuditKind {
         AuditKind::PrintExpired,
         AuditKind::ModelAliasAdded,
         AuditKind::ModelAliasRemoved,
+        AuditKind::BedCleared,
     ]
     .into_iter()
     .find(|k| kind_str(*k) == s)

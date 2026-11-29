@@ -167,6 +167,7 @@ async fn pop_with(setup: impl FnOnce(&FakeGo2rtc)) -> Pop {
     let decided = state.decided.clone();
     let (tower, _) = run::spawn(run::Runner {
         db: db.clone(),
+        beds: pop_server::bed::Beds::new(db.clone()),
         secrets: Secrets::new(KEY),
         fields: FieldMap::default(),
         view,

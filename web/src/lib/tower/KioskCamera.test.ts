@@ -13,6 +13,7 @@ const voron = (camera: boolean): TowerPrinter => ({
   materials: [],
   training: null,
   camera,
+  on_bed: null,
 });
 
 describe('the kiosk’s camera view', () => {

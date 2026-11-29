@@ -224,7 +224,8 @@ pub fn named(event: &ServerEvent, names: Names) -> ServerEvent {
         ps.iter()
             .cloned()
             .map(|mut p| {
-                if let Some(j) = p.state.job.as_mut() {
+                let on_bed = p.on_bed.as_mut().and_then(|b| b.job.as_mut());
+                for j in p.state.job.as_mut().into_iter().chain(on_bed) {
                     j.owner = match names {
                         Names::All => j.owner.take(),
                         Names::First => j

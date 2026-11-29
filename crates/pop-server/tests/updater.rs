@@ -44,6 +44,7 @@ fn printer(name: &str, status: PrinterStatus, job: bool) -> TowerPrinter {
         materials: vec![],
         training: None,
         camera: false,
+        on_bed: None,
     }
 }
 

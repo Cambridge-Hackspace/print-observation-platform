@@ -158,6 +158,7 @@ async fn pop_with(webhook: bool) -> Pop {
     let state = AppState::new(db.clone(), Arc::new(Embedded)).with_secrets(secrets.clone());
     let (tower_rx, _) = run::spawn(run::Runner {
         db: db.clone(),
+        beds: pop_server::bed::Beds::new(db.clone()),
         secrets: secrets.clone(),
         fields: FieldMap::default(),
         view,

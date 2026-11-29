@@ -25,6 +25,7 @@ function printing(camera: boolean): TowerPrinter {
     materials: [],
     training: null,
     camera,
+    on_bed: null,
   };
 }
 
