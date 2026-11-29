@@ -1,5 +1,13 @@
-//! Prusa printers, through PrusaLink (#30): watching, for now. Upload and
-//! start come with sending a print (#45).
+//! Prusa printers, through PrusaLink (#30): watching, and sending a print
+//! (#45).
+//!
+//! A print is sent through PrusaLink's file API, signed in as for watching:
+//! the printer asked whether it is free (`GET /api/v1/status`), a storage it
+//! can write to found (`GET /api/v1/storage`, the USB stick on an MK4), the
+//! file uploaded (`PUT /api/v1/files/{storage}/{name}`, streamed, not to
+//! start by itself), then started (`POST` the same). A refused start deletes
+//! the upload again (`DELETE` the same). A stale Digest challenge is
+//! answered once more, the file sent again from POP's disk.
 //!
 //! The driver asks `GET /api/v1/status` every two seconds, and
 //! `GET /api/v1/job` when a new job appears, for its file's name. PrusaLink
@@ -30,7 +38,10 @@ use reqwest::{StatusCode, header};
 use serde_json::Value;
 
 use crate::{
-    driver::{Capabilities, Driver, DriverError, DriverFuture, Reporter},
+    driver::{
+        Capabilities, Driver, DriverError, DriverFuture, PrintFile, Reporter, SendError,
+        SendFuture, Sender,
+    },
     errors::PrinterError,
     login::Login,
     state::{Job, PrinterState, PrinterStatus},
@@ -71,8 +82,17 @@ impl Driver for PrusaLink {
         Capabilities {
             status: true,
             errors: true,
+            upload: true,
+            start: true,
             ..Capabilities::default()
         }
+    }
+
+    fn sender(&self) -> Option<Box<dyn Sender>> {
+        Some(Box::new(PrusaLinkSender {
+            base: self.base.clone(),
+            login: self.login.clone(),
+        }))
     }
 
     fn run(self: Box<Self>, r: Reporter) -> DriverFuture {
@@ -187,73 +207,273 @@ struct Client {
     challenge: Option<digest_auth::WwwAuthenticateHeader>,
 }
 
+/// Why a call to PrusaLink failed.
+enum CallError {
+    /// It could not be reached.
+    Unreachable(String),
+    /// It refused POP's login, or asked for one POP does not have.
+    Login(String),
+}
+
+impl From<CallError> for DriverError {
+    fn from(e: CallError) -> Self {
+        match e {
+            CallError::Unreachable(w) | CallError::Login(w) => DriverError(w),
+        }
+    }
+}
+
+impl From<CallError> for SendError {
+    fn from(e: CallError) -> Self {
+        match e {
+            CallError::Unreachable(w) => SendError::Unreachable(w),
+            CallError::Login(w) => SendError::Refused(w),
+        }
+    }
+}
+
 impl Client {
-    /// GET `path` as JSON; `None` for 204, PrusaLink's "there is none".
-    async fn json(&mut self, path: &str) -> Result<Option<Value>, DriverError> {
+    /// `method` `path`, signed in as PrusaLink asks, with `body` made afresh
+    /// for each try (a stale Digest challenge is answered once more), and
+    /// `headers`: its answer, whatever its status but a refused login.
+    async fn call(
+        &mut self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&PrintFile>,
+        headers: &[(&str, String)],
+    ) -> Result<reqwest::Response, CallError> {
         let mut fresh = false;
         loop {
-            let mut req = self.http.get(format!("{}{path}", self.base));
+            let mut req = self
+                .http
+                .request(method.clone(), format!("{}{path}", self.base));
+            for (k, v) in headers {
+                req = req.header(*k, v);
+            }
+            if let Some(file) = body {
+                let f = tokio::fs::File::open(&file.path).await.map_err(|e| {
+                    CallError::Unreachable(format!("POP could not read the print: {e}"))
+                })?;
+                let len = f.metadata().await.map(|m| m.len()).unwrap_or(0);
+                req = req
+                    .header(header::CONTENT_TYPE, "application/octet-stream")
+                    .header(header::CONTENT_LENGTH, len)
+                    .body(reqwest::Body::wrap_stream(
+                        tokio_util::io::ReaderStream::new(f),
+                    ));
+            }
             match &self.login {
                 Some(Login::ApiKey(key)) => req = req.header("X-Api-Key", key),
                 Some(Login::Digest { username, password }) => {
                     if let Some(c) = &mut self.challenge {
-                        let answer = c
-                            .respond(&digest_auth::AuthContext::new(
-                                username.as_str(),
-                                password.as_str(),
-                                path,
-                            ))
-                            .map_err(|e| {
-                                DriverError(format!("PrusaLink's login challenge: {e}"))
-                            })?;
+                        let ctx = digest_auth::AuthContext::new_with_method(
+                            username.as_str(),
+                            password.as_str(),
+                            path,
+                            None::<&[u8]>,
+                            digest_auth::HttpMethod::from(method.as_str()),
+                        );
+                        let answer = c.respond(&ctx).map_err(|e| {
+                            CallError::Unreachable(format!("PrusaLink's login challenge: {e}"))
+                        })?;
                         req = req.header(header::AUTHORIZATION, answer.to_header_string());
                     }
                 }
                 None => {}
             }
-            let res = req
-                .send()
-                .await
-                .map_err(|e| DriverError(format!("PrusaLink at {}: {e}", self.base)))?;
-            match res.status() {
-                StatusCode::NO_CONTENT => return Ok(None),
-                s if s.is_success() => {
-                    return res.json().await.map(Some).map_err(|e| {
-                        DriverError(format!("PrusaLink's {path}: not the JSON POP expects: {e}"))
-                    });
+            let res = req.send().await.map_err(|e| {
+                CallError::Unreachable(format!(
+                    "POP couldn't reach PrusaLink at {}: {e}",
+                    self.base
+                ))
+            })?;
+            if res.status() != StatusCode::UNAUTHORIZED {
+                return Ok(res);
+            }
+            let digest = matches!(self.login, Some(Login::Digest { .. }));
+            let offered = res
+                .headers()
+                .get(header::WWW_AUTHENTICATE)
+                .and_then(|v| v.to_str().ok())
+                .filter(|v| v.trim_start().to_ascii_lowercase().starts_with("digest"));
+            match (&self.login, offered) {
+                (None, _) => {
+                    return Err(CallError::Login(
+                        "PrusaLink asks for a login: enter the printer's user and password on the admin desk".into(),
+                    ));
                 }
-                StatusCode::UNAUTHORIZED => {
-                    let digest = matches!(self.login, Some(Login::Digest { .. }));
-                    let offered = res
-                        .headers()
-                        .get(header::WWW_AUTHENTICATE)
-                        .and_then(|v| v.to_str().ok())
-                        .filter(|v| v.trim_start().to_ascii_lowercase().starts_with("digest"));
-                    match (&self.login, offered) {
-                        (None, _) => {
-                            return Err(DriverError(
-                                "PrusaLink asks for a login: enter the printer's user and password on the admin desk".into(),
-                            ));
-                        }
-                        // A first challenge, or a new one after the last ran
-                        // out: answer it once.
-                        (_, Some(c)) if digest && !fresh => {
-                            self.challenge = Some(digest_auth::parse(c).map_err(|e| {
-                                DriverError(format!("PrusaLink's login challenge: {e}"))
-                            })?);
-                            fresh = true;
-                        }
-                        _ => {
-                            return Err(DriverError(
-                                "PrusaLink refused POP's login: check the printer's user and password on the admin desk"
-                                    .into(),
-                            ));
-                        }
-                    }
+                // A first challenge, or a new one after the last ran out:
+                // answer it once.
+                (_, Some(c)) if digest && !fresh => {
+                    self.challenge = Some(digest_auth::parse(c).map_err(|e| {
+                        CallError::Unreachable(format!("PrusaLink's login challenge: {e}"))
+                    })?);
+                    fresh = true;
                 }
-                s => return Err(DriverError(format!("PrusaLink's {path} answered {s}"))),
+                _ => {
+                    return Err(CallError::Login(
+                        "PrusaLink refused POP's login: check the printer's user and password on the admin desk"
+                            .into(),
+                    ));
+                }
             }
         }
+    }
+
+    /// GET `path` as JSON; `None` for 204, PrusaLink's "there is none".
+    async fn json(&mut self, path: &str) -> Result<Option<Value>, DriverError> {
+        let res = self.call(reqwest::Method::GET, path, None, &[]).await?;
+        match res.status() {
+            StatusCode::NO_CONTENT => Ok(None),
+            s if s.is_success() => res.json().await.map(Some).map_err(|e| {
+                DriverError(format!("PrusaLink's {path}: not the JSON POP expects: {e}"))
+            }),
+            s => Err(DriverError(format!("PrusaLink's {path} answered {s}"))),
+        }
+    }
+}
+
+/// Sends a print through PrusaLink's file API.
+pub struct PrusaLinkSender {
+    base: String,
+    login: Option<Login>,
+}
+
+/// PrusaLink's words for a refusal: its JSON's, or its text.
+async fn prusalink_says(res: reqwest::Response) -> String {
+    let status = res.status();
+    let text = res.text().await.unwrap_or_default();
+    let said = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| {
+            ["message", "title", "error"]
+                .iter()
+                .find_map(|k| v.get(*k).and_then(Value::as_str).map(str::to_owned))
+        })
+        .unwrap_or(text);
+    let said = said.trim();
+    if said.is_empty() {
+        format!("PrusaLink answered {status}")
+    } else {
+        said.to_owned()
+    }
+}
+
+/// A path segment, percent-encoded but for what is safe in one.
+fn segment(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+impl Sender for PrusaLinkSender {
+    fn send(&self, file: PrintFile) -> SendFuture {
+        let base = self.base.clone();
+        let login = self.login.clone();
+        Box::pin(async move {
+            // POP's own file first: a print it cannot read asks nothing.
+            tokio::fs::metadata(&file.path).await.map_err(|e| {
+                SendError::Unreachable(format!("POP could not read the print: {e}"))
+            })?;
+            let http = reqwest::Client::builder()
+                .build()
+                .map_err(|e| SendError::Unreachable(format!("PrusaLink: {e}")))?;
+            let mut c = Client {
+                http,
+                base,
+                login,
+                challenge: None,
+            };
+            // Free for a print.
+            let res = c
+                .call(reqwest::Method::GET, "/api/v1/status", None, &[])
+                .await?;
+            if !res.status().is_success() {
+                return Err(SendError::Unreachable(format!(
+                    "PrusaLink didn't answer as it should: {}",
+                    prusalink_says(res).await
+                )));
+            }
+            let status: Value = res.json().await.unwrap_or(Value::Null);
+            let state = status
+                .pointer("/printer/state")
+                .and_then(Value::as_str)
+                .unwrap_or("UNKNOWN");
+            if !matches!(state, "IDLE" | "READY" | "FINISHED" | "STOPPED") {
+                return Err(SendError::Refused(format!(
+                    "The printer isn't free: PrusaLink says {state}."
+                )));
+            }
+            // Where to put it: the first storage it can write to.
+            let res = c
+                .call(reqwest::Method::GET, "/api/v1/storage", None, &[])
+                .await?;
+            let storages: Value = res.json().await.unwrap_or(Value::Null);
+            let storage = storages
+                .get("storage_list")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|s| {
+                    s.get("available").and_then(Value::as_bool) == Some(true)
+                        && s.get("read_only").and_then(Value::as_bool) != Some(true)
+                })
+                .and_then(|s| s.get("path").and_then(Value::as_str))
+                .map(|p| p.trim_matches('/').to_owned());
+            let Some(storage) = storage else {
+                return Err(SendError::Refused(
+                    "PrusaLink has nowhere to put a print: is its USB stick in?".into(),
+                ));
+            };
+            let at = format!(
+                "/api/v1/files/{}/{}",
+                segment(&storage),
+                segment(&file.name)
+            );
+            // Uploaded, to start after: so a refused start can be told apart.
+            let res = c
+                .call(
+                    reqwest::Method::PUT,
+                    &at,
+                    Some(&file),
+                    &[
+                        ("Overwrite", "?1".into()),
+                        ("Print-After-Upload", "?0".into()),
+                    ],
+                )
+                .await?;
+            if !res.status().is_success() {
+                let client = res.status().is_client_error();
+                let said = prusalink_says(res).await;
+                return Err(if client {
+                    SendError::Refused(format!("PrusaLink refused the file: {said}"))
+                } else {
+                    SendError::Unreachable(format!("PrusaLink couldn't take the file: {said}"))
+                });
+            }
+            let res = c.call(reqwest::Method::POST, &at, None, &[]).await?;
+            if !res.status().is_success() {
+                let client = res.status().is_client_error();
+                let said = prusalink_says(res).await;
+                match c.call(reqwest::Method::DELETE, &at, None, &[]).await {
+                    Ok(r) if r.status().is_success() => {}
+                    Ok(r) => tracing::warn!("prusalink: {at} left on the printer: {}", r.status()),
+                    Err(_) => tracing::warn!("prusalink: {at} left on the printer"),
+                }
+                return Err(if client {
+                    SendError::Refused(format!("PrusaLink wouldn't start it: {said}"))
+                } else {
+                    SendError::Unreachable(format!("PrusaLink couldn't start it: {said}"))
+                });
+            }
+            Ok(file.name)
+        })
     }
 }
 
