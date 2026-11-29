@@ -373,6 +373,10 @@ fn segment(s: &str) -> String {
 }
 
 impl Sender for PrusaLinkSender {
+    fn takes_bgcode(&self) -> bool {
+        true
+    }
+
     fn send(&self, file: PrintFile) -> SendFuture {
         let base = self.base.clone();
         let login = self.login.clone();

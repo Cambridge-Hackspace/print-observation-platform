@@ -93,7 +93,7 @@
 <section class="prints" aria-labelledby="send" data-testid="prints">
   <h2 id="send">Send a print</h2>
   <p class="muted">
-    Choose a file you’ve sliced: G-code, or a .gcode.3mf from OrcaSlicer or Bambu Studio. It waits here until you tap in at the
+    Choose a file you’ve sliced: G-code, binary G-code from PrusaSlicer, or a .gcode.3mf from OrcaSlicer or Bambu Studio. It waits here until you tap in at the
     tower to start it.
   </p>
   <form class="row" onsubmit={send}>

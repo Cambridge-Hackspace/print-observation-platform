@@ -4,9 +4,9 @@ import type { Print } from '../generated/Print';
 import type { PrintPlate } from '../generated/PrintPlate';
 import { duration } from '../tower/need';
 
-/** What the file picker offers: G-code, and the archive a .gcode.3mf is,
- *  whose last ending is all a browser matches. */
-export const ACCEPT = '.gcode,.3mf';
+/** What the file picker offers: G-code, binary G-code (#206), and the
+ *  archive a .gcode.3mf is, whose last ending is all a browser matches. */
+export const ACCEPT = '.gcode,.bgcode,.3mf';
 
 /** "1.2 g", "37 g", "1,240 g". */
 export function grams(g: number): string {

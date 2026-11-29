@@ -3,7 +3,8 @@
 //! POP is not a slicer (ADR 0001). It reads what the slicer wrote into a file:
 //! the printer model, the material, the estimated time and filament. Bambu
 //! printers take a sliced `.gcode.3mf`, so metadata is read from the G-code
-//! inside the 3MF as well as from plain G-code.
+//! inside the 3MF as well as from plain G-code; and Prusa's newer printers
+//! binary G-code (`.bgcode`), whose metadata blocks are read too.
 //!
 //! What a file says is the uploader's claim, not a measurement: anyone can
 //! write a comment line. It is good for offering the right printers and
@@ -14,10 +15,12 @@
 //! else: grams are never computed from length and a guessed density, and a
 //! file that says it weighs 0 g while using filament has no weight.
 
+pub mod bgcode;
 mod read;
 pub mod threemf;
 mod zip;
 
+pub use bgcode::{Bgcode, read_bgcode};
 pub use read::{MAX_LINE, Scanner};
 pub use threemf::{Limits, Plate, extract_plate, read_3mf};
 
