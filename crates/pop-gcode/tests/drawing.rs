@@ -599,3 +599,23 @@ fn a_stored_drawing_claiming_more_than_it_holds_is_refused_unread() {
     };
     assert_eq!(Drawing::decode(&d.encode(), tight), Err(Error::TooLarge));
 }
+
+#[test]
+fn the_web_apps_fixture_is_this_readers_drawing() {
+    // The web app's decoder is tested on a drawing this wrote, of a real
+    // file: POP_WRITE_FIXTURES=1 writes it again after a change here.
+    let path = format!(
+        "{}/../../web/src/lib/drawing/fixtures/orcaslicer-ender3v2.drawing",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let bytes = draw(&fixture("orcaslicer-ender3v2.gcode")).encode();
+    if std::env::var_os("POP_WRITE_FIXTURES").is_some() {
+        std::fs::create_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+    }
+    let kept = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    assert!(
+        kept == bytes,
+        "{path} is stale: run with POP_WRITE_FIXTURES=1"
+    );
+}

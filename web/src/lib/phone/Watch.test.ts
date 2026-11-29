@@ -44,6 +44,16 @@ describe('watching a print', () => {
     expect(job.getAttribute('data-sensitive')).toBe('file');
   });
 
+  it('draws the print as it builds, when POP has its drawing, and not otherwise (#95)', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('none', { status: 404 })));
+    const none = render(Watch, { printer: printing(false), now: NOW, signedIn: false });
+    expect(none.queryByTestId('print-drawing')).toBeNull();
+    cleanup();
+    const r = render(Watch, { printer: { ...printing(false), drawing: { layer: 3, layers: 10, fraction: 0.5, nozzle: null, approximate: false, stopped: false } }, now: NOW, signedIn: false });
+    expect(r.getByTestId('print-drawing').dataset.layer).toBe('3');
+    vi.unstubAllGlobals();
+  });
+
   it('has no way to pause, stop or change the print: watching is remote', () => {
     for (const signedIn of [false, true]) {
       const r = render(Watch, { printer: printing(true), now: NOW, signedIn });

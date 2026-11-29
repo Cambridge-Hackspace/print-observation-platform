@@ -7,6 +7,7 @@
   import type { Connection } from '../live';
   import type { ScreenState } from '../screen';
   import { Icon, Logo, Pine, Fern, Shroom, PrinterDrawing, ProgressBar, StatusSquare, Version } from '../design';
+  import PrintDrawing from '../drawing/PrintDrawing.svelte';
   import { byNeed, card, clock, countLabels, need, type Need, lineWords } from './need';
   import { AutoScroll, DEFAULTS } from './autoscroll';
   import Qr from './Qr.svelte';
@@ -121,14 +122,23 @@
           <button type="button" class="open" aria-label="Clear {p.name}'s bed" onclick={() => onbed(p.id)}></button>
         {/if}
         <div class="tile">
-          <PrinterDrawing
-            kind="open"
-            {body}
-            {nozzle}
-            size={84}
-            part={n === 'needs_hand' || n === 'printing' || n === 'done'}
-            label="{p.name}, {w.state}"
-          />
+          {#snippet still()}
+            <PrinterDrawing
+              kind="open"
+              {body}
+              {nozzle}
+              size={84}
+              part={n === 'needs_hand' || n === 'printing' || n === 'done'}
+              label="{p.name}, {w.state}"
+            />
+          {/snippet}
+          {#if p.drawing}
+            <!-- Its print as it builds (#95): from above, in 2D, as a card
+                 among many is too small and too many for each its own WebGL. -->
+            <PrintDrawing printer={p.id} now={p.drawing} size={84} mode="2d" fallback={still} />
+          {:else}
+            {@render still()}
+          {/if}
         </div>
         <div class="who">
           <h2>{p.name}</h2>

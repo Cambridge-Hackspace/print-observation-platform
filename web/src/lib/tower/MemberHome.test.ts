@@ -83,6 +83,15 @@ describe('a member’s home at the kiosk', () => {
     expect(p.onbed).toHaveBeenCalledWith('x1');
   });
 
+  it('draws their print as it builds, when POP has its drawing (#95)', async () => {
+    pop(['x1']);
+    const r = render(MemberHome, props([{ ...printer('x1', {}), drawing: { layer: 3, layers: 10, fraction: 0.5, nozzle: null, approximate: false, stopped: false } }]));
+    await waitFor(() => expect(r.getAllByTestId('your-print')).toHaveLength(1));
+    const fig = r.getByTestId('your-print').querySelector('[data-testid="print-drawing"]') as HTMLElement;
+    expect(fig.dataset.layer).toBe('3');
+    expect(fig.textContent).toContain('On layer 4 of 10');
+  });
+
   it('offers no camera for a printer that has none', async () => {
     pop(['x1']);
     const r = render(MemberHome, props([printer('x1', {}, false)]));

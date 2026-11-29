@@ -39,3 +39,24 @@ place in its file can't be caught standing still this way.
 
 It's a drawing of what the file says, not of what the printer did. The camera
 shows that.
+
+## On the screens
+
+`web/src/lib/drawing/PrintDrawing.svelte` draws it, on the kiosk's "your
+print", the phone's watch page and the tower's cards:
+
+- **WebGL (three.js)** where the browser has it: a fixed three-quarter view,
+  the geometry uploaded once and only how far along it changing. The
+  printed layers are sage with a deeper shade every other layer, the one
+  being printed is drawn up to the nozzle (coral), and what's to come is a
+  faint dashed ghost. On the kiosk it turns slowly, and stays still when
+  reduced motion is set.
+- **A 2D canvas** otherwise, and always on the tower's cards (many small
+  cards, too many for each to have its own WebGL): the part from above, the
+  layer under this one, this one up to the nozzle, and the top layer's
+  outline as the ghost.
+- Until the drawing arrives, or for a print POP has no drawing of, the
+  printer's still picture.
+
+Not measured: the kiosk hardware's frame rate on a 300-layer part (#10).
+Nothing here has run on a Raspberry Pi.

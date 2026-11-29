@@ -6,6 +6,7 @@
   import { sensitive } from '../feedback/sensitive';
   import { call } from '../api';
   import { Button, PrinterDrawing, ProgressBar } from '../design';
+  import PrintDrawing from '../drawing/PrintDrawing.svelte';
   import type { ReportTaken } from '../generated/ReportTaken';
   import type { TowerPrinter } from '../generated/TowerPrinter';
   import { card, jobName, need } from './need';
@@ -79,7 +80,16 @@
           {@const w = card(p, now)}
           {@const n = need(p)}
           <section class="panel" aria-label="Your print on {p.name}" data-testid="your-print">
-            <PrinterDrawing kind="open" body="var(--pop-sage)" nozzle="var(--pop-coral)" size={220} part label="{p.name}, {w.state}" />
+            {#if p.drawing}
+              <!-- Their print as it builds (#95), turning while no one touches the kiosk. -->
+              <PrintDrawing printer={p.id} now={p.drawing} size={220} turning>
+                {#snippet fallback()}
+                  <PrinterDrawing kind="open" body="var(--pop-sage)" nozzle="var(--pop-coral)" size={220} part label="{p.name}, {w.state}" />
+                {/snippet}
+              </PrintDrawing>
+            {:else}
+              <PrinterDrawing kind="open" body="var(--pop-sage)" nozzle="var(--pop-coral)" size={220} part label="{p.name}, {w.state}" />
+            {/if}
             <div class="what">
               <span class="muted">Your print on {p.name}</span>
               <h2 use:sensitive={'file'}>{p.state.job ? jobName(p.state.job.name) : ''}</h2>

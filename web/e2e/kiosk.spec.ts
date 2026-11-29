@@ -166,6 +166,25 @@ test('a member sends a print they uploaded to a printer at the kiosk, and sees i
   const mine = page.getByTestId('your-print');
   await expect(mine).toContainText(`Your print on ${name}`);
   await expect(mine).toContainText('kiosk_test');
+  // Drawn as it builds (#95), from where the printer is in its file: the
+  // file's own layer marks, found here.
+  const gcode = readFileSync('../crates/pop-gcode/tests/fixtures/prusaslicer-mk4s.gcode', 'latin1');
+  const marks = [...gcode.matchAll(/^;LAYER_CHANGE/gm)].map((m) => Buffer.byteLength(gcode.slice(0, m.index), 'latin1'));
+  expect(marks).toHaveLength(10);
+  const drawing = mine.getByTestId('print-drawing');
+  for (const layer of [2, 6]) {
+    await set(name, { virtual_sdcard: { file_position: marks[layer]! + 40, progress: layer / 10 } });
+    await expect(drawing).toHaveAttribute('data-layer', String(layer));
+    await expect(drawing).toHaveAttribute('data-stopped', 'false');
+  }
+  // Drawn by the browser, not left as the still picture.
+  await expect(drawing.locator('canvas')).toBeVisible();
+  await expect(drawing).not.toHaveAttribute('data-renderer', 'none');
+  // When it stops, the drawing stops too, where it was.
+  await set(name, { print_stats: { state: 'paused' } });
+  await expect(drawing).toHaveAttribute('data-stopped', 'true');
+  await expect(drawing).toHaveAttribute('data-layer', '6');
+  await set(name, { print_stats: { state: 'printing' } });
   // On the tower too, named as theirs.
   await page.getByRole('button', { name: /Every printer/ }).click();
   await expect(card(page, name)).toHaveAttribute('data-need', 'printing');
