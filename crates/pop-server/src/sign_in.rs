@@ -109,6 +109,11 @@ impl SignIns {
         self.providers.iter().find(|p| p.id == id)
     }
 
+    /// Each provider's name, as members see it (#89).
+    pub fn names(&self) -> Vec<String> {
+        self.providers.iter().map(|p| p.label.clone()).collect()
+    }
+
     fn redirect_uri(&self, id: &str) -> String {
         format!("{}/api/sign-in/{id}/callback", self.public_url)
     }

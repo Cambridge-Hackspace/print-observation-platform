@@ -128,7 +128,15 @@ pub(crate) async fn begin(
             )));
         }
     };
-    let idle = at_kiosk.then_some(state.kiosk.idle_secs);
+    let idle = if at_kiosk {
+        Some(
+            crate::settings::kiosk(&state.db, &state.kiosk)
+                .await
+                .idle_secs,
+        )
+    } else {
+        None
+    };
     let token = users::start_session_via(&state.db, user, outside, idle, via)
         .await
         .map_err(|e| Box::new(e.into_response()))?;

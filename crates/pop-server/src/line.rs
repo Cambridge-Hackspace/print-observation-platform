@@ -195,11 +195,15 @@ pub fn spawn(
     lines: Lines,
     mut tower: watch::Receiver<Vec<TowerPrinter>>,
     notifier: crate::notify::Notifier,
-    hold_secs: u32,
+    file: crate::config::Kiosk,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             let printers = tower.borrow_and_update().clone();
+            // As the desk sets it now, over the file's (#89).
+            let hold_secs = crate::settings::kiosk(&lines.db, &file)
+                .await
+                .turn_hold_secs;
             match lines.advance(&printers, now(), i64::from(hold_secs)).await {
                 Ok(given) => {
                     for (printer, who) in given {

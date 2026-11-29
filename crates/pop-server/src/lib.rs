@@ -31,6 +31,7 @@ pub mod report;
 pub mod run;
 pub mod secrets;
 pub mod send;
+pub mod settings;
 pub mod sign_in;
 pub mod slicer_upload;
 pub mod tower;
@@ -476,6 +477,24 @@ pub fn routes() -> Vec<Route> {
             need: Need::Account,
             reach: Reach::Anywhere,
             handler: get(models::for_print),
+        },
+        // Settings (#89): the kiosk's, set on the desk over the file's, and
+        // what each adapter is.
+        Route {
+            method: Method::GET,
+            path: "/api/admin/settings",
+            effect: Effect::Read,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: get(settings::list),
+        },
+        Route {
+            method: Method::PUT,
+            path: "/api/admin/settings/{key}",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: put(settings::set),
         },
         // Today's numbers (#88): an admin's.
         Route {

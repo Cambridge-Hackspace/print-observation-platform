@@ -67,6 +67,11 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     (
         "PUT",
+        "/api/admin/settings/{key}",
+        "tests/settings.rs: the_desk_sets_the_kiosks_settings_over_the_files_and_back",
+    ),
+    (
+        "PUT",
         "/api/admin/checks/{check}",
         "tests/checks.rs: an_admin_sets_each_check_tower_wide_and_for_a_printer",
     ),
