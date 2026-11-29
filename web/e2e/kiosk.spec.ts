@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type APIRequestContext, type Page, request as newRequest } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
@@ -119,6 +120,57 @@ test('a finished print stays on the bed until someone clears it at the kiosk', a
   await expect(bed.getByRole('status')).toContainText('The Voron 2.4 is free for the next print.');
   await bed.getByRole('button', { name: 'Back to the printers' }).last().click();
   await expect(voron).toHaveAttribute('data-need', 'free');
+  await page.request.delete('/api/session', { data: {} });
+});
+
+test('a member sends a print they uploaded to a printer at the kiosk, and sees it running', async ({ page }) => {
+  // #41, #45, #50-#53 end to end: uploaded from the browser, chosen at the
+  // kiosk, past what the checks say, sent to a fake Klipper printer, and
+  // shown as theirs.
+  const signedIn = await page.request.post('/api/session', {
+    data: { username: 'e2e', password: process.env.POP_E2E_ADMIN_PASSWORD },
+  });
+  expect(signedIn.status()).toBe(200);
+  // The fake fleet's printers are made like the recording's Voron, which
+  // needs advanced training: an admin needs it as a member does (#17).
+  const me = (await (await page.request.get('/api/me')).json()) as { id: number };
+  const trained = await page.request.put(`/api/admin/users/${me.id}/training`, { data: { training: ['advanced'] } });
+  expect(trained.status(), await trained.text()).toBe(200);
+  const up = await page.request.post('/api/prints', {
+    headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': 'kiosk_test.gcode' },
+    data: readFileSync('../crates/pop-gcode/tests/fixtures/prusaslicer-mk4s.gcode'),
+  });
+  expect(up.status(), await up.text()).toBe(201);
+  await page.goto('/kiosk');
+  await expect(page.getByTestId('member-home')).toBeVisible();
+  await page.getByRole('button', { name: /Start a new print/ }).click();
+  const waiting = page.getByTestId('waiting-print').filter({ hasText: 'kiosk_test' });
+  await expect(waiting).toBeVisible();
+  let a11y = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
+  expect(a11y.violations, JSON.stringify(a11y.violations, null, 1)).toEqual([]);
+  await waiting.getByRole('button', { name: 'Choose a printer' }).click();
+  const choose = page.getByTestId('choose');
+  await expect(choose).toBeVisible();
+  // The first card is a free printer: the checks pass, or only warn.
+  const first = page.getByTestId('choose-printer').first();
+  await expect(first).toHaveAttribute('data-kind', /^(go|warn)$/);
+  a11y = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
+  expect(a11y.violations, JSON.stringify(a11y.violations, null, 1)).toEqual([]);
+  const name = (await first.getByRole('heading').textContent())!;
+  if ((await first.getAttribute('data-kind')) === 'warn') {
+    await first.getByRole('button', { name: 'Print here?' }).click();
+    await first.getByRole('button', { name: 'Print here anyway' }).click();
+  } else {
+    await first.getByRole('button', { name: 'Print here' }).click();
+  }
+  const mine = page.getByTestId('your-print');
+  await expect(mine).toContainText(`Your print on ${name}`);
+  await expect(mine).toContainText('kiosk_test');
+  // On the tower too, named as theirs.
+  await page.getByRole('button', { name: /Every printer/ }).click();
+  await expect(card(page, name)).toHaveAttribute('data-need', 'printing');
+  await expect(card(page, name)).toContainText('E2E’s kiosk_test');
+  await page.request.put(`/api/admin/users/${me.id}/training`, { data: { training: [] } });
   await page.request.delete('/api/session', { data: {} });
 });
 

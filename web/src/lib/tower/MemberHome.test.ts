@@ -46,6 +46,7 @@ const props = (printers: TowerPrinter[]) => ({
   printers,
   now: NOW,
   onprinters: vi.fn(),
+  onnew: vi.fn(),
   oncamera: vi.fn(),
   onbed: vi.fn(),
 });
@@ -98,5 +99,7 @@ describe('a member’s home at the kiosk', () => {
     expect(r.queryAllByTestId('your-print')).toHaveLength(0);
     await fireEvent.click(r.getByRole('button', { name: /Every printer/ }));
     expect(p.onprinters).toHaveBeenCalled();
+    await fireEvent.click(r.getByRole('button', { name: /Start a new print/ }));
+    expect(p.onnew).toHaveBeenCalled();
   });
 });

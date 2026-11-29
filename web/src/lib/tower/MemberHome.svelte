@@ -14,6 +14,7 @@
     printers,
     now,
     onprinters,
+    onnew,
     oncamera,
     onbed,
   }: {
@@ -23,6 +24,8 @@
     now: Date;
     /** Every printer on the tower. */
     onprinters: () => void;
+    /** Start a new print: the prints waiting (#52). */
+    onnew: () => void;
     /** Watch a printer's camera, full screen. */
     oncamera: (id: string) => void;
     /** A printer with the member's print done on its bed. */
@@ -108,6 +111,10 @@
       {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
     </div>
     <nav aria-label="Other things to do">
+      <button type="button" class="tile" onclick={onnew}>
+        <span class="mark" style:background="var(--pop-sage)" aria-hidden="true"></span>
+        <span class="words"><span class="title">Start a new print</span><span class="muted">Choose one you’ve sent, and a printer for it</span></span>
+      </button>
       <button type="button" class="tile" onclick={onprinters}>
         <span class="mark" style:background="var(--pop-butter)" aria-hidden="true"></span>
         <span class="words"><span class="title">Every printer</span><span class="muted">What each is doing, and which are free</span></span>
