@@ -35,6 +35,7 @@ pub mod send;
 pub mod settings;
 pub mod sign_in;
 pub mod slicer_upload;
+pub mod tell;
 pub mod tower;
 pub mod training;
 pub mod updater;
@@ -478,6 +479,15 @@ pub fn routes() -> Vec<Route> {
             need: Need::Account,
             reach: Reach::Anywhere,
             handler: delete(prints::delete),
+        },
+        // "Tell me when it's done" (#62): the owner's own switch.
+        Route {
+            method: Method::PUT,
+            path: "/api/prints/{id}/tell-me",
+            effect: Effect::Upload,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: put(prints::tell_me),
         },
         // Which printers on the tower a print was sliced for (#24).
         Route {

@@ -36,7 +36,7 @@ use crate::{
 /// "the filament ran out at layer 112" from "The filament ran out at layer
 /// 112.": the catalog's words, to go mid-sentence. A leading acronym ("PLA")
 /// keeps its capitals.
-fn mid_sentence(words: &str) -> String {
+pub(crate) fn mid_sentence(words: &str) -> String {
     let w = words.trim().trim_end_matches('.');
     let mut chars = w.chars();
     match (chars.next(), chars.next()) {

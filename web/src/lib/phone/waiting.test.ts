@@ -15,7 +15,7 @@ const plate: PrintPlate = {
 };
 
 function print(id: string, created_at: number, expires_at: number, expired_at: number | null = null): Print {
-  return { id, owner: { id: 1, name: 'grace' }, filename: `${id}.gcode`, format: 'gcode', bytes: 1, created_at, expires_at, expired_at, plates: [plate] };
+  return { id, owner: { id: 1, name: 'grace' }, filename: `${id}.gcode`, format: 'gcode', bytes: 1, created_at, expires_at, expired_at, plates: [plate], tell_me: null };
 }
 
 describe('your prints', () => {

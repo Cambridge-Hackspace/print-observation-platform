@@ -748,6 +748,10 @@ pub struct Print {
     #[ts(type = "number | null")]
     pub expired_at: Option<i64>,
     pub plates: Vec<PrintPlate>,
+    /// Its owner is sent a personal message when it is done or needs a hand
+    /// (#62). Null where POP sends no personal messages (#70), so there is
+    /// nothing to ask for.
+    pub tell_me: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

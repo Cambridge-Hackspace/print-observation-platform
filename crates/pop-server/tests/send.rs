@@ -873,3 +873,260 @@ async fn todays_numbers_count_what_was_sent_what_needed_a_hand_and_its_filament(
         .await;
     assert_eq!(code, StatusCode::FORBIDDEN);
 }
+
+/// Every personal message kept (#62): (to, kind, title, body, urgency, key).
+type Kept = (i64, String, String, Option<String>, String, String);
+
+async fn kept(db: &SqlitePool) -> Vec<Kept> {
+    sqlx::query_as(
+        "SELECT user_id, kind, title, body, urgency, dedupe_key FROM messages ORDER BY id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap()
+}
+
+async fn until_kept(db: &SqlitePool, n: usize) -> Vec<Kept> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let k = kept(db).await;
+        if k.len() >= n {
+            return k;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "only {k:?}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn messages(pop: &Pop) -> pop_server::messages::Messages {
+    // Kept for a relay this test never asks: tests/messages.rs hands them over.
+    pop_server::messages::Messages::new(
+        pop.db.clone(),
+        pop_server::sign_in::SignIns::new(vec![], ""),
+        "css",
+        "",
+    )
+}
+
+#[tokio::test]
+async fn a_member_who_asked_is_told_when_their_print_needs_a_hand_and_when_its_done() {
+    let mut pop = pop("MK4S", "").await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let tell = |on: bool| Some(json!({"on": on}));
+    let uri = format!("/api/prints/{id}/tell-me");
+    // With no personal messages, there's nothing to ask for.
+    let (_, body) = pop
+        .request(Method::GET, "/api/prints", &pop.grace, LOCAL, None)
+        .await;
+    assert_eq!(body[0]["tell_me"], Value::Null);
+    let (code, body) = pop
+        .request(Method::PUT, &uri, &pop.grace, LOCAL, tell(true))
+        .await;
+    assert_eq!(
+        (code, body["error"].as_str()),
+        (
+            StatusCode::CONFLICT,
+            Some("POP doesn't send personal messages here, so it can't tell you.")
+        )
+    );
+
+    pop.app = router(pop.state.clone().with_messages("CS:S"));
+    let (_, body) = pop
+        .request(Method::GET, "/api/prints", &pop.grace, LOCAL, None)
+        .await;
+    assert_eq!(body[0]["tell_me"], false);
+    // Only she may ask, for her own.
+    for who in [&pop.alan, &pop.ada] {
+        let (code, _) = pop.request(Method::PUT, &uri, who, LOCAL, tell(true)).await;
+        assert_eq!(code, StatusCode::NOT_FOUND, "{}", who.user.name);
+    }
+    let audited: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit")
+        .fetch_one(&pop.db)
+        .await
+        .unwrap();
+    let (code, body) = pop
+        .request(Method::PUT, &uri, &pop.grace, LOCAL, tell(true))
+        .await;
+    assert_eq!(code, StatusCode::NO_CONTENT, "{body}");
+    // Her wish about her own print: not an audit entry.
+    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit")
+        .fetch_one(&pop.db)
+        .await
+        .unwrap();
+    assert_eq!(after, audited);
+    let (_, body) = pop
+        .request(
+            Method::GET,
+            &format!("/api/prints/{id}"),
+            &pop.grace,
+            LOCAL,
+            None,
+        )
+        .await;
+    assert_eq!(body["tell_me"], true);
+
+    let _tell = pop_server::tell::spawn(pop.tower.clone(), pop.db.clone(), messages(&pop));
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    pop.until("printing", |p| p.state.status == PrinterStatus::Printing)
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(kept(&pop.db).await.is_empty(), "printing: nothing to tell");
+
+    pop.printer
+        .set(json!({"print_stats": {"state": "error", "message": "Heater extruder not heating"}}));
+    pop.until("needing a hand", |p| {
+        p.state.status == PrinterStatus::NeedsHand
+    })
+    .await;
+    let hand = until_kept(&pop.db, 1).await;
+    pop.printer
+        .set(json!({"print_stats": {"state": "complete"}}));
+    pop.until("done", |p| p.state.status == PrinterStatus::Done)
+        .await;
+    let both = until_kept(&pop.db, 2).await;
+    assert_eq!(both[0], hand[0]);
+    let grace = pop.grace.user.id;
+    let (to, kind, title, body, urgency, key) = &both[0];
+    assert_eq!(
+        (
+            *to,
+            kind.as_str(),
+            title.as_str(),
+            urgency.as_str(),
+            key.as_str()
+        ),
+        (
+            grace,
+            "print.needs_hand",
+            "Your print needs a hand",
+            "high",
+            "hand:1"
+        )
+    );
+    let body = body.as_deref().unwrap();
+    assert!(
+        body.starts_with("plate.gcode on the Voron 2.4 has stopped: "),
+        "{body}"
+    );
+    assert_eq!(
+        both[1],
+        (
+            grace,
+            "print.done".into(),
+            "Your print is done".into(),
+            Some("plate.gcode is done on the Voron 2.4: it's on the bed for you.".into()),
+            "normal".into(),
+            "done:1".into()
+        )
+    );
+    // Seen again and again: told once each.
+    pop.printer
+        .set(json!({"print_stats": {"state": "error", "message": "Again"}}));
+    pop.until("needing a hand again", |p| {
+        p.state.status == PrinterStatus::NeedsHand
+    })
+    .await;
+    pop.printer
+        .set(json!({"print_stats": {"state": "complete"}}));
+    pop.until("done again", |p| p.state.status == PrinterStatus::Done)
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(kept(&pop.db).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_member_who_did_not_ask_is_not_told() {
+    let mut pop = pop("MK4S", "").await;
+    pop.app = router(pop.state.clone().with_messages("CS:S"));
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    // Asked, then not.
+    let uri = format!("/api/prints/{id}/tell-me");
+    for on in [true, false] {
+        let (code, _) = pop
+            .request(
+                Method::PUT,
+                &uri,
+                &pop.grace,
+                LOCAL,
+                Some(json!({"on": on})),
+            )
+            .await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+    }
+    let _tell = pop_server::tell::spawn(pop.tower.clone(), pop.db.clone(), messages(&pop));
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    let tell_me: bool = sqlx::query_scalar("SELECT tell_me FROM sends")
+        .fetch_one(&pop.db)
+        .await
+        .unwrap();
+    assert!(!tell_me);
+    pop.until("printing", |p| p.state.status == PrinterStatus::Printing)
+        .await;
+    pop.printer
+        .set(json!({"print_stats": {"state": "complete"}}));
+    // Done on the tower first, then time for a message that must not come.
+    pop.until("done", |p| p.state.status == PrinterStatus::Done)
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(kept(&pop.db).await.is_empty());
+}
+
+#[tokio::test]
+async fn one_prints_wish_is_not_taken_for_a_later_print_of_the_same_name() {
+    let mut pop = pop("MK4S", "").await;
+    pop.app = router(pop.state.clone().with_messages("CS:S"));
+    let _tell = pop_server::tell::spawn(pop.tower.clone(), pop.db.clone(), messages(&pop));
+    // Grace asks, sends, and cancels it at the printer: never done.
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let uri = format!("/api/prints/{id}/tell-me");
+    let (code, _) = pop
+        .request(
+            Method::PUT,
+            &uri,
+            &pop.grace,
+            LOCAL,
+            Some(json!({"on": true})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::NO_CONTENT);
+    assert_eq!(pop.send(&id, &pop.grace, false).await.0, StatusCode::OK);
+    pop.until("printing", |p| p.state.status == PrinterStatus::Printing)
+        .await;
+    pop.printer
+        .set(json!({"print_stats": {"state": "cancelled"}}));
+    pop.until("cancelled", |p| p.state.status == PrinterStatus::Idle)
+        .await;
+    pop.state
+        .beds
+        .clear(&pop.voron, "Voron 2.4", &Actor::command_line())
+        .await
+        .unwrap();
+    // Alan sends a print of the same name, and didn't ask.
+    let id = pop
+        .store(&pop.alan, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    assert_eq!(pop.send(&id, &pop.alan, false).await.0, StatusCode::OK);
+    assert_eq!(pop.sends().await.len(), 2);
+    pop.until("printing alan's", |p| {
+        p.state.status == PrinterStatus::Printing
+            && p.state.job.as_ref().and_then(|j| j.owner.as_deref()) == Some("alan")
+    })
+    .await;
+    pop.printer
+        .set(json!({"print_stats": {"state": "complete", "filename": "plate.gcode"}}));
+    pop.until("done", |p| p.state.status == PrinterStatus::Done)
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        kept(&pop.db).await.is_empty(),
+        "grace's wish went with her print"
+    );
+}

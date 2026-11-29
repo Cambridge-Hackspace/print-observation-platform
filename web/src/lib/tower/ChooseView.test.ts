@@ -24,6 +24,7 @@ const PRINT: Print = {
   created_at: at - 3600,
   expires_at: at + 86400,
   expired_at: null,
+  tell_me: null,
   plates: [
     {
       index: 1,

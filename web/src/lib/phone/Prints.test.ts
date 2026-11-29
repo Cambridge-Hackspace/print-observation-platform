@@ -24,6 +24,7 @@ function made(id: string, filename: string, over: Partial<Print> = {}): Print {
     created_at: now - 120,
     expires_at: now + 13 * 86400 + 60,
     expired_at: null,
+    tell_me: null,
     plates: [
       {
         index: 1,
@@ -56,6 +57,12 @@ function pop(prints: Print[], refuse?: { status: number; error: string }) {
         const p = made('new', name, { created_at: now });
         prints = [p, ...prints];
         return json(p, 201);
+      }
+      const t = /^\/api\/prints\/([^/]+)\/tell-me$/.exec(url);
+      if (t && method === 'PUT') {
+        const on = (JSON.parse(String(init.body)) as { on: boolean }).on;
+        prints = prints.map((p) => (p.id === decodeURIComponent(t[1]!) ? { ...p, tell_me: on } : p));
+        return new Response(null, { status: 204 });
       }
       const m = /^\/api\/prints\/([^/]+)$/.exec(url);
       if (m && method === 'DELETE') {
@@ -132,5 +139,22 @@ describe('your prints', () => {
     await fireEvent.click(r.getByRole('button', { name: 'Delete it' }));
     await waitFor(() => expect(r.getAllByTestId('print')).toHaveLength(1));
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toEqual(['/api/prints/a1']);
+  });
+
+  it('ask to be told when a print is done, only where POP sends messages', async () => {
+    const calls = pop([made('a1', 'bracket.gcode', { tell_me: false }), made('b2', 'clip.gcode')]);
+    const r = render(Prints);
+    await waitFor(() => expect(r.getAllByTestId('print')).toHaveLength(2));
+    const boxes = r.getAllByRole('checkbox', { name: /Tell me when it’s done/ });
+    expect(boxes).toHaveLength(1);
+    expect((boxes[0] as HTMLInputElement).checked).toBe(false);
+    await fireEvent.click(boxes[0]!);
+    await waitFor(() => expect((r.getByRole('checkbox') as HTMLInputElement).checked).toBe(true));
+    await fireEvent.click(r.getByRole('checkbox'));
+    await waitFor(() => expect((r.getByRole('checkbox') as HTMLInputElement).checked).toBe(false));
+    expect(calls.filter((c) => c.method === 'PUT').map((c) => [c.url, c.body])).toEqual([
+      ['/api/prints/a1/tell-me', '{"on":true}'],
+      ['/api/prints/a1/tell-me', '{"on":false}'],
+    ]);
   });
 });

@@ -555,6 +555,10 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         m
     });
     let _messages = messages.clone().map(pop_server::messages::spawn);
+    // "Tell me when it's done" (#62).
+    let _tell = messages
+        .clone()
+        .map(|m| pop_server::tell::spawn(state.tower.clone(), state.db.clone(), m));
     let _lines = pop_server::line::spawn(
         state.lines.clone(),
         state.tower.clone(),
