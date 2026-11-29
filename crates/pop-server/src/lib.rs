@@ -10,6 +10,7 @@ pub mod backup;
 pub mod bed;
 pub mod cameras;
 pub mod card_sign_in;
+pub mod checks;
 pub mod config;
 pub mod css_device;
 pub mod db;
@@ -464,6 +465,32 @@ pub fn routes() -> Vec<Route> {
             need: Need::Account,
             reach: Reach::Anywhere,
             handler: get(models::for_print),
+        },
+        // ---- the checks that can stop a print (#43) ----
+        // How each behaves, tower-wide and for each printer: an admin's.
+        Route {
+            method: Method::GET,
+            path: "/api/admin/checks",
+            effect: Effect::Read,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: get(checks::list),
+        },
+        Route {
+            method: Method::PUT,
+            path: "/api/admin/checks/{check}",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: put(checks::set_tower),
+        },
+        Route {
+            method: Method::PUT,
+            path: "/api/admin/printers/{bam_id}/checks/{check}",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: put(checks::set_printer),
         },
         // ---- printer models (#24) ----
         // What slicers call the printers, as admins join them to BAM!'s.

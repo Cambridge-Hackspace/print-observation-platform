@@ -10,6 +10,7 @@
   import People from './People.svelte';
   import Kiosks from './Kiosks.svelte';
   import Models from './Models.svelte';
+  import Checks from './Checks.svelte';
   import SecretForm, { type Secret } from './SecretForm.svelte';
   import type { UpdaterStatus } from '../generated/UpdaterStatus';
   import { connectsBy, fieldsSay, needsAccessCode, needsYou, now, offered, training, updaterSays, whatItNeeds, type Now } from './desk';
@@ -225,6 +226,8 @@
   </div>
 
   <People printers={printers ?? []} {me} />
+
+  <Checks printers={printers ?? []} />
 
   <Models />
 

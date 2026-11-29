@@ -1,0 +1,490 @@
+//! The checks that can stop a print being sent (#43): the engine, and how
+//! each is set. What each check asks is #44's.
+//!
+//! Every check is **off** (not run), **warn** (the member is told why, and may
+//! carry on, which is audited) or **block** (the print may not go). Each has a
+//! tower-wide setting, and an admin may set it otherwise for one printer: a
+//! printer's own setting wins. A check never set is as [`default_mode`]
+//! says.
+//!
+//! Every result names its check and says why in words for the member, passed
+//! or not, so the kiosk can show the whole list.
+
+use std::{collections::HashMap, future::Future};
+
+use axum::{
+    Extension, Json,
+    extract::{Path, State, rejection::JsonRejection},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use sqlx::SqlitePool;
+
+use crate::{
+    AppState,
+    api::{
+        ApiError, AuditKind, CheckKind, CheckMode, CheckOverride, CheckSetting, CheckSettings,
+        CheckVerdict, NewCheckMode, PrintCheck, User,
+    },
+    audit::{self, Actor, Event},
+};
+
+/// Every check, in the order they run and are shown.
+pub const ALL: [CheckKind; 4] = [
+    CheckKind::Training,
+    CheckKind::BedCleared,
+    CheckKind::Model,
+    CheckKind::Material,
+];
+
+/// How a check is set until an admin says otherwise. Training and a cleared
+/// bed block: one is a rule of the space, the other a print on a print. The
+/// model and the material warn: a member may know better than the file.
+pub fn default_mode(check: CheckKind) -> CheckMode {
+    match check {
+        CheckKind::Training | CheckKind::BedCleared => CheckMode::Block,
+        CheckKind::Model | CheckKind::Material => CheckMode::Warn,
+    }
+}
+
+/// A check's name, as members see it in front of its reason.
+pub fn label(check: CheckKind) -> &'static str {
+    match check {
+        CheckKind::Training => "Training",
+        CheckKind::BedCleared => "Bed",
+        CheckKind::Model => "Printer model",
+        CheckKind::Material => "Material",
+    }
+}
+
+fn mode_str(m: CheckMode) -> &'static str {
+    match m {
+        CheckMode::Off => "off",
+        CheckMode::Warn => "warn",
+        CheckMode::Block => "block",
+    }
+}
+
+fn mode_from(s: &str) -> Option<CheckMode> {
+    match s {
+        "off" => Some(CheckMode::Off),
+        "warn" => Some(CheckMode::Warn),
+        "block" => Some(CheckMode::Block),
+        _ => None,
+    }
+}
+
+fn kind_str(k: CheckKind) -> &'static str {
+    match k {
+        CheckKind::Training => "training",
+        CheckKind::BedCleared => "bed_cleared",
+        CheckKind::Model => "model",
+        CheckKind::Material => "material",
+    }
+}
+
+fn kind_from(s: &str) -> Option<CheckKind> {
+    ALL.into_iter().find(|k| kind_str(*k) == s)
+}
+
+/// How every check is set, as last read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Modes {
+    tower: HashMap<CheckKind, CheckMode>,
+    printers: HashMap<(String, CheckKind), CheckMode>,
+}
+
+impl Modes {
+    pub async fn load(db: &SqlitePool) -> Result<Self, sqlx::Error> {
+        let rows: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT kind, bam_id, mode FROM check_modes")
+                .fetch_all(db)
+                .await?;
+        let mut m = Self::default();
+        // A row this build cannot read is left out: its check is then as the
+        // tower or the default says, never off by accident.
+        for (kind, bam_id, mode) in rows {
+            let (Some(kind), Some(mode)) = (kind_from(&kind), mode_from(&mode)) else {
+                continue;
+            };
+            if bam_id.is_empty() {
+                m.tower.insert(kind, mode);
+            } else {
+                m.printers.insert((bam_id, kind), mode);
+            }
+        }
+        Ok(m)
+    }
+
+    /// How `check` is set tower-wide.
+    pub fn tower(&self, check: CheckKind) -> CheckMode {
+        self.tower
+            .get(&check)
+            .copied()
+            .unwrap_or_else(|| default_mode(check))
+    }
+
+    /// How `check` is set for `printer`: its own setting, or the tower's.
+    pub fn mode(&self, printer: &str, check: CheckKind) -> CheckMode {
+        self.printers
+            .get(&(printer.to_owned(), check))
+            .copied()
+            .unwrap_or_else(|| self.tower(check))
+    }
+}
+
+/// What a check found, in words for the member.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Pass(String),
+    Fail(String),
+}
+
+/// Run every check that is not off for `printer`, as `modes` sets them,
+/// asking `check` for each: whether the print may go, and what to warn of.
+pub async fn run<F, Fut>(modes: &Modes, printer: &str, mut check: F) -> CheckVerdict
+where
+    F: FnMut(CheckKind) -> Fut,
+    Fut: Future<Output = Outcome>,
+{
+    let mut results = Vec::new();
+    for kind in ALL {
+        let mode = modes.mode(printer, kind);
+        if mode == CheckMode::Off {
+            continue;
+        }
+        let (passed, why) = match check(kind).await {
+            Outcome::Pass(w) => (true, w),
+            Outcome::Fail(w) => (false, w),
+        };
+        results.push(PrintCheck {
+            check: kind,
+            mode,
+            passed,
+            reason: format!("{}: {why}", label(kind)),
+        });
+    }
+    let failed = |m: CheckMode| results.iter().any(|r| !r.passed && r.mode == m);
+    CheckVerdict {
+        blocked: failed(CheckMode::Block),
+        warned: failed(CheckMode::Warn),
+        results,
+    }
+}
+
+/// Record that `member` sent `print` to `printer` past what `verdict` warned
+/// of: what each warning said. Nothing is recorded when nothing warned. A
+/// blocked verdict is never carried past, so it is refused here too.
+pub async fn carried_on(
+    conn: &mut sqlx::SqliteConnection,
+    member: &User,
+    printer: &str,
+    print: &str,
+    verdict: &CheckVerdict,
+) -> Result<(), CarryOnError> {
+    if verdict.blocked {
+        return Err(CarryOnError::Blocked);
+    }
+    if !verdict.warned {
+        return Ok(());
+    }
+    let warnings: Vec<&str> = verdict
+        .results
+        .iter()
+        .filter(|r| !r.passed && r.mode == CheckMode::Warn)
+        .map(|r| r.reason.as_str())
+        .collect();
+    audit::record(
+        conn,
+        &Actor::user(member.id, &member.name),
+        Event {
+            kind: AuditKind::ChecksOverridden,
+            printer: None,
+            subject: Some((member.id, &member.name)),
+            summary: format!(
+                "{} sent {print:?} to {printer} past {}: {}",
+                member.name,
+                if warnings.len() == 1 {
+                    "a warning"
+                } else {
+                    "warnings"
+                },
+                warnings.join(" ")
+            ),
+        },
+    )
+    .await
+    .map_err(CarryOnError::Database)
+}
+
+#[derive(Debug)]
+pub enum CarryOnError {
+    /// A check that blocks failed.
+    Blocked,
+    Database(sqlx::Error),
+}
+
+fn error(code: StatusCode, msg: impl Into<String>) -> Response {
+    (code, Json(ApiError { error: msg.into() })).into_response()
+}
+
+fn no_such_check(s: &str) -> Response {
+    error(
+        StatusCode::NOT_FOUND,
+        format!(
+            "there is no check {s:?}: the checks are {}",
+            ALL.map(kind_str).join(", ")
+        ),
+    )
+}
+
+/// `GET /api/admin/checks`: every check tower-wide, and each printer's own.
+pub async fn list(State(state): State<AppState>) -> Response {
+    match Modes::load(&state.db).await {
+        Ok(m) => {
+            let mut overrides: Vec<CheckOverride> = m
+                .printers
+                .iter()
+                .map(|((printer, check), mode)| CheckOverride {
+                    printer: printer.clone(),
+                    check: *check,
+                    mode: *mode,
+                })
+                .collect();
+            // By printer, then in the order the checks run.
+            let at = |k: CheckKind| ALL.iter().position(|a| *a == k);
+            overrides.sort_by(|a, b| (&a.printer, at(a.check)).cmp(&(&b.printer, at(b.check))));
+            Json(CheckSettings {
+                tower: ALL
+                    .map(|check| CheckSetting {
+                        check,
+                        mode: m.tower(check),
+                    })
+                    .to_vec(),
+                overrides,
+            })
+            .into_response()
+        }
+        Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
+    }
+}
+
+async fn set(
+    state: &AppState,
+    admin: &User,
+    bam_id: &str,
+    check: &str,
+    body: Result<Json<NewCheckMode>, JsonRejection>,
+) -> Response {
+    let Some(check) = kind_from(check) else {
+        return no_such_check(check);
+    };
+    let Json(body) = match body {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e.body_text()),
+    };
+    let tower = bam_id.is_empty();
+    if tower && body.mode.is_none() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "mode: off, warn or block. A check is always set tower-wide",
+        );
+    }
+    let what = if tower {
+        "the tower".to_owned()
+    } else {
+        format!("the printer {bam_id}")
+    };
+    let done = async {
+        let mut tx = state.db.begin().await?;
+        let summary = match body.mode {
+            Some(mode) => {
+                sqlx::query(
+                    "INSERT INTO check_modes (kind, bam_id, mode) VALUES (?, ?, ?) \
+                     ON CONFLICT (kind, bam_id) DO UPDATE SET mode = excluded.mode",
+                )
+                .bind(kind_str(check))
+                .bind(bam_id)
+                .bind(mode_str(mode))
+                .execute(&mut *tx)
+                .await?;
+                format!(
+                    "{} set the {} check to {} for {what}",
+                    admin.name,
+                    label(check).to_lowercase(),
+                    mode_str(mode)
+                )
+            }
+            None => {
+                sqlx::query("DELETE FROM check_modes WHERE kind = ? AND bam_id = ?")
+                    .bind(kind_str(check))
+                    .bind(bam_id)
+                    .execute(&mut *tx)
+                    .await?;
+                format!(
+                    "{} set the {} check for {what} back to the tower's",
+                    admin.name,
+                    label(check).to_lowercase()
+                )
+            }
+        };
+        audit::record(
+            &mut tx,
+            &Actor::user(admin.id, &admin.name),
+            Event {
+                kind: AuditKind::CheckModeSet,
+                printer: (!tower).then_some(bam_id),
+                subject: None,
+                summary,
+            },
+        )
+        .await?;
+        tx.commit().await
+    }
+    .await;
+    match done {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
+    }
+}
+
+/// `PUT /api/admin/checks/{check}`: how a check behaves tower-wide.
+pub async fn set_tower(
+    State(state): State<AppState>,
+    Extension(admin): Extension<User>,
+    Path(check): Path<String>,
+    body: Result<Json<NewCheckMode>, JsonRejection>,
+) -> Response {
+    set(&state, &admin, "", &check, body).await
+}
+
+/// `PUT /api/admin/printers/{bam_id}/checks/{check}`: how a check behaves
+/// for one printer, or, with a null mode, as the tower's does.
+pub async fn set_printer(
+    State(state): State<AppState>,
+    Extension(admin): Extension<User>,
+    Path((bam_id, check)): Path<(String, String)>,
+    body: Result<Json<NewCheckMode>, JsonRejection>,
+) -> Response {
+    if bam_id.trim().is_empty() {
+        return error(StatusCode::NOT_FOUND, "There's no such printer.");
+    }
+    set(&state, &admin, &bam_id, &check, body).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn modes(tower: &[(CheckKind, CheckMode)], printers: &[(&str, CheckKind, CheckMode)]) -> Modes {
+        Modes {
+            tower: tower.iter().copied().collect(),
+            printers: printers
+                .iter()
+                .map(|(p, k, m)| (((*p).to_owned(), *k), *m))
+                .collect(),
+        }
+    }
+
+    /// Every check fails, saying so.
+    async fn all_fail(m: &Modes, printer: &str) -> CheckVerdict {
+        run(m, printer, |k| async move {
+            Outcome::Fail(format!("{k:?} failed"))
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn each_mode_does_what_it_says() {
+        use CheckKind::*;
+        use CheckMode::*;
+        for (mode, ran, blocked, warned) in [
+            (Off, false, false, false),
+            (Warn, true, false, true),
+            (Block, true, true, false),
+        ] {
+            let m = modes(
+                &[
+                    (Training, Off),
+                    (BedCleared, Off),
+                    (Model, mode),
+                    (Material, Off),
+                ],
+                &[],
+            );
+            let v = all_fail(&m, "p").await;
+            assert_eq!(v.results.len(), usize::from(ran), "{mode:?}");
+            assert_eq!((v.blocked, v.warned), (blocked, warned), "{mode:?}");
+            // Passing, nothing is blocked or warned of, whatever the mode.
+            let pass = run(&m, "p", |_| async { Outcome::Pass("fine".into()) }).await;
+            assert!(!pass.blocked && !pass.warned, "{mode:?}");
+            assert_eq!(pass.results.len(), usize::from(ran));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_result_names_its_check_and_says_why() {
+        let m = modes(&[], &[]);
+        let v = run(&m, "p", |k| async move {
+            if k == CheckKind::Model {
+                Outcome::Fail("it was sliced for an MK4S".into())
+            } else {
+                Outcome::Pass("fine".into())
+            }
+        })
+        .await;
+        let reasons: Vec<(&str, bool)> = v
+            .results
+            .iter()
+            .map(|r| (r.reason.as_str(), r.passed))
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                ("Training: fine", true),
+                ("Bed: fine", true),
+                ("Printer model: it was sliced for an MK4S", false),
+                ("Material: fine", true),
+            ]
+        );
+        assert!(v.warned && !v.blocked, "the model warns by default");
+    }
+
+    #[tokio::test]
+    async fn a_printers_own_setting_wins_over_the_towers() {
+        use CheckKind::*;
+        use CheckMode::*;
+        let m = modes(
+            &[(Model, Block)],
+            &[("voron", Model, Off), ("mk4", Material, Block)],
+        );
+        assert_eq!(m.mode("voron", Model), Off);
+        assert_eq!(m.mode("ender", Model), Block, "the tower's");
+        assert_eq!(m.mode("mk4", Material), Block);
+        assert_eq!(m.mode("voron", Material), Warn, "the default");
+        assert!(
+            !all_fail(&m, "voron")
+                .await
+                .results
+                .iter()
+                .any(|r| r.check == Model)
+        );
+    }
+
+    #[test]
+    fn unset_checks_are_as_the_defaults_say() {
+        let m = Modes::default();
+        assert_eq!(m.tower(CheckKind::Training), CheckMode::Block);
+        assert_eq!(m.tower(CheckKind::BedCleared), CheckMode::Block);
+        assert_eq!(m.tower(CheckKind::Model), CheckMode::Warn);
+        assert_eq!(m.tower(CheckKind::Material), CheckMode::Warn);
+        for k in ALL {
+            assert_eq!(kind_from(kind_str(k)), Some(k));
+            // As the API writes it, so a path names a check as its body does.
+            assert_eq!(serde_json::to_value(k).unwrap(), kind_str(k));
+        }
+        for m in [CheckMode::Off, CheckMode::Warn, CheckMode::Block] {
+            assert_eq!(mode_from(mode_str(m)), Some(m));
+        }
+    }
+}

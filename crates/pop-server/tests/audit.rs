@@ -46,6 +46,16 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
         "tests/prints.rs: the_browser_uploads_a_print_and_sees_what_pop_read",
     ),
     (
+        "PUT",
+        "/api/admin/checks/{check}",
+        "tests/checks.rs: an_admin_sets_each_check_tower_wide_and_for_a_printer",
+    ),
+    (
+        "PUT",
+        "/api/admin/printers/{bam_id}/checks/{check}",
+        "tests/checks.rs: an_admin_sets_each_check_tower_wide_and_for_a_printer",
+    ),
+    (
         "POST",
         "/api/admin/model-aliases",
         "tests/models.rs: an_admins_alias_joins_a_model_until_it_is_taken_away",
