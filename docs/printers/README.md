@@ -1,8 +1,8 @@
 # Printers
 
 How POP reaches each kind of printer: [Bambu](bambu.md),
-[OctoPrint](octoprint.md), [PrusaLink](prusalink.md). Klipper printers are
-reached through Moonraker. Every driver reports into one state model (#25):
+[OctoPrint](octoprint.md), [PrusaLink](prusalink.md), [USB](usb.md).
+Klipper printers are reached through Moonraker. Every driver reports into one state model (#25):
 offline, idle, printing, paused, needs a hand, or done.
 
 ## What is on the bed
@@ -49,7 +49,8 @@ never staged on it early. In order:
    the print is still waiting, and the printer is as it was.
 
 Klipper printers (Moonraker), printers behind OctoPrint, and Prusa printers
-through PrusaLink, and Bambu printers (#32), are sent prints. A printer may tidy the
+through PrusaLink, Bambu printers (#32), and Marlin printers on USB (#34)
+are sent prints. A printer may tidy the
 name of a file it is given (OctoPrint turns spaces into underscores): POP
 keeps the name the printer gave it, which is how the tower knows whose print
 a printer is on.

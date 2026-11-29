@@ -288,7 +288,11 @@ pub fn printer_from(
                     }
                 }
                 "usb_serial" => addressed(&mut problem, "USB").and_then(|a| {
-                    if a.starts_with('/') {
+                    // Its speed after an @, if it isn't 115200 (#34).
+                    let baud_ok = a
+                        .rsplit_once('@')
+                        .is_none_or(|(_, b)| b.parse::<u32>().is_ok_and(|n| n > 0));
+                    if a.starts_with('/') && baud_ok {
                         Some(Connection::UsbSerial {
                             device: a.to_owned(),
                         })
@@ -296,7 +300,7 @@ pub fn printer_from(
                         problem(
                             &map.address,
                             format!(
-                                "{a:?}: a USB printer's address is its device, such as /dev/ttyACM0"
+                                "{a:?}: a USB printer's address is its device, such as /dev/ttyACM0, with its baud after an @ if it isn't 115200, as /dev/ttyUSB0@250000"
                             ),
                         );
                         None
