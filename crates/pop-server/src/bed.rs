@@ -124,6 +124,23 @@ impl Beds {
         );
         let finished = matches!(state.status, PrinterStatus::Done)
             || (state.status == PrinterStatus::NeedsHand && job.is_some());
+        // The same print, now known to be someone's (#45): the runner can
+        // see a print start before it has read whose POP sent.
+        if let (Some(b), Some(j)) = (beds.get_mut(id), job)
+            && b.cleared_at.is_none()
+            && let Some(had) = b.job.as_mut()
+            && had.name == j.name
+            && had.owner.is_none()
+            && j.owner.is_some()
+        {
+            sqlx::query("UPDATE printer_beds SET job_owner = ? WHERE bam_id = ?")
+                .bind(&j.owner)
+                .bind(id)
+                .execute(&self.db)
+                .await?;
+            had.owner = j.owner.clone();
+            return Ok(true);
+        }
         let now_on = match beds.get(id) {
             // Taken: only a new print begun changes it.
             Some(b) if b.cleared_at.is_none() => running && name(job) != name(b.job.as_ref()),

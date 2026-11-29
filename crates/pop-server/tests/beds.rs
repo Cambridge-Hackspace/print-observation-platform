@@ -161,3 +161,39 @@ async fn a_cleared_bed_stays_clear_while_the_printer_says_the_same_print_is_done
         ]
     );
 }
+
+#[tokio::test]
+async fn whose_print_it_is_is_taken_when_it_is_known_after_it_started() {
+    // POP sends a print (#45), the printer starts it, and the runner sees it
+    // printing before it has read whose it is.
+    let (_dir, db, beds) = beds().await;
+    assert!(
+        beds.observe("p", &report(PrinterStatus::Printing, Some("a")))
+            .await
+            .unwrap()
+    );
+    let mut known = report(PrinterStatus::Printing, Some("a"));
+    known.job.as_mut().unwrap().owner = Some("Grace".into());
+    assert!(
+        beds.observe("p", &known).await.unwrap(),
+        "now it is someone's"
+    );
+    let owner = |b: &Beds| {
+        let b = b.clone();
+        async move { b.on_bed("p").await.unwrap().unwrap().job.unwrap().owner }
+    };
+    assert_eq!(owner(&beds).await.as_deref(), Some("Grace"));
+    assert_eq!(
+        owner(&Beds::new(db.clone())).await.as_deref(),
+        Some("Grace"),
+        "kept"
+    );
+    // Known, it is not taken away by a report that does not say.
+    assert!(
+        !beds
+            .observe("p", &report(PrinterStatus::Printing, Some("a")))
+            .await
+            .unwrap()
+    );
+    assert_eq!(owner(&beds).await.as_deref(), Some("Grace"));
+}

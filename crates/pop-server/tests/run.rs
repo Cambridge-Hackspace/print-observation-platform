@@ -80,6 +80,8 @@ async fn pop(added: &[&str]) -> Pop {
     let (tower, _) = run::spawn(run::Runner {
         db: db.clone(),
         beds: state.beds.clone(),
+        senders: state.senders.clone(),
+        sent: state.sent.clone(),
         secrets: Secrets::none(),
         fields: FieldMap::default(),
         view,

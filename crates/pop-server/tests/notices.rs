@@ -119,6 +119,8 @@ async fn pop(webhook: Option<&str>) -> Pop {
     let (tower_rx, _) = run::spawn(run::Runner {
         db: db.clone(),
         beds: pop_server::bed::Beds::new(db.clone()),
+        senders: Default::default(),
+        sent: Default::default(),
         secrets: Secrets::none(),
         fields: FieldMap::default(),
         view,

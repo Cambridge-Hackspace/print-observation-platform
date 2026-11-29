@@ -693,3 +693,41 @@ fn the_reader_survives_whatever_an_archive_holds() {
         );
     }
 }
+
+/// A plate's G-code, as `extract_plate` streams it.
+fn extract(bytes: &[u8], index: u32, limit: u64) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    pop_gcode::extract_plate(std::io::Cursor::new(bytes), index, limit, |b| {
+        out.extend_from_slice(b)
+    })?;
+    Ok(out)
+}
+
+#[test]
+fn a_plates_gcode_comes_out_byte_for_byte_and_no_other_plates() {
+    // Stored and deflated alike, as slicers write both.
+    let two = b"; printer_model = two\nG28\nG1 X10\n".repeat(500);
+    let bytes = archive(&[
+        Item {
+            deflate: false,
+            ..item("Metadata/plate_1.gcode", b"; printer_model = one\n")
+        },
+        item("Metadata/plate_2.gcode", &two),
+        item("Metadata/plate_02.gcode", b"; not plate two\n"),
+    ]);
+    assert_eq!(extract(&bytes, 2, 1 << 20).unwrap(), two);
+    assert_eq!(
+        extract(&bytes, 1, 1 << 20).unwrap(),
+        b"; printer_model = one\n"
+    );
+    assert_eq!(extract(&bytes, 3, 1 << 20), Err(Error::NoGcode));
+    assert_eq!(extract(&bytes, 2, 100), Err(Error::TooLarge("the G-code")));
+    assert_eq!(extract(b"not a zip", 1, 100), Err(Error::NotAnArchive));
+    // A slicer's own archive: what comes out reads as its plate does.
+    let orca = fixture("orcaslicer-ender3v2.gcode.3mf");
+    let gcode = extract(&orca, 1, 1 << 30).unwrap();
+    assert_eq!(
+        pop_gcode::read(&gcode).printer_model.as_deref(),
+        Some("Creality Ender-3 V2")
+    );
+}

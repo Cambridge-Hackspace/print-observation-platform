@@ -29,6 +29,7 @@ pub mod prints;
 pub mod report;
 pub mod run;
 pub mod secrets;
+pub mod send;
 pub mod sign_in;
 pub mod slicer_upload;
 pub mod tower;
@@ -115,12 +116,18 @@ pub struct AppState {
     pub training: config::Training,
     /// What is on each printer's bed (#36).
     pub beds: bed::Beds,
+    /// How to send each running printer a print (#45), kept by the runner.
+    pub senders: run::Senders,
+    /// Told when a print is sent (#45), so the runner names its owner.
+    pub sent: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
     pub fn new(db: SqlitePool, assets: Arc<dyn Assets>) -> Self {
         Self {
             beds: bed::Beds::new(db.clone()),
+            senders: run::Senders::default(),
+            sent: Arc::new(tokio::sync::Notify::new()),
             checks: Arc::new(vec![Arc::new(Database(db.clone()))]),
             db,
             events: Events::new(),
@@ -491,6 +498,16 @@ pub fn routes() -> Vec<Route> {
             need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
             handler: put(checks::set_printer),
+        },
+        // Sending a print (#45): at the kiosk, a member's own, to a free
+        // printer on the tower, past the checks.
+        Route {
+            method: Method::POST,
+            path: "/api/prints/{id}/send",
+            effect: Effect::ControlsPrinter,
+            need: Need::Class(Class::Printer),
+            reach: Reach::Anywhere,
+            handler: post(send::send),
         },
         // "I've cleared the bed" (#47): at the kiosk, by a member, or an
         // admin where [kiosk] bed_cleared_by says.

@@ -51,6 +51,32 @@ pub struct Runner {
     /// What is on each bed (#36): the runner tells it what each printer
     /// reports, and screens are sent what it says.
     pub beds: crate::bed::Beds,
+    /// The drivers of the printers that run, for sending a print (#45).
+    pub senders: Senders,
+    /// Told when a print is sent (#45): whose it is is read again.
+    pub sent: Arc<Notify>,
+}
+
+/// How to make each running printer's driver, by id, for sending it a print
+/// (#45): kept as the runner runs them.
+#[derive(Clone, Default)]
+pub struct Senders(Arc<std::sync::Mutex<BTreeMap<String, Factory>>>);
+
+impl Senders {
+    /// What sends printer `id` a print, if it runs and its driver can.
+    pub fn sender(&self, id: &str) -> Option<Box<dyn pop_printers::Sender>> {
+        let factory = self.0.lock().unwrap().get(id).cloned()?;
+        factory().sender()
+    }
+
+    /// Run `id` with `factory`, as a test's fleet does.
+    pub fn set(&self, id: &str, factory: Option<Factory>) {
+        let mut m = self.0.lock().unwrap();
+        match factory {
+            Some(f) => m.insert(id.to_owned(), f),
+            None => m.remove(id),
+        };
+    }
 }
 
 /// A printer as it runs: its settings, and the access code it was given.
@@ -119,8 +145,16 @@ async fn run(mut r: Runner, tx: watch::Sender<Vec<TowerPrinter>>) {
     let mut updates = fleet.updates();
     let mut running: BTreeMap<String, Running> = BTreeMap::new();
     r.view.mark_changed();
+    let owners = || async {
+        crate::send::owners(&r.db).await.unwrap_or_else(|e| {
+            tracing::error!("whose prints the printers are on: {e}");
+            BTreeMap::new()
+        })
+    };
+    let mut sent = owners().await;
     loop {
         tokio::select! {
+            () = r.sent.notified() => sent = owners().await,
             changed = r.view.changed() => {
                 if changed.is_err() {
                     return;
@@ -134,13 +168,14 @@ async fn run(mut r: Runner, tx: watch::Sender<Vec<TowerPrinter>>) {
                 Err(RecvError::Closed) => return,
             },
         }
-        let on_beds = beds(&r.beds, &fleet, &running).await;
+        let on_beds = beds(&r.beds, &fleet, &running, &sent).await;
         publish(
             &r.events,
             &tx,
             &fleet,
             &running,
             &on_beds,
+            &sent,
             r.cameras.is_some(),
         );
         if let Some(tx) = &r.cameras {
@@ -245,6 +280,7 @@ async fn reconcile(r: &Runner, fleet: &mut Fleet, running: &mut BTreeMap<String,
         let keep = wanted.contains_key(id);
         if !keep {
             fleet.remove(id);
+            r.senders.set(id, None);
         }
         keep
     });
@@ -266,6 +302,7 @@ async fn reconcile(r: &Runner, fleet: &mut Fleet, running: &mut BTreeMap<String,
             continue;
         }
         fleet.remove(&id);
+        r.senders.set(&id, f.clone());
         if let Some(factory) = f {
             fleet.add(Printer {
                 id: id.clone(),
@@ -307,9 +344,12 @@ async fn beds(
     beds: &crate::bed::Beds,
     fleet: &Fleet,
     running: &BTreeMap<String, Running>,
+    sent: &BTreeMap<String, (String, String)>,
 ) -> BTreeMap<String, crate::api::OnBed> {
     for id in running.keys() {
-        if let Some(state) = fleet.state(id)
+        if let Some(state) = fleet
+            .state(id)
+            .map(|s| crate::send::with_owner(s, sent.get(id)))
             && let Err(e) = beds.observe(id, &state).await
         {
             tracing::error!("what is on {id}'s bed: {e}");
@@ -327,6 +367,7 @@ fn publish(
     fleet: &Fleet,
     running: &BTreeMap<String, Running>,
     on_beds: &BTreeMap<String, crate::api::OnBed>,
+    sent: &BTreeMap<String, (String, String)>,
     cameras: bool,
 ) {
     let mut printers: Vec<TowerPrinter> = running
@@ -334,7 +375,10 @@ fn publish(
         .map(|(id, r)| TowerPrinter {
             id: id.clone(),
             name: r.config.name.clone(),
-            state: fleet.state(id).unwrap_or_else(PrinterState::offline),
+            state: crate::send::with_owner(
+                fleet.state(id).unwrap_or_else(PrinterState::offline),
+                sent.get(id),
+            ),
             watched: r.watched,
             materials: r.config.materials.clone(),
             training: r.config.training.clone(),

@@ -558,6 +558,8 @@ pub enum AuditKind {
     CheckModeSet,
     /// A member sent a print past a check that warned (#43).
     ChecksOverridden,
+    /// A member sent a print to a printer, and it started (#45).
+    PrintSent,
     /// A kind this build does not know, written by a newer POP. Shown, never
     /// hidden.
     Other,

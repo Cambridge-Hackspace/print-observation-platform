@@ -107,4 +107,9 @@ pub type SendFuture = Pin<Box<dyn Future<Output = Result<(), SendError>> + Send>
 /// was uploaded is taken off the printer again, as far as it will let POP.
 pub trait Sender: Send + Sync {
     fn send(&self, file: PrintFile) -> SendFuture;
+    /// Whether the printer takes a `.gcode.3mf` whole, as a Bambu printer
+    /// does; otherwise it is sent the plate's G-code.
+    fn takes_3mf(&self) -> bool {
+        false
+    }
 }

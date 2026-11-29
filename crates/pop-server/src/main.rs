@@ -418,6 +418,8 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             backoff: pop_printers::fleet::Backoff::default(),
             cameras,
             beds: state.beds.clone(),
+            senders: state.senders.clone(),
+            sent: state.sent.clone(),
         });
         state = state.with_tower(tower);
     }
