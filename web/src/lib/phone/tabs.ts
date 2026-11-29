@@ -2,9 +2,9 @@
 // back button and a link both land on the right one. Watching a print (#61)
 // is `#watch/<printer's BAM! id>`.
 
-export type Tab = 'printers' | 'you';
+export type Tab = 'printers' | 'prints' | 'you';
 
-export const TABS: readonly Tab[] = ['printers', 'you'];
+export const TABS: readonly Tab[] = ['printers', 'prints', 'you'];
 
 /** The section `hash` names; the printers for anything else. */
 export function tabFrom(hash: string): Tab {

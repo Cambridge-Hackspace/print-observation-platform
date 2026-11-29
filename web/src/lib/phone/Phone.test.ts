@@ -60,6 +60,7 @@ function pop(start: { me: User | null; printers?: TowerPrinter[] }) {
         me = null;
         return new Response(null, { status: 204 });
       }
+      if (url === '/api/prints' && method === 'GET') return me ? json([]) : json({ error: 'sign in first' }, 401);
       return json({ error: 'no such route' }, 404);
     }),
   );
@@ -149,5 +150,20 @@ describe('the phone app', () => {
     await waitFor(() => expect(r.getByTestId('connection').textContent).toBe('Live'));
     expect(r.getByTestId('version').textContent).toBe('0.1.0');
     expect(r.getByTestId('schema').textContent).toBe('10');
+  });
+
+  it('sends prints from the Prints section once signed in, and asks someone signed out to sign in', async () => {
+    history.replaceState(null, '', '/#prints');
+    pop({ me: null });
+    const r = render(Phone);
+    await waitFor(() => expect(r.getByText(/Sign in to send a print/)).toBeTruthy());
+    expect(r.queryByTestId('prints')).toBeNull();
+    const nav = r.getByRole('navigation', { name: 'Sections' });
+    expect(within(nav).getByRole('link', { name: 'Prints' }).getAttribute('aria-current')).toBe('page');
+    cleanup();
+    pop({ me: SAM });
+    const s = render(Phone);
+    await waitFor(() => expect(s.getByTestId('prints')).toBeTruthy());
+    await waitFor(() => expect(s.getByText(/Nothing is waiting/)).toBeTruthy());
   });
 });

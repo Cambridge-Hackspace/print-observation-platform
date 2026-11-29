@@ -1,9 +1,11 @@
 <script lang="ts">
   import Keys from './Keys.svelte';
+  import Prints from './Prints.svelte';
   // The phone app's shell (#60): the space's printers, live; the guides; and
   // who you are signed in as. Installable as a web app (index.html's
   // manifest). Watching a print (#61), being told when it is done (#62) and
-  // reporting a problem (#63) arrive as screens inside this shell.
+  // reporting a problem (#63) arrive as screens inside this shell. Your prints
+  // (#41): send one, and see those waiting for you at the tower.
   import { sensitive } from '../feedback/sensitive';
   import { onDestroy, onMount } from 'svelte';
   import { Logo, ProgressBar, StatusSquare, Version } from '../design';
@@ -121,6 +123,14 @@
             <li class="muted">No printers yet: an admin adds them from BAM!.</li>
           {/each}
         </ul>
+      {:else if tab === 'prints'}
+        <h1>Your prints</h1>
+        {#if me}
+          <Prints />
+        {:else}
+          <p class="muted">Sign in to send a print to the tower and see the ones waiting for you.</p>
+          <button type="button" class="action" onclick={() => (signingIn = true)}>Sign in</button>
+        {/if}
       {:else}
         <h1>You</h1>
         {#if me}
@@ -151,6 +161,7 @@
 
     <nav aria-label="Sections">
       <a href="#printers" aria-current={tab === 'printers' ? 'page' : undefined}>Printers</a>
+      <a href="#prints" aria-current={tab === 'prints' ? 'page' : undefined}>Prints</a>
       <a href="/guides">Guides</a>
       <a href="#you" aria-current={tab === 'you' ? 'page' : undefined}>You</a>
     </nav>

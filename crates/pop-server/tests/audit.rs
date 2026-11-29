@@ -41,6 +41,11 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
         "tests/slicer_uploads.rs: curas_queued_upload_is_stored_and_its_select_changes_nothing (records nothing: it changes nothing)",
     ),
     (
+        "POST",
+        "/api/prints",
+        "tests/prints.rs: the_browser_uploads_a_print_and_sees_what_pop_read",
+    ),
+    (
         "DELETE",
         "/api/prints/{id}",
         "tests/prints.rs: deleting_a_print_deletes_its_files_and_is_recorded",

@@ -3,8 +3,10 @@
 //! wait too long.
 //!
 //! Uploads arrive through the slicer's endpoint (#37) and the browser (#41);
-//! these tests store through `prints::store`, which both call, so what they
-//! prove holds for either. What they do not prove is the upload itself.
+//! most of these tests store through `prints::store`, which both call, so
+//! what they prove holds for either. The browser's upload itself, its guard
+//! and its arrival, is tested below under its own heading; the slicer's in
+//! tests/slicer_uploads.rs.
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -158,13 +160,56 @@ impl Pop {
         got
     }
 
+    /// The browser's upload (#41): `body` to `POST /api/prints`, as `who`,
+    /// with the Content-Type and X-Filename given.
+    async fn post_file(
+        &self,
+        who: Option<&Account>,
+        content_type: Option<&str>,
+        filename: Option<&str>,
+        body: Body,
+    ) -> Res {
+        let mut req = Request::post("/api/prints");
+        if let Some(w) = who {
+            req = req.header(header::COOKIE, &w.cookie);
+        }
+        if let Some(t) = content_type {
+            req = req.header(header::CONTENT_TYPE, t);
+        }
+        if let Some(f) = filename {
+            req = req.header("X-Filename", f);
+        }
+        self.finish(req.body(body).unwrap()).await
+    }
+
+    /// What has not finished arriving, or was left behind: the uploads
+    /// directory's files.
+    fn arriving(&self) -> Vec<String> {
+        let Ok(d) = std::fs::read_dir(self.dir.path().join(prints::UPLOADS_DIR)) else {
+            return Vec::new();
+        };
+        d.map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect()
+    }
+
+    async fn rows(&self) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM prints")
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
+    }
+
     async fn send(&self, method: Method, uri: &str, who: &Account) -> Res {
-        let mut req = Request::builder()
+        let req = Request::builder()
             .method(method)
             .uri(uri)
             .header(header::COOKIE, &who.cookie)
             .body(Body::empty())
             .unwrap();
+        self.finish(req).await
+    }
+
+    async fn finish(&self, mut req: Request<Body>) -> Res {
         req.extensions_mut()
             .insert(ConnectInfo(PEER.parse::<SocketAddr>().unwrap()));
         let res = self.app.clone().oneshot(req).await.unwrap();
@@ -637,4 +682,280 @@ async fn waiting_prints_are_in_a_backup() {
         !m.files.keys().any(|k| k.contains("arriving")),
         "an upload not yet stored is not backed up"
     );
+}
+
+// ---- the browser's upload (#41) ---------------------------------------------------
+
+const OCTETS: &str = "application/octet-stream";
+
+#[tokio::test]
+async fn the_browser_uploads_a_print_and_sees_what_pop_read() {
+    let pop = pop().await;
+    let archive = fixture("orcaslicer-ender3v2.gcode.3mf");
+    // "Grâce’s plate.gcode.3mf", as encodeURIComponent writes it.
+    let r = pop
+        .post_file(
+            Some(&pop.grace),
+            Some(OCTETS),
+            Some("Gr%C3%A2ce%E2%80%99s%20plate.gcode.3mf"),
+            Body::from(archive.clone()),
+        )
+        .await;
+    assert_eq!(r.code, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.body["filename"], "Grâce’s plate.gcode.3mf");
+    assert_eq!(r.body["format"], "gcode.3mf");
+    assert_eq!(r.body["owner"]["name"], "grace");
+    assert_eq!(r.body["plates"][0]["has_thumbnail"], true);
+    let id = r.body["id"].as_str().unwrap().to_owned();
+    // What it answered is what POP keeps, and the file is kept whole.
+    let one = pop
+        .send(Method::GET, &format!("/api/prints/{id}"), &pop.grace)
+        .await;
+    assert_eq!(one.body, r.body);
+    assert_eq!(
+        std::fs::read(pop.files().join("prints").join(&id)).unwrap(),
+        archive
+    );
+    assert_eq!(pop.arriving(), Vec::<String>::new(), "moved, not copied");
+    assert_eq!(
+        pop.audit("print_stored").await,
+        [(
+            Some("grace".into()),
+            Some("grace".into()),
+            "grace stored the print \"Grâce’s plate.gcode.3mf\"".into()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn the_browser_upload_takes_only_a_file_as_it_is() {
+    // What another site could make a member's browser send, with their
+    // cookie, and what POP takes from nobody: refused before it arrives.
+    let pop = pop().await;
+    let gcode = fixture("prusaslicer-mk4s.gcode");
+    for (content_type, filename) in [
+        (Some("multipart/form-data; boundary=x"), Some("a.gcode")),
+        (Some("application/x-www-form-urlencoded"), Some("a.gcode")),
+        (Some("text/plain"), Some("a.gcode")),
+        (Some("application/json"), Some("a.gcode")),
+        (None, Some("a.gcode")),
+        // A file, but unnamed: the guard refuses it, not the handler.
+        (Some(OCTETS), None),
+    ] {
+        let r = pop
+            .post_file(
+                Some(&pop.grace),
+                content_type,
+                filename,
+                Body::from(gcode.clone()),
+            )
+            .await;
+        assert_eq!(
+            r.code,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "{content_type:?} {filename:?}: {}",
+            r.body
+        );
+    }
+    assert_eq!(pop.rows().await, 0);
+    assert_eq!(pop.kept(), Vec::<String>::new());
+    assert_eq!(pop.arriving(), Vec::<String>::new());
+    // And the same request, as the page sends it, is taken.
+    let r = pop
+        .post_file(
+            Some(&pop.grace),
+            Some(OCTETS),
+            Some("a.gcode"),
+            Body::from(gcode),
+        )
+        .await;
+    assert_eq!(r.code, StatusCode::CREATED, "{}", r.body);
+}
+
+#[test]
+fn only_the_browser_upload_takes_a_file() {
+    // Written out here, not read from the table, so a route added to it is
+    // a change this test sees.
+    let file: Vec<_> = pop_server::access::FILE_BODIES
+        .iter()
+        .map(|(m, p)| (m.as_str(), *p))
+        .collect();
+    assert_eq!(file, [("POST", "/api/prints")]);
+    let route = pop_server::routes()
+        .into_iter()
+        .find(|r| r.method == Method::POST && r.path == "/api/prints")
+        .expect("the browser's upload is a route");
+    // A cookie's route, so the guard is what stands between it and other
+    // sites; not a key's, whose routes are exempt for their own reason.
+    assert_eq!(route.need, pop_server::access::Need::Account);
+}
+
+#[tokio::test]
+async fn a_browser_upload_needs_a_session_and_no_key_stands_in() {
+    let pop = pop().await;
+    let key = pop
+        .finish(
+            Request::post("/api/keys")
+                .header(header::COOKIE, &pop.grace.cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"name":"slicer"}"#))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(key.code, StatusCode::CREATED, "{}", key.body);
+    let key = key.body["secret"].as_str().unwrap().to_owned();
+    let gcode = fixture("prusaslicer-mk4s.gcode");
+    let nobody = pop
+        .post_file(
+            None,
+            Some(OCTETS),
+            Some("a.gcode"),
+            Body::from(gcode.clone()),
+        )
+        .await;
+    assert_eq!(nobody.code, StatusCode::UNAUTHORIZED, "{}", nobody.body);
+    let keyed = pop
+        .finish(
+            Request::post("/api/prints")
+                .header("X-Api-Key", &key)
+                .header(header::CONTENT_TYPE, OCTETS)
+                .header("X-Filename", "a.gcode")
+                .body(Body::from(gcode))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(keyed.code, StatusCode::UNAUTHORIZED, "{}", keyed.body);
+    assert_eq!(pop.rows().await, 0);
+    assert_eq!(pop.arriving(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_browser_upload_past_the_limit_is_refused_as_it_arrives() {
+    let pop = pop_with(config::Prints {
+        max_file_mb: 1,
+        member_mb: 1,
+        ..config::Prints::default()
+    })
+    .await;
+    let mut big = b"; printer_model = MK4S\n".to_vec();
+    big.resize((1 << 20) + 1, b'\n');
+    let r = pop
+        .post_file(
+            Some(&pop.grace),
+            Some(OCTETS),
+            Some("big.gcode"),
+            Body::from(big.clone()),
+        )
+        .await;
+    assert_eq!(r.code, StatusCode::PAYLOAD_TOO_LARGE, "{}", r.body);
+    assert_eq!(r.body["error"], "a print may be at most 1 MB");
+    assert_eq!(pop.arriving(), Vec::<String>::new(), "nothing left behind");
+    assert_eq!(pop.rows().await, 0);
+    big.truncate(1 << 20);
+    let r = pop
+        .post_file(
+            Some(&pop.grace),
+            Some(OCTETS),
+            Some("fits.gcode"),
+            Body::from(big),
+        )
+        .await;
+    assert_eq!(r.code, StatusCode::CREATED, "{}", r.body);
+}
+
+#[tokio::test]
+async fn a_browser_upload_is_held_to_pops_limit_not_the_default_one() {
+    // A print is held to [prints].max_file_mb, 200 MB by default, and not
+    // to the 2 MB axum holds an extractor that reads a body whole to: the
+    // upload streams. Reading it whole would fail this. (A route layer
+    // setting axum's limit does not: a streamed body is beyond its reach,
+    // which is why the route sets none.)
+    let pop = pop().await;
+    let mut big = b"; printer_model = MK4S\n".to_vec();
+    big.resize(3 << 20, b'\n');
+    let r = pop
+        .post_file(
+            Some(&pop.grace),
+            Some(OCTETS),
+            Some("big.gcode"),
+            Body::from(big),
+        )
+        .await;
+    assert_eq!(r.code, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.body["bytes"], 3 << 20);
+}
+
+#[tokio::test]
+async fn a_browser_upload_that_breaks_off_leaves_nothing() {
+    let pop = pop().await;
+    let chunks: Vec<Result<&'static [u8], std::io::Error>> = vec![
+        Ok(b"; generated by PrusaSlicer\nG1 X1\n"),
+        Err(std::io::Error::other("the connection dropped")),
+    ];
+    let r = pop
+        .post_file(
+            Some(&pop.grace),
+            Some(OCTETS),
+            Some("a.gcode"),
+            Body::from_stream(futures_util::stream::iter(chunks)),
+        )
+        .await;
+    assert_eq!(r.code, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert!(
+        r.body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("the upload did not arrive whole"),
+        "{}",
+        r.body
+    );
+    assert_eq!(pop.arriving(), Vec::<String>::new());
+    assert_eq!(pop.rows().await, 0);
+}
+
+#[tokio::test]
+async fn a_browser_upload_is_refused_in_words_for_its_sender() {
+    let pop = pop_with(config::Prints {
+        max_waiting: 1,
+        ..config::Prints::default()
+    })
+    .await;
+    let gcode = fixture("prusaslicer-mk4s.gcode");
+    let up = |name: &'static str| {
+        pop.post_file(
+            Some(&pop.grace),
+            Some(OCTETS),
+            Some(name),
+            Body::from(gcode.clone()),
+        )
+    };
+    for (name, why) in [
+        // Not UTF-8, and not percent-encoding.
+        ("%E9.gcode", "the file name is not percent-encoded UTF-8"),
+        ("%zz.gcode", "the file name is not percent-encoded UTF-8"),
+        ("%4.gcode", "the file name is not percent-encoded UTF-8"),
+        (
+            "model.stl",
+            "POP keeps sliced prints, .gcode and .gcode.3mf files: \"model.stl\" is neither",
+        ),
+    ] {
+        let r = up(name).await;
+        assert_eq!(r.code, StatusCode::BAD_REQUEST, "{name}: {}", r.body);
+        assert_eq!(r.body["error"], why, "{name}");
+    }
+    assert_eq!(pop.rows().await, 0);
+    assert_eq!(pop.arriving(), Vec::<String>::new());
+    assert_eq!(up("one.gcode").await.code, StatusCode::CREATED);
+    let full = up("two.gcode").await;
+    assert_eq!(full.code, StatusCode::CONFLICT, "{}", full.body);
+    assert!(
+        full.body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("you have as many prints waiting as you may"),
+        "{}",
+        full.body
+    );
+    assert_eq!(pop.rows().await, 1);
+    assert_eq!(pop.arriving(), Vec::<String>::new());
 }

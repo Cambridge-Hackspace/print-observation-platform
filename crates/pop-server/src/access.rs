@@ -205,7 +205,14 @@ pub fn build(table: Vec<Route>, state: &AppState) -> Router<AppState> {
         // key in X-Api-Key, a header no other site's form can set, and no
         // cookie stands in for it (`with_key`). So it is exempt, and only it.
         if matches!(r.method, Method::POST | Method::PUT | Method::PATCH) && need != Need::Key {
-            handler = handler.route_layer(middleware::from_fn(json_only));
+            let file = FILE_BODIES
+                .iter()
+                .any(|(m, p)| *m == r.method && *p == r.path);
+            handler = if file {
+                handler.route_layer(middleware::from_fn(file_only))
+            } else {
+                handler.route_layer(middleware::from_fn(json_only))
+            };
         }
         router = router.route(r.path, handler);
     }
@@ -239,6 +246,35 @@ async fn json_only(req: Request, next: Next) -> Response {
         refuse(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "send this as JSON (Content-Type: application/json)",
+        )
+    }
+}
+
+/// The routes whose body is a file, not JSON: the browser's upload (#41). A
+/// file is not JSON, and wrapping one in JSON would cost a third again in
+/// base64 and hold it whole in memory, so each takes the file as it is, as
+/// [`file_only`] says.
+pub const FILE_BODIES: &[(Method, &str)] = &[(Method::POST, "/api/prints")];
+
+/// A file route's request must be `application/octet-stream` and name its
+/// file in `X-Filename`. Neither is something another site's form can send,
+/// and either one alone makes a browser ask POP first, which it never grants:
+/// the same defence [`json_only`] gives, by two signs instead of one.
+async fn file_only(req: Request, next: Next) -> Response {
+    let octets = req
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/octet-stream"));
+    let named = req.headers().contains_key(crate::prints::FILENAME_HEADER);
+    if octets && named {
+        next.run(req).await
+    } else {
+        refuse(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "send the file as it is (Content-Type: application/octet-stream), \
+             with its name in X-Filename",
         )
     }
 }
