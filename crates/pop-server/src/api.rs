@@ -171,6 +171,88 @@ pub struct TowerPrinter {
     pub on_bed: Option<OnBed>,
 }
 
+/// A check that can stop a print being sent (#43, #44).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckKind {
+    /// Is the member trained on this printer (#17)?
+    Training,
+    /// Does the printer take the print's filament?
+    Material,
+    /// Was the file sliced for this printer (#24)?
+    Model,
+    /// Is the last print off the bed (#36)?
+    BedCleared,
+}
+
+/// What a check does when it fails (#43).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckMode {
+    /// Not run.
+    Off,
+    /// Shown to the member, who may carry on; carrying on is audited.
+    Warn,
+    /// Stops the print.
+    Block,
+}
+
+/// One check's result, for the member (#43).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct PrintCheck {
+    pub check: CheckKind,
+    pub mode: CheckMode,
+    pub passed: bool,
+    /// Why, in words a member understands, naming the check: "Training: you
+    /// need Prusa training for this printer."
+    pub reason: String,
+}
+
+/// Every check for sending a print to a printer (#43): whether it may go,
+/// and what the member is warned of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct CheckVerdict {
+    /// Every check that ran, failed or not, in a fixed order.
+    pub results: Vec<PrintCheck>,
+    /// A check set to block failed: it may not go.
+    pub blocked: bool,
+    /// A check set to warn failed: the member may carry on, and that is
+    /// audited.
+    pub warned: bool,
+}
+
+/// A check's setting, tower-wide or for one printer (#43).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct CheckSetting {
+    pub check: CheckKind,
+    pub mode: CheckMode,
+}
+
+/// A printer's own setting for a check, over the tower's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct CheckOverride {
+    /// The printer's BAM! id.
+    pub printer: String,
+    pub check: CheckKind,
+    pub mode: CheckMode,
+}
+
+/// `GET /api/admin/checks` (#43).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct CheckSettings {
+    /// Every check, tower-wide.
+    pub tower: Vec<CheckSetting>,
+    pub overrides: Vec<CheckOverride>,
+}
+
+/// `PUT /api/admin/checks/{check}` and
+/// `PUT /api/admin/printers/{bam_id}/checks/{check}`: a check's mode. For a
+/// printer, null takes its own setting away, so the tower's applies.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct NewCheckMode {
+    pub mode: Option<CheckMode>,
+}
+
 /// A print on a printer's bed (#36).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct OnBed {
@@ -472,6 +554,10 @@ pub enum AuditKind {
     ModelAliasRemoved,
     /// Someone said a printer's bed is cleared (#47).
     BedCleared,
+    /// An admin set how a check behaves, tower-wide or for a printer (#43).
+    CheckModeSet,
+    /// A member sent a print past a check that warned (#43).
+    ChecksOverridden,
     /// A kind this build does not know, written by a newer POP. Shown, never
     /// hidden.
     Other,

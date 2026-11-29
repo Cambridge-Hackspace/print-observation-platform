@@ -18,8 +18,9 @@ use pop_server::api::{
     Status, TowerPrinter, TowerState, UpdaterStatus, User,
 };
 use pop_server::api::{
-    ApiKey, CreatedApiKey, Kiosk, KioskCardReader, NewApiKey, NewKiosk, NewModelAlias, Print,
-    PrintPrinter, PrinterModels, PrinterTraining, SessionInfo,
+    ApiKey, CheckSettings, CheckVerdict, CreatedApiKey, Kiosk, KioskCardReader, NewApiKey,
+    NewCheckMode, NewKiosk, NewModelAlias, Print, PrintPrinter, PrinterModels, PrinterTraining,
+    SessionInfo,
 };
 use pop_server::card_sign_in::{KioskTap, TapView};
 use ts_rs::TS;
@@ -81,6 +82,9 @@ fn export(dir: &Path) {
     PrintPrinter::export_all_to(dir).unwrap();
     PrinterModels::export_all_to(dir).unwrap();
     NewModelAlias::export_all_to(dir).unwrap();
+    CheckSettings::export_all_to(dir).unwrap();
+    CheckVerdict::export_all_to(dir).unwrap();
+    NewCheckMode::export_all_to(dir).unwrap();
     ApiKey::export_all_to(dir).unwrap();
     NewApiKey::export_all_to(dir).unwrap();
     CreatedApiKey::export_all_to(dir).unwrap();
