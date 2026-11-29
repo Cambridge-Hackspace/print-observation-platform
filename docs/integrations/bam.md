@@ -41,7 +41,7 @@ of the printer category that gives each printer's settings
 | connection | `connection` | `moonraker`, `octoprint`, `prusalink`, `bambu` or `usb_serial` |
 | address | `address` | Moonraker: its host, or a ws:// or http:// address. OctoPrint and PrusaLink: an http:// or https:// address; their login is entered on POP's desk (docs/printers/octoprint.md, docs/printers/prusalink.md). Bambu: its IP address or name alone. USB: the device, such as /dev/ttyACM0 |
 | camera | `camera` | an rtsp, rtsps, http or https address, without its password, or `built-in` for a Bambu printer's own camera (optional; docs/printers/bambu.md). A camera's login is entered on POP's desk |
-| model | `model` | the model, as people say it (optional) |
+| model | `model` | the model, as people say it (optional). A print is offered the printers whose model its slicer wrote into it: see below |
 | materials | `materials` | the materials it prints, comma-separated (optional) |
 | training | `training` | the training level it needs, where training is ticked on POP's desk (optional) |
 | css_tool | `css_tool` | the CS:S tool whose training it needs, by its id or external id, where training comes from CS:S (optional; docs/integrations/training.md) |
@@ -50,6 +50,24 @@ of the printer category that gives each printer's settings
 A printer whose fields are missing or wrong is not run: POP's admin list
 (`GET /api/admin/printers`) shows it with each problem, naming the field, so
 it can be put right in BAM!.
+
+## Which printers a print fits
+
+A slicer writes the printer model it sliced for into the file, and POP
+offers a print the printers on the tower of that model (#24). Slicers name
+the same printer differently (PrusaSlicer "MK4S", SuperSlicer "ENDER3V2",
+OrcaSlicer "Creality Ender-3 V2", Bambu Studio "Bambu Lab A1 mini"), so POP
+compares letters and digits only, in any case, with a maker's name in front
+taken off. "Ender-3 V2" in BAM! fits all three of SuperSlicer's, OrcaSlicer's
+and its own spelling; it does not fit a file for the "Ender-3", nor an MK4
+one for the "MK4S".
+
+What that does not join, an admin can, on the desk's **Printer models**: an
+alias says a file sliced for one model runs on printers of another. The desk
+lists the models waiting prints were sliced for that no printer on the tower
+fits, to show which aliases are wanted. A printer with no model in BAM! fits
+no print by its model; what the kiosk does with a print that fits no printer,
+or names none, is the checks' to say (#43, #44).
 
 ## Secrets stay in POP
 

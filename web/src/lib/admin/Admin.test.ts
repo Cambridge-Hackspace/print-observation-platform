@@ -88,6 +88,7 @@ function pop(start: { me: User | null; printers: AdminPrinter[]; refuse?: string
       if (url === '/api/admin/printers') return json(printers);
       if (url === '/api/admin/users' && method === 'GET') return json([]);
       if (url === '/api/admin/kiosks' && method === 'GET') return json([]);
+      if (url === '/api/admin/models' && method === 'GET') return json({ aliases: [], printers: [], unmatched: [] });
       if (url === '/api/admin/updater') return json({ running: '0.2.0', last: { at: 1, kind: 'rolled_back', version: 'v0.3.0', summary: 'v0.3.0 failed its health check: back to v0.2.0' } });
       const kept = /^\/api\/admin\/printers\/([^/]+)\/(access-code|camera-login|printer-login)$/.exec(url);
       if (kept) {
@@ -132,6 +133,9 @@ describe('the admin desk', () => {
     await fireEvent.submit(r.getByTestId('signin'));
     await waitFor(() => r.getByTestId('desk'));
     expect(r.getByTestId('desk').textContent).toContain('Signed in as Ash');
+    // The desk's sections, each asking POP for its own (#24's printer models).
+    await waitFor(() => expect(r.getByTestId('models').textContent).toContain('Printer models'));
+    expect(calls.some((c) => c.url === '/api/admin/models')).toBe(true);
     const signIn = calls.find((c) => c.url === '/api/session' && c.method === 'POST')!;
     expect(signIn.type).toBe('application/json');
   });
