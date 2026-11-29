@@ -999,8 +999,19 @@ pub struct GuideSummary {
     pub title: String,
     pub summary: String,
     pub status: GuideStatus,
+    /// Published, with edits members don't see yet (#74).
+    pub changed: bool,
     #[ts(type = "number")]
     pub updated_at: i64,
+}
+
+/// `GET /api/admin/guides/{slug}`: a guide as it is being edited (#74).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct AdminGuide {
+    #[serde(flatten)]
+    pub guide: Guide,
+    /// Published, with edits members don't see yet.
+    pub changed: bool,
 }
 
 /// One thing wrong with a guide, naming the step when it is one step's.

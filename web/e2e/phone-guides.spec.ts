@@ -43,7 +43,9 @@ test.beforeAll(async ({ request }) => {
 // as a new one has (smoke.spec.ts says so).
 test.afterAll(async ({ request }) => {
   await signIn(request);
-  const res = await request.put(`/api/admin/guides/${SLUG}`, { data: { ...GUIDE, status: 'draft' } });
+  // Taken back to a draft (#74): saving a draft of a published guide alone
+  // would leave it published.
+  const res = await request.post(`/api/admin/guides/${SLUG}/unpublish`, { data: {} });
   expect(res.ok(), await res.text()).toBe(true);
   const list = await (await request.get('/api/public/guides')).json();
   expect(list.guides).toEqual([]);

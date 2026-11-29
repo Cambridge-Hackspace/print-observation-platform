@@ -88,6 +88,7 @@ fn export(dir: &Path) {
     pop_server::settings::AdminSettings::export_all_to(dir).unwrap();
     pop_server::settings::NewSetting::export_all_to(dir).unwrap();
     pop_server::prints::TellMe::export_all_to(dir).unwrap();
+    pop_server::api::AdminGuide::export_all_to(dir).unwrap();
     NewCheckMode::export_all_to(dir).unwrap();
     pop_server::send::SendPrint::export_all_to(dir).unwrap();
     pop_server::send::SendRefused::export_all_to(dir).unwrap();

@@ -363,3 +363,63 @@ async fn a_sealed_access_code_survives_the_table_being_made_again() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn a_guide_published_before_drafts_were_kept_apart_is_still_published() {
+    // #74: from the schema before 0030, a published guide's live copy is
+    // what it was; a draft has none.
+    let before = migration_files()
+        .iter()
+        .position(|f| {
+            f.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("0030_")
+        })
+        .expect("migration 0030");
+    let dir = tempfile::tempdir().unwrap();
+    let path = at_schema(dir.path(), before).await;
+    let mut conn = connect(&path).await;
+    let body = r#"{"summary":"Fine hairs.","start":"a","steps":[{"id":"a","title":"Dry it.","then":{"kind":"done"}}]}"#;
+    for (slug, status) in [("stringing", "published"), ("warping", "draft")] {
+        sqlx::query(
+            "INSERT INTO guides (slug, title, status, body, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)",
+        )
+        .bind(slug)
+        .bind(format!("About {slug}"))
+        .bind(status)
+        .bind(body)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    }
+    conn.close().await.unwrap();
+    let (pool, _) = db::open_upgrading(dir.path()).await.unwrap();
+    let live = pop_server::guides::get_live(&pool, "stringing")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (live.title.as_str(), live.steps[0].title.as_str()),
+        ("About stringing", "Dry it.")
+    );
+    assert!(
+        !pop_server::guides::changed(&pool, "stringing")
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        pop_server::guides::get_live(&pool, "warping")
+            .await
+            .unwrap(),
+        None
+    );
+    let listed: Vec<String> = pop_server::guides::list(&pool, true)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|g| g.slug)
+        .collect();
+    assert_eq!(listed, ["stringing"]);
+}

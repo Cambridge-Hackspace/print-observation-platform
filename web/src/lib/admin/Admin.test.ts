@@ -93,6 +93,7 @@ function pop(start: { me: User | null; printers: AdminPrinter[]; refuse?: string
         const n = { started: 9, needed_hand: 1, grams: 1400 };
         return json({ today: n, week: n });
       }
+      if (url === '/api/admin/guides' && method === 'GET') return json([]);
       if (url === '/api/admin/settings' && method === 'GET')
         return json({
           idle_secs: { value: '90', on_desk: false },
@@ -151,6 +152,7 @@ describe('the admin desk', () => {
     await waitFor(() => expect(r.getAllByTestId('check')).toHaveLength(1));
     await waitFor(() => expect(r.getAllByTestId('filament')[0]!.textContent).toBe('1.4 kg'));
     await waitFor(() => expect(r.getByTestId('adapters').textContent).toContain('Printers (BAM!)set up'));
+    await waitFor(() => expect(r.getByTestId('guides').textContent).toContain('No guides yet.'));
     expect(calls.some((c) => c.url === '/api/admin/models')).toBe(true);
     const signIn = calls.find((c) => c.url === '/api/session' && c.method === 'POST')!;
     expect(signIn.type).toBe('application/json');
