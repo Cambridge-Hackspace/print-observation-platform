@@ -56,3 +56,23 @@ and the desk asks for the login again.
 Built against PrusaLink's published API description (Prusa-Link-Web), not
 yet checked against a printer of the space's: the first one added is the
 check.
+
+## Sending a print
+
+A print is sent (#45) through PrusaLink's file API, signed in as for
+watching (HTTP Digest on the printer, an API key on a Raspberry Pi):
+
+1. `GET /api/v1/status`: the printer is free (idle, ready, finished or
+   stopped). If not, POP says what PrusaLink says, and sends nothing.
+2. `GET /api/v1/storage`: where to put it, the first storage it can write to
+   (the USB stick on an MK4, XL or MINI+). None, and POP asks whether the
+   stick is in.
+3. `PUT /api/v1/files/{storage}/{name}`: the file, streamed from POP's disk,
+   not to start by itself (`Print-After-Upload: ?0`), overwriting one of the
+   same name.
+4. `POST /api/v1/files/{storage}/{name}`: started.
+
+If the start is refused, POP deletes the upload again
+(`DELETE /api/v1/files/{storage}/{name}`). A login PrusaLink refuses is said
+before any file is sent; a stale Digest challenge is answered once more.
+

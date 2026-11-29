@@ -45,8 +45,8 @@ never staged on it early. In order:
    waiting list; the tower names whose print the printer is on. Not sent,
    the print is still waiting, and the printer is as it was.
 
-Klipper printers (Moonraker) and printers behind OctoPrint are sent prints
-now; PrusaLink and Bambu printers follow (#30, #32). A printer may tidy the
+Klipper printers (Moonraker), printers behind OctoPrint, and Prusa printers
+through PrusaLink are sent prints now; Bambu printers follow (#32). A printer may tidy the
 name of a file it is given (OctoPrint turns spaces into underscores): POP
 keeps the name the printer gave it, which is how the tower knows whose print
 a printer is on.
