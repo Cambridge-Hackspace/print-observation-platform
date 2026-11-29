@@ -291,10 +291,16 @@ async fn a_print_is_kept_whole_with_what_its_slicer_wrote() {
     assert_eq!(plate.filaments[0].grams, Some(0.96));
     assert!(!plate.has_thumbnail);
 
-    // What is listed is what was stored.
+    // What is listed is what was stored, but for "tell me when it's done"
+    // (#62): with no personal messages here, nothing to switch.
+    assert_eq!(p.tell_me, Some(false));
     let mine = pop.send(Method::GET, "/api/prints", &pop.grace).await;
     assert_eq!(mine.code, StatusCode::OK);
-    assert_eq!(mine.body, serde_json::to_value([&p]).unwrap());
+    let shown = Print {
+        tell_me: None,
+        ..p.clone()
+    };
+    assert_eq!(mine.body, serde_json::to_value([&shown]).unwrap());
     assert_eq!(
         pop.audit("print_stored").await,
         [(

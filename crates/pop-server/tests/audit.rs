@@ -238,6 +238,11 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
         "/api/admin/kiosks/{id}/card-reader",
         "tests/card_sign_in.rs: a_card_reader_belongs_to_one_kiosk_and_is_recorded",
     ),
+    (
+        "PUT",
+        "/api/prints/{id}/tell-me",
+        "tests/send.rs: a_member_who_asked_is_told_when_their_print_needs_a_hand_and_when_its_done (records nothing: a member's wish about their own print)",
+    ),
     // A check-in every half minute is deliberately NOT an audit entry.
     (
         "POST",

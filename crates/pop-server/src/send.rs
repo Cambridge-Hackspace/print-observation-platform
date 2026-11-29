@@ -358,7 +358,9 @@ pub async fn send(
         let mut tx = state.db.begin().await?;
         sqlx::query(
             "INSERT INTO sends (user_id, owner_name, printer, printer_name, filename, sent_as, \
-             plate, sha256, sent_at, past_warnings, grams) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             plate, sha256, sent_at, past_warnings, grams, tell_me) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
+                     (SELECT tell_me FROM prints WHERE id = ?))",
         )
         .bind(me.id)
         .bind(&me.name)
@@ -371,6 +373,7 @@ pub async fn send(
         .bind(at)
         .bind(verdict.warned)
         .bind(grams)
+        .bind(&print.id)
         .execute(&mut *tx)
         .await?;
         audit::record(

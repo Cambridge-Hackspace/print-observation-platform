@@ -20,4 +20,10 @@ expires_at: number,
  * When it expired unsent and its file was deleted. It is listed, to
  * tell its owner, until they dismiss it.
  */
-expired_at: number | null, plates: Array<PrintPlate>, };
+expired_at: number | null, plates: Array<PrintPlate>, 
+/**
+ * Its owner is sent a personal message when it is done or needs a hand
+ * (#62). Null where POP sends no personal messages (#70), so there is
+ * nothing to ask for.
+ */
+tell_me: boolean | null, };

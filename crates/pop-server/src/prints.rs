@@ -34,9 +34,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::{Stream, StreamExt};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use tokio::task::JoinHandle;
+use ts_rs::TS;
 
 use crate::{
     AppState,
@@ -404,6 +406,7 @@ pub async fn store(
         expires_at: created_at + limits.keep_secs(),
         expired_at: None,
         plates,
+        tell_me: Some(false),
     };
     match record(db, limits, &print, &sha256, owner).await {
         Ok(true) => Ok(print),
@@ -489,15 +492,27 @@ type Row = (
     i64,
     i64,
     Option<i64>,
+    bool,
 );
 
 const SELECT: &str = "SELECT p.id, p.user_id, u.name, p.filename, p.format, p.bytes, p.plates,
-        p.created_at, p.expires_at, p.expired_at
+        p.created_at, p.expires_at, p.expired_at, p.tell_me
    FROM prints p JOIN users u ON u.id = p.user_id";
 
 fn print_of(r: Row) -> Print {
-    let (id, user_id, name, filename, format, bytes, plates, created_at, expires_at, expired_at) =
-        r;
+    let (
+        id,
+        user_id,
+        name,
+        filename,
+        format,
+        bytes,
+        plates,
+        created_at,
+        expires_at,
+        expired_at,
+        tell_me,
+    ) = r;
     Print {
         id,
         owner: PrintOwner { id: user_id, name },
@@ -514,7 +529,17 @@ fn print_of(r: Row) -> Print {
         // Written by this module from the same type; a row that does not read
         // shows no plates rather than hiding the print.
         plates: serde_json::from_str(&plates).unwrap_or_default(),
+        tell_me: Some(tell_me),
     }
+}
+
+/// `p` as a member is shown it: with no personal messages (#70), there is
+/// no telling anyone.
+fn shown(state: &AppState, mut p: Print) -> Print {
+    if state.messages.is_none() {
+        p.tell_me = None;
+    }
+    p
 }
 
 /// The print `id`, if `me` may see it: their own, or anyone's to an admin.
@@ -579,7 +604,7 @@ pub async fn upload(
     )
     .await
     {
-        Ok(print) => (StatusCode::CREATED, Json(print)).into_response(),
+        Ok(print) => (StatusCode::CREATED, Json(shown(&state, print))).into_response(),
         Err(StoreError::Refused(why)) => error(StatusCode::BAD_REQUEST, why),
         Err(StoreError::Full(why)) => error(StatusCode::CONFLICT, why),
         Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
@@ -596,7 +621,12 @@ pub async fn mine(State(state): State<AppState>, Extension(me): Extension<User>)
     .fetch_all(&state.db)
     .await;
     match rows {
-        Ok(rows) => Json(rows.into_iter().map(print_of).collect::<Vec<_>>()).into_response(),
+        Ok(rows) => Json(
+            rows.into_iter()
+                .map(|r| shown(&state, print_of(r)))
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
         Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     }
 }
@@ -608,7 +638,12 @@ pub async fn everyone(State(state): State<AppState>) -> Response {
             .fetch_all(&state.db)
             .await;
     match rows {
-        Ok(rows) => Json(rows.into_iter().map(print_of).collect::<Vec<_>>()).into_response(),
+        Ok(rows) => Json(
+            rows.into_iter()
+                .map(|r| shown(&state, print_of(r)))
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
         Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     }
 }
@@ -620,7 +655,7 @@ pub async fn one(
     UrlPath(id): UrlPath<String>,
 ) -> Response {
     match visible(&state.db, &me, &id).await {
-        Ok(Some(p)) => Json(p).into_response(),
+        Ok(Some(p)) => Json(shown(&state, p)).into_response(),
         Ok(None) => not_found(),
         Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     }
@@ -666,6 +701,46 @@ pub async fn thumbnail(
 }
 
 /// `DELETE /api/prints/{id}`: delete a waiting print, its owner's or, by an
+/// `PUT /api/prints/{id}/tell-me`.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct TellMe {
+    pub on: bool,
+}
+
+/// `PUT /api/prints/{id}/tell-me` (#62): whether the owner is sent a
+/// personal message when their print is done or needs a hand. Their own
+/// print only, while it waits: once sent, it goes with it.
+pub async fn tell_me(
+    State(state): State<AppState>,
+    Extension(me): Extension<User>,
+    UrlPath(id): UrlPath<String>,
+    body: Result<Json<TellMe>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Json(body) = match body {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e.body_text()),
+    };
+    if state.messages.is_none() {
+        return error(
+            StatusCode::CONFLICT,
+            "POP doesn't send personal messages here, so it can't tell you.",
+        );
+    }
+    let set = sqlx::query(
+        "UPDATE prints SET tell_me = ? WHERE id = ? AND user_id = ? AND expired_at IS NULL",
+    )
+    .bind(body.on)
+    .bind(&id)
+    .bind(me.id)
+    .execute(&state.db)
+    .await;
+    match set {
+        Ok(r) if r.rows_affected() > 0 => StatusCode::NO_CONTENT.into_response(),
+        Ok(_) => not_found(),
+        Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
+    }
+}
+
 /// admin, anyone's; or dismiss the notice of one that expired.
 pub async fn delete(
     State(state): State<AppState>,

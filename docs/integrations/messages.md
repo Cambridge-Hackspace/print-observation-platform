@@ -5,6 +5,15 @@ their turn on a printer they waited for, and (with #62) their print is done
 or needs a hand. The group chat ([discord.md](discord.md)) is for the whole
 space; these are for one person.
 
+## Tell me when it's done
+
+On the phone, each waiting print has a **Tell me when it's done or needs a
+hand** switch (#62), shown only where POP sends personal messages. It goes
+with the print when it is sent: its owner is sent `print.done` when it
+finishes, and `print.needs_hand` the first time it stops for a hand. The
+group chat still hears each time a printer needs a hand. The switch is set
+while the print waits; once sent, it can't be changed.
+
 ## Through CS:S
 
 With `[messages] provider` set to the `[[sign_in.providers]]` that is CS:S,

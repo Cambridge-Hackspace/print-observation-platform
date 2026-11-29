@@ -60,6 +60,14 @@
     await load();
   }
 
+  /** Tell me when it's done (#62): asked, or not, for one print. */
+  async function tellMe(p: Print, on: boolean) {
+    problem = null;
+    const a = await call<unknown>('PUT', `/api/prints/${encodeURIComponent(p.id)}/tell-me`, { on });
+    if (!a.ok) problem = a.error;
+    await load();
+  }
+
   const thumb = (p: Print, plate: number) => `/api/prints/${encodeURIComponent(p.id)}/plates/${plate}/thumbnail`;
 </script>
 
@@ -136,6 +144,17 @@
           {:else}
             <span class="muted small">Uploaded {ago(p.created_at, now)} · {waits(p, now)}</span>
             {@render plates(p)}
+            {#if p.tell_me !== null}
+              <label class="tell">
+                <input
+                  type="checkbox"
+                  id="tell-{p.id}"
+                  checked={p.tell_me}
+                  onchange={(e) => tellMe(p, e.currentTarget.checked)}
+                />
+                <span>Tell me when it’s done or needs a hand <span class="muted small">(as you chose in CS:S)</span></span>
+              </label>
+            {/if}
             {#if deleting === p.id}
               <span class="row">
                 <button type="button" class="action danger" disabled={busy} onclick={() => remove(p.id)}>Delete it</button>
@@ -160,6 +179,17 @@
   .prints h2 {
     margin: 8px 0 0;
     font-size: 19px;
+  }
+  .tell {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    font-size: 15px;
+  }
+  .tell input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
   }
   .row {
     display: flex;
