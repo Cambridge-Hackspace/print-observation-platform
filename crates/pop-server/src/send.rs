@@ -162,6 +162,24 @@ pub async fn send(
             None,
         );
     }
+    // Held for someone's turn (#46): theirs to send to, until it runs out.
+    match state.lines.holder(&printer.id, now()).await {
+        Ok(Some(h)) if h.user_id != me.id => {
+            let who = crate::notices::first_name(&h.name)
+                .unwrap_or(&h.name)
+                .to_owned();
+            return refuse(
+                StatusCode::CONFLICT,
+                format!(
+                    "The {} is held for {who}, whose turn it is. Join its line to be next.",
+                    printer.name
+                ),
+                None,
+            );
+        }
+        Ok(_) => {}
+        Err(e) => return unavailable(e),
+    }
     let Some(sender) = state.senders.sender(&printer.id) else {
         return refuse(
             StatusCode::CONFLICT,
@@ -349,6 +367,12 @@ pub async fn send(
             .bind(&id)
             .execute(&mut *tx)
             .await?;
+        // Their turn, if it was, is taken (#46).
+        sqlx::query("DELETE FROM printer_lines WHERE printer = ? AND user_id = ?")
+            .bind(&printer.id)
+            .bind(me.id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await
     }
     .await;
@@ -363,6 +387,7 @@ pub async fn send(
         ),
     }
     state.sent.notify_one();
+    state.lines.changed.notify_one();
     Json(Sent {
         printer: printer.id,
         printer_name: printer.name,

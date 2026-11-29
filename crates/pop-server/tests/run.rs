@@ -82,6 +82,7 @@ async fn pop(added: &[&str]) -> Pop {
         beds: state.beds.clone(),
         senders: state.senders.clone(),
         sent: state.sent.clone(),
+        lines: state.lines.clone(),
         secrets: Secrets::none(),
         fields: FieldMap::default(),
         view,

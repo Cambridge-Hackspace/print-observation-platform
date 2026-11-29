@@ -169,6 +169,27 @@ pub struct TowerPrinter {
     /// The print on its bed, until someone says it is cleared (#36, #47);
     /// none when the bed is clear. Its owner is named as the job's is.
     pub on_bed: Option<OnBed>,
+    /// Who waits for it (#46), when anyone does.
+    pub line: Option<Line>,
+}
+
+/// A busy printer's line (#46).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct Line {
+    /// How many wait, not counting whose turn it is.
+    pub waiting: u32,
+    /// Whose turn it is, when the printer is held for someone.
+    pub turn: Option<Turn>,
+}
+
+/// The printer is held for someone (#46).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct Turn {
+    /// Whose turn, named as a print's owner is.
+    pub owner: String,
+    /// Held until then.
+    #[ts(type = "number")]
+    pub until: i64,
 }
 
 /// A check that can stop a print being sent (#43, #44).

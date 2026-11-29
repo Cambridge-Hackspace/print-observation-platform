@@ -162,6 +162,17 @@ export function card(p: TowerPrinter, now: Date): Card {
   }
 }
 
+/** Who waits for a printer (#46): "Sam’s turn · 2 in line"; null when no
+ *  one does. A turn whose owner this screen may not see is "someone’s". */
+export function lineWords(p: TowerPrinter): string | null {
+  const l = p.line;
+  if (!l) return null;
+  const parts: string[] = [];
+  if (l.turn) parts.push(`${firstName(l.turn.owner) ?? 'Someone'}’s turn`);
+  if (l.waiting > 0) parts.push(`${l.waiting} in line`);
+  return parts.length ? parts.join(' · ') : null;
+}
+
 /** "PLA", "PLA and PETG", "PLA, PETG and TPU". */
 export function list(items: readonly string[]): string {
   if (items.length <= 1) return items.join('');

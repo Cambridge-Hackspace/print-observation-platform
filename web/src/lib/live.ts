@@ -17,6 +17,7 @@ import type { PrinterStatus } from './generated/PrinterStatus';
 import type { GroupNotice } from './generated/GroupNotice';
 import type { Job } from './generated/Job';
 import type { OnBed } from './generated/OnBed';
+import type { Line } from './generated/Line';
 
 export type Connection = 'connecting' | 'live' | 'reconnecting';
 
@@ -69,6 +70,17 @@ function readJob(j: unknown): Job | null {
   if (!x || !str(x.name)) return null;
   const owner = nullable(x.owner, (w) => (str(w) ? w : null));
   return owner === undefined ? null : { name: x.name, owner };
+}
+
+/** Who waits for a printer (#46). */
+function readLine(v: unknown): Line | null {
+  const x = obj(v);
+  if (!x || !num(x.waiting)) return null;
+  const turn = nullable(x.turn, (t) => {
+    const y = obj(t);
+    return y && str(y.owner) && num(y.until) ? { owner: y.owner, until: y.until } : null;
+  });
+  return turn === undefined ? null : { waiting: x.waiting, turn };
 }
 
 /** What is on a printer's bed (#36). */
@@ -125,7 +137,10 @@ function printer(v: unknown): TowerPrinter | null {
   // never said.
   const on_bed = o.on_bed === undefined ? null : nullable(o.on_bed, onBed);
   if (on_bed === undefined) return null;
-  return { id: o.id, name: o.name, state, watched: o.watched, materials: [...o.materials], training, camera, on_bed };
+  // Who waits for it (#46); absent from a server older than it.
+  const line = o.line === undefined ? null : nullable(o.line, readLine);
+  if (line === undefined) return null;
+  return { id: o.id, name: o.name, state, watched: o.watched, materials: [...o.materials], training, camera, on_bed, line };
 }
 
 /** Every printer, or null if any is not one. */

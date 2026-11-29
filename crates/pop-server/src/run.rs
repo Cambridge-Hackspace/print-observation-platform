@@ -55,6 +55,8 @@ pub struct Runner {
     pub senders: Senders,
     /// Told when a print is sent (#45): whose it is is read again.
     pub sent: Arc<Notify>,
+    /// Who waits for which printer (#46), sent to screens with it.
+    pub lines: crate::line::Lines,
 }
 
 /// How to make each running printer's driver, by id, for sending it a print
@@ -152,9 +154,17 @@ async fn run(mut r: Runner, tx: watch::Sender<Vec<TowerPrinter>>) {
         })
     };
     let mut sent = owners().await;
+    let shown = || async {
+        r.lines.shown().await.unwrap_or_else(|e| {
+            tracing::error!("who waits for the printers: {e}");
+            BTreeMap::new()
+        })
+    };
+    let mut lines = shown().await;
     loop {
         tokio::select! {
             () = r.sent.notified() => sent = owners().await,
+            () = r.lines.changed.notified() => lines = shown().await,
             changed = r.view.changed() => {
                 if changed.is_err() {
                     return;
@@ -174,8 +184,11 @@ async fn run(mut r: Runner, tx: watch::Sender<Vec<TowerPrinter>>) {
             &tx,
             &fleet,
             &running,
-            &on_beds,
-            &sent,
+            &Known {
+                on_beds: &on_beds,
+                sent: &sent,
+                lines: &lines,
+            },
             r.cameras.is_some(),
         );
         if let Some(tx) = &r.cameras {
@@ -361,15 +374,29 @@ async fn beds(
     })
 }
 
+/// What POP knows of each printer that its driver does not, by printer.
+struct Known<'a> {
+    /// What is on its bed (#36).
+    on_beds: &'a BTreeMap<String, crate::api::OnBed>,
+    /// The last print POP sent it, and whose (#45).
+    sent: &'a BTreeMap<String, (String, String)>,
+    /// Who waits for it (#46).
+    lines: &'a BTreeMap<String, crate::api::Line>,
+}
+
 fn publish(
     events: &Events,
     tx: &watch::Sender<Vec<TowerPrinter>>,
     fleet: &Fleet,
     running: &BTreeMap<String, Running>,
-    on_beds: &BTreeMap<String, crate::api::OnBed>,
-    sent: &BTreeMap<String, (String, String)>,
+    known: &Known<'_>,
     cameras: bool,
 ) {
+    let Known {
+        on_beds,
+        sent,
+        lines,
+    } = known;
     let mut printers: Vec<TowerPrinter> = running
         .iter()
         .map(|(id, r)| TowerPrinter {
@@ -390,6 +417,7 @@ fn publish(
                 )
                 .is_some(),
             on_bed: on_beds.get(id).cloned(),
+            line: lines.get(id).cloned(),
         })
         .collect();
     printers.sort_by_key(|a| a.name.to_lowercase());

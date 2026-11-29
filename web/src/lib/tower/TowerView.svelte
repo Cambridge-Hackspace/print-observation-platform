@@ -7,7 +7,7 @@
   import type { Connection } from '../live';
   import type { ScreenState } from '../screen';
   import { Icon, Logo, Pine, Fern, Shroom, PrinterDrawing, ProgressBar, StatusSquare, Version } from '../design';
-  import { byNeed, card, clock, countLabels, need, type Need } from './need';
+  import { byNeed, card, clock, countLabels, need, type Need, lineWords } from './need';
   import { AutoScroll, DEFAULTS } from './autoscroll';
   import Qr from './Qr.svelte';
   import { followUrl } from '../phone/tabs';
@@ -148,6 +148,7 @@
             />
           {/if}
           <div class="under"><span>{w.left}</span><span class="muted">{w.right}</span></div>
+          {#if lineWords(p)}<div class="line" data-testid="line" use:sensitive={'name'}>{lineWords(p)}</div>{/if}
         </div>
         {#if p.camera}
           <button type="button" class="cam" aria-label="Watch {p.name}'s camera" onclick={() => oncamera(p.id)}>
@@ -401,5 +402,9 @@
   .scene {
     flex: none;
     align-self: flex-end;
+  }
+  .line {
+    font-size: 15px;
+    color: var(--pop-butter);
   }
 </style>

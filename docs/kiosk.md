@@ -109,3 +109,15 @@ Who may say so is `[kiosk] bed_cleared_by`: `member` (any member signed in
 at the kiosk, the default) or `admin` (only an admin). An admin can also say
 so from anywhere, having seen the bed through its camera.
 
+
+## Waiting in line
+
+A member can join a busy printer's line, at the kiosk or from their phone
+(#46). When the printer is free (idle, its bed clear), the first in line has
+their turn: the group chat is told, by first name, and the printer is held
+for them for `[kiosk] turn_hold_secs` (five minutes unless set, 60 to 3600).
+While it is held, no one else can send it a print. They send theirs, or
+leave the line, or their time runs out; then the next in line has theirs.
+
+The tower shows whose turn it is and how many wait, named as a print's
+owner is: a screen that may not see names sees "Someone's turn".

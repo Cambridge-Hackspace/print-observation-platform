@@ -420,6 +420,7 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             beds: state.beds.clone(),
             senders: state.senders.clone(),
             sent: state.sent.clone(),
+            lines: state.lines.clone(),
         });
         state = state.with_tower(tower);
     }
@@ -522,6 +523,13 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // And its screen shows what the group was told (#55).
     let (told, _notices) =
         pop_server::notices::spawn(state.tower.clone(), notifier.clone(), state.events.clone());
+    // A free printer goes to the first in its line (#46), and the group hears.
+    let _lines = pop_server::line::spawn(
+        state.lines.clone(),
+        state.tower.clone(),
+        notifier.clone(),
+        config.kiosk.turn_hold_secs,
+    );
     state = state.with_notifier(notifier).with_told(told);
     let events = state.events.clone();
     let app = router(state);

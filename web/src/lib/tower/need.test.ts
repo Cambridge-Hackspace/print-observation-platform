@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TowerPrinter } from '../generated/TowerPrinter';
 import type { PrinterState } from '../generated/PrinterState';
-import { byNeed, card, clock, countLabels, duration, firstName, jobName, list, need } from './need';
+import { byNeed, card, clock, countLabels, duration, firstName, jobName, lineWords, list, need } from './need';
 
 const state = (s: Partial<PrinterState> & Pick<PrinterState, 'status'>): PrinterState => ({
   progress: null,
@@ -21,7 +21,7 @@ const printer = (name: string, s: PrinterState, more: Partial<TowerPrinter> = {}
   training: null,
   camera: false,
   // As the server sends a finished print (#36): on the bed until cleared.
-  on_bed: s.status === 'done' ? { job: s.job, since: 0 } : null,
+  on_bed: s.status === 'done' ? { job: s.job, since: 0 } : null, line: null,
   ...more,
 });
 
@@ -190,3 +190,17 @@ describe('what is on the bed (#36)', () => {
     expect(card(p, NOW).job).toBe('b');
   });
 });
+
+describe('who waits for a printer (#46)', () => {
+  const busy = state({ status: 'printing' });
+  it('says whose turn it is and how many wait, and nothing when no one does', () => {
+    expect(lineWords(printer('V', busy))).toBeNull();
+    expect(lineWords(printer('V', busy, { line: { waiting: 0, turn: null } }))).toBeNull();
+    expect(lineWords(printer('V', busy, { line: { waiting: 3, turn: null } }))).toBe('3 in line');
+    expect(lineWords(printer('V', busy, { line: { waiting: 0, turn: { owner: 'Sam Lee', until: 1 } } }))).toBe('Sam’s turn');
+    expect(lineWords(printer('V', busy, { line: { waiting: 2, turn: { owner: 'Sam Lee', until: 1 } } }))).toBe('Sam’s turn · 2 in line');
+    // A screen that may not see names still sees it is held.
+    expect(lineWords(printer('V', busy, { line: { waiting: 0, turn: { owner: '', until: 1 } } }))).toBe('Someone’s turn');
+  });
+});
+

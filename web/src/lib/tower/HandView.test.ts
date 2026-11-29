@@ -23,7 +23,7 @@ const ender = (s: Partial<PrinterState> = {}): TowerPrinter => ({
   },
   watched: true,
   materials: [],
-  training: null, camera: false, on_bed: null,
+  training: null, camera: false, on_bed: null, line: null,
 });
 
 const GUIDE: PublicGuide = {

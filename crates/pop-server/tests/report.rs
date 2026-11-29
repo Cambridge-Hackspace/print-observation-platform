@@ -161,6 +161,7 @@ async fn pop_with(webhook: bool) -> Pop {
         beds: pop_server::bed::Beds::new(db.clone()),
         senders: Default::default(),
         sent: Default::default(),
+        lines: pop_server::line::Lines::new(db.clone()),
         secrets: secrets.clone(),
         fields: FieldMap::default(),
         view,
