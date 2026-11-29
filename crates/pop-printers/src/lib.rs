@@ -22,7 +22,7 @@ pub mod octoprint;
 pub mod prusalink;
 pub mod state;
 
-pub use driver::{Capabilities, Driver, DriverError, Reporter};
+pub use driver::{Capabilities, Driver, DriverError, PrintFile, Reporter, SendError, Sender};
 pub use errors::{CatalogEntry, PrinterError, catalog, explain};
 pub use fleet::{Fleet, Printer, Update};
 pub use login::Login;
