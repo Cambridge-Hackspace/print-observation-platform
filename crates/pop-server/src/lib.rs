@@ -477,6 +477,15 @@ pub fn routes() -> Vec<Route> {
             reach: Reach::Anywhere,
             handler: get(models::for_print),
         },
+        // Today's numbers (#88): an admin's.
+        Route {
+            method: Method::GET,
+            path: "/api/admin/numbers",
+            effect: Effect::Read,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: get(send::today),
+        },
         // ---- the checks that can stop a print (#43) ----
         // How each behaves, tower-wide and for each printer: an admin's.
         Route {

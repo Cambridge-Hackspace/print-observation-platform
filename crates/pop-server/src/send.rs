@@ -337,6 +337,18 @@ pub async fn send(
         }
     };
 
+    // What it weighs, as its file says (#88): its total, or its filaments'.
+    let grams = print
+        .plates
+        .iter()
+        .find(|p| p.index == plate)
+        .and_then(|p| {
+            p.total_grams.or_else(|| {
+                let known: Vec<f64> = p.filaments.iter().filter_map(|f| f.grams).collect();
+                (!known.is_empty()).then(|| known.iter().sum())
+            })
+        });
+
     // 5. Recorded, and off the waiting list.
     let recorded = async {
         let sha256: String = sqlx::query_scalar("SELECT sha256 FROM prints WHERE id = ?")
@@ -346,7 +358,7 @@ pub async fn send(
         let mut tx = state.db.begin().await?;
         sqlx::query(
             "INSERT INTO sends (user_id, owner_name, printer, printer_name, filename, sent_as, \
-             plate, sha256, sent_at, past_warnings) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             plate, sha256, sent_at, past_warnings, grams) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(me.id)
         .bind(&me.name)
@@ -358,6 +370,7 @@ pub async fn send(
         .bind(&sha256)
         .bind(at)
         .bind(verdict.warned)
+        .bind(grams)
         .execute(&mut *tx)
         .await?;
         audit::record(
@@ -424,6 +437,70 @@ pub async fn owners(
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().map(|(p, n, o)| (p, (n, o))).collect())
+}
+
+/// Printer `printer` stopped for a hand on `job` (#88): if that is the print
+/// POP last sent it, the send is marked so.
+pub async fn needed_hand(
+    db: &sqlx::SqlitePool,
+    printer: &str,
+    job: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE sends SET needed_hand = 1 WHERE needed_hand = 0 AND sent_as = ? \
+         AND id = (SELECT MAX(id) FROM sends WHERE printer = ?)",
+    )
+    .bind(job)
+    .bind(printer)
+    .execute(db)
+    .await
+    .map(|_| ())
+}
+
+/// Prints started through POP, those that needed a hand, and the grams their
+/// files said they would use, sent at or after `since`.
+pub async fn numbers(
+    db: &sqlx::SqlitePool,
+    since: i64,
+) -> Result<crate::api::Numbers, sqlx::Error> {
+    let (started, needed_hand, grams): (i64, i64, Option<f64>) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(needed_hand), 0), SUM(grams) FROM sends WHERE sent_at >= ?",
+    )
+    .bind(since)
+    .fetch_one(db)
+    .await?;
+    Ok(crate::api::Numbers {
+        started,
+        needed_hand,
+        grams: grams.unwrap_or(0.0),
+    })
+}
+
+/// Which day and week, from the desk: its local midnight today, and six
+/// days before, as Unix times. The desk knows the space's clock; the server
+/// keeps none.
+#[derive(Debug, Deserialize)]
+pub struct NumbersSince {
+    today: i64,
+    week: i64,
+}
+
+/// `GET /api/admin/numbers?today=&week=` (#88).
+pub async fn today(
+    State(state): State<AppState>,
+    axum::extract::Query(since): axum::extract::Query<NumbersSince>,
+) -> Response {
+    let both = async {
+        Ok::<_, sqlx::Error>(crate::api::TodaysNumbers {
+            today: numbers(&state.db, since.today).await?,
+            week: numbers(&state.db, since.week).await?,
+        })
+    }
+    .await;
+    match both {
+        Ok(n) => Json(n).into_response(),
+        Err(e) => refuse(StatusCode::SERVICE_UNAVAILABLE, e.to_string(), None),
+    }
 }
 
 /// `state` with its print's owner named, when POP sent it that print.

@@ -274,6 +274,25 @@ pub struct NewCheckMode {
     pub mode: Option<CheckMode>,
 }
 
+/// Prints sent through POP since a time (#88).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct Numbers {
+    #[ts(type = "number")]
+    pub started: i64,
+    /// Of those, the ones whose printer stopped for a hand.
+    #[ts(type = "number")]
+    pub needed_hand: i64,
+    /// Filament, as their files said they would use: what is known of it.
+    pub grams: f64,
+}
+
+/// `GET /api/admin/numbers` (#88): today, and the past week.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct TodaysNumbers {
+    pub today: Numbers,
+    pub week: Numbers,
+}
+
 /// A print on a printer's bed (#36).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct OnBed {

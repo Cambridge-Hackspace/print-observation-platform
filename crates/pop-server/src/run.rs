@@ -178,7 +178,7 @@ async fn run(mut r: Runner, tx: watch::Sender<Vec<TowerPrinter>>) {
                 Err(RecvError::Closed) => return,
             },
         }
-        let on_beds = beds(&r.beds, &fleet, &running, &sent).await;
+        let on_beds = beds(&r.db, &r.beds, &fleet, &running, &sent).await;
         publish(
             &r.events,
             &tx,
@@ -354,6 +354,7 @@ fn cameras(tx: &watch::Sender<crate::cameras::Wanted>, running: &BTreeMap<String
 /// Tell the beds what each printer reports, and say what is on each (#36).
 /// A bed POP cannot read is said to have what it last had.
 async fn beds(
+    db: &SqlitePool,
     beds: &crate::bed::Beds,
     fleet: &Fleet,
     running: &BTreeMap<String, Running>,
@@ -363,9 +364,17 @@ async fn beds(
         if let Some(state) = fleet
             .state(id)
             .map(|s| crate::send::with_owner(s, sent.get(id)))
-            && let Err(e) = beds.observe(id, &state).await
         {
-            tracing::error!("what is on {id}'s bed: {e}");
+            if let Err(e) = beds.observe(id, &state).await {
+                tracing::error!("what is on {id}'s bed: {e}");
+            }
+            // A print POP sent, stopped for a hand (#88).
+            if state.status == pop_printers::PrinterStatus::NeedsHand
+                && let Some(j) = &state.job
+                && let Err(e) = crate::send::needed_hand(db, id, &j.name).await
+            {
+                tracing::error!("{id} needing a hand: {e}");
+            }
         }
     }
     beds.on_beds().await.unwrap_or_else(|e| {
