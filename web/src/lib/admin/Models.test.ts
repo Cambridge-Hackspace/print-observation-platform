@@ -68,7 +68,7 @@ describe('the desk’s printer models', () => {
     await fireEvent.click(join);
     await waitFor(() => expect(r.getAllByTestId('alias')).toHaveLength(1));
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ file_model: 'MK4S', printer_model: 'Prusa MK4' });
-    expect(r.getByRole('status').textContent).toBe('A file sliced for “MK4S” now fits a Prusa MK4.');
+    expect(r.getByRole('status').textContent).toBe('A file sliced for “MK4S” now fits the Prusa MK4.');
     expect(r.queryAllByTestId('unmatched')).toHaveLength(0);
   });
 
@@ -77,7 +77,7 @@ describe('the desk’s printer models', () => {
     const r = render(Models);
     await waitFor(() => expect(r.getByText(/None\. POP matches a model/)).toBeTruthy());
     await fireEvent.input(r.getByLabelText('A file sliced for'), { target: { value: ' ENDER3V2-S1 ' } });
-    await fireEvent.change(r.getByLabelText('fits a'), { target: { value: 'Ender-3 V2' } });
+    await fireEvent.change(r.getByLabelText('fits the'), { target: { value: 'Ender-3 V2' } });
     await fireEvent.click(r.getByRole('button', { name: 'Add the alias' }));
     await waitFor(() => expect(r.getAllByTestId('alias')).toHaveLength(1));
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ file_model: 'ENDER3V2-S1', printer_model: 'Ender-3 V2' });

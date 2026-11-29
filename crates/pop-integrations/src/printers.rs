@@ -137,6 +137,21 @@ pub fn needs(asset: &Asset, map: &FieldMap) -> (Option<String>, Option<String>) 
     (value(&map.training), value(&map.css_tool))
 }
 
+/// The materials a printer prints, from its BAM! field: comma-separated.
+pub fn materials(asset: &Asset, map: &FieldMap) -> Vec<String> {
+    asset
+        .field_values
+        .get(&map.materials)
+        .map(|m| {
+            m.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// One thing wrong with a printer, naming the field.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Problem {
@@ -374,15 +389,7 @@ pub fn printer_from(
         connection: connection.expect("no problems means a connection"),
         camera,
         model: model.map(str::to_owned),
-        materials: value(&map.materials)
-            .map(|m| {
-                m.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default(),
+        materials: materials(asset, map),
         training: value(&map.training).map(str::to_owned),
         css_tool: value(&map.css_tool).map(str::to_owned),
     })

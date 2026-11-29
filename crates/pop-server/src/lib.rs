@@ -492,6 +492,16 @@ pub fn routes() -> Vec<Route> {
             reach: Reach::Anywhere,
             handler: put(checks::set_printer),
         },
+        // Every check for sending a print to a printer (#44): its owner's,
+        // from anywhere, to see before going to the tower.
+        Route {
+            method: Method::GET,
+            path: "/api/prints/{id}/printers/{bam_id}/checks",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(checks::check),
+        },
         // ---- printer models (#24) ----
         // What slicers call the printers, as admins join them to BAM!'s.
         Route {

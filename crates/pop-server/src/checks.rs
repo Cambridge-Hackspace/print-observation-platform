@@ -1,5 +1,5 @@
-//! The checks that can stop a print being sent (#43): the engine, and how
-//! each is set. What each check asks is #44's.
+//! The checks that can stop a print being sent (#43): the engine, how each
+//! is set, and what each asks (#44).
 //!
 //! Every check is **off** (not run), **warn** (the member is told why, and may
 //! carry on, which is audited) or **block** (the print may not go). Each has a
@@ -20,11 +20,13 @@ use axum::{
 };
 use sqlx::SqlitePool;
 
+use pop_integrations::printers::FieldMap;
+
 use crate::{
     AppState,
     api::{
         ApiError, AuditKind, CheckKind, CheckMode, CheckOverride, CheckSetting, CheckSettings,
-        CheckVerdict, NewCheckMode, PrintCheck, User,
+        CheckVerdict, ModelFit, NewCheckMode, PrintCheck, PrintPlate, User,
     },
     audit::{self, Actor, Event},
 };
@@ -222,6 +224,218 @@ pub enum CarryOnError {
     /// A check that blocks failed.
     Blocked,
     Database(sqlx::Error),
+}
+
+/// A printer on the tower, from BAM!'s view: its asset, if it is one.
+async fn on_tower(
+    state: &AppState,
+    id: &str,
+) -> Result<Option<pop_integrations::bam::Asset>, sqlx::Error> {
+    let Some(view) = state.bam_view.as_ref() else {
+        return Ok(None);
+    };
+    let asset = view
+        .borrow()
+        .printers
+        .iter()
+        .find(|a| a.asset.id == id)
+        .cloned();
+    let Some(asset) = asset else {
+        return Ok(None);
+    };
+    let decided = crate::tower::states(&state.db).await?;
+    Ok((decided.get(id) == Some(&crate::api::TowerState::Added)).then_some(asset))
+}
+
+/// Training (#17): may the member use the printer?
+async fn training(
+    state: &AppState,
+    me: &User,
+    asset: &pop_integrations::bam::Asset,
+    fields: &FieldMap,
+) -> Outcome {
+    let (training, css_tool) = pop_integrations::printers::needs(asset, fields);
+    let needs_none = match state.training.source {
+        crate::config::TrainingSource::Local => training.is_none(),
+        crate::config::TrainingSource::Css => css_tool.is_none(),
+    };
+    let needs = crate::training::Needs { training, css_tool };
+    match crate::training::may_use(
+        &state.db,
+        &state.training,
+        state.sign_ins.as_ref(),
+        me,
+        &needs,
+    )
+    .await
+    {
+        crate::training::Verdict::May if needs_none => {
+            Outcome::Pass("this printer needs no training.".into())
+        }
+        crate::training::Verdict::May => Outcome::Pass("you're trained on this printer.".into()),
+        crate::training::Verdict::MayNot(why) => Outcome::Fail(why),
+    }
+}
+
+/// The bed (#36): is the last print off it?
+fn bed(on_bed: Option<&crate::api::OnBed>) -> Outcome {
+    match on_bed {
+        None => Outcome::Pass("the bed is clear.".into()),
+        Some(b) => {
+            let what = match b.job.as_ref() {
+                Some(j) => {
+                    let print = crate::models::print_name(&j.name);
+                    match j.owner.as_deref().and_then(crate::notices::first_name) {
+                        Some(who) => format!("{who}'s {print} is"),
+                        None => format!("{print} is"),
+                    }
+                }
+                None => "the last print is".to_owned(),
+            };
+            Outcome::Fail(format!(
+                "{what} still on the bed. Take it off and say the bed is cleared first."
+            ))
+        }
+    }
+}
+
+/// The printer model (#24): was the plate sliced for this printer? A file
+/// or a printer that does not say passes, saying so: the check cannot tell.
+fn model(plate: &PrintPlate, printer: Option<&str>, aliases: &[(String, String)]) -> Outcome {
+    let file = plate.printer_model.as_deref();
+    match crate::models::fit(file, printer, aliases) {
+        ModelFit::Same | ModelFit::Alias => Outcome::Pass(format!(
+            "it was sliced for this printer, the {}.",
+            printer.unwrap_or_default()
+        )),
+        ModelFit::Other => Outcome::Fail(format!(
+            "it was sliced for the {}, and this printer is the {}. Slice it again for this one.",
+            file.unwrap_or_default(),
+            printer.unwrap_or_default()
+        )),
+        ModelFit::FileSaysNone => {
+            Outcome::Pass("the file doesn't say what printer it was sliced for.".into())
+        }
+        ModelFit::PrinterSaysNone => {
+            Outcome::Pass("BAM! doesn't say what model this printer is.".into())
+        }
+    }
+}
+
+/// The material: does the printer take every filament the plate uses? A
+/// file or a printer that does not say passes, saying so.
+fn material(plate: &PrintPlate, takes: &[String]) -> Outcome {
+    let mut uses: Vec<&str> = plate
+        .filaments
+        .iter()
+        .filter_map(|f| f.material.as_deref())
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .collect();
+    uses.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    if uses.is_empty() {
+        return Outcome::Pass("the file doesn't say what filament it uses.".into());
+    }
+    if takes.is_empty() {
+        return Outcome::Pass("BAM! doesn't say what this printer takes.".into());
+    }
+    let taken = |m: &str| takes.iter().any(|t| t.trim().eq_ignore_ascii_case(m));
+    let missing: Vec<&str> = uses.iter().copied().filter(|m| !taken(m)).collect();
+    let list = |xs: &[&str]| match xs {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    let takes: Vec<&str> = takes.iter().map(String::as_str).collect();
+    if missing.is_empty() {
+        Outcome::Pass(format!("this printer takes {}.", list(&uses)))
+    } else {
+        Outcome::Fail(format!(
+            "the print uses {}, and this printer takes {}.",
+            list(&missing),
+            list(&takes)
+        ))
+    }
+}
+
+/// Every check for sending `print`'s plate `plate` to the printer `printer`
+/// on the tower, as `me`: None when either is not theirs to send, or not
+/// there.
+pub async fn for_print(
+    state: &AppState,
+    me: &User,
+    print: &str,
+    printer: &str,
+    plate: Option<u32>,
+) -> Result<Option<CheckVerdict>, sqlx::Error> {
+    let Some(print) = crate::prints::visible(&state.db, me, print).await? else {
+        return Ok(None);
+    };
+    if print.expired_at.is_some() {
+        return Ok(None);
+    }
+    let plate = match plate {
+        Some(i) => print.plates.iter().find(|p| p.index == i),
+        None => print.plates.first(),
+    };
+    let Some(plate) = plate.cloned() else {
+        return Ok(None);
+    };
+    let Some(asset) = on_tower(state, printer).await? else {
+        return Ok(None);
+    };
+    let fields = state
+        .bam
+        .as_ref()
+        .map_or_else(FieldMap::default, |b| b.fields.clone());
+    let printer_model = asset
+        .field_values
+        .get(&fields.model)
+        .map(|v| v.trim())
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned);
+    let takes = pop_integrations::printers::materials(&asset, &fields);
+    let aliases = crate::models::canonical_aliases(&state.db).await?;
+    let on_bed = state.beds.on_bed(printer).await?;
+    let modes = Modes::load(&state.db).await?;
+    let verdict = run(&modes, printer, |kind| {
+        let (asset, fields, plate) = (&asset, &fields, &plate);
+        let (printer_model, takes, aliases, on_bed) = (&printer_model, &takes, &aliases, &on_bed);
+        async move {
+            match kind {
+                CheckKind::Training => training(state, me, asset, fields).await,
+                CheckKind::BedCleared => bed(on_bed.as_ref()),
+                CheckKind::Model => model(plate, printer_model.as_deref(), aliases),
+                CheckKind::Material => material(plate, takes),
+            }
+        }
+    })
+    .await;
+    Ok(Some(verdict))
+}
+
+/// Which plate, for a print with more than one.
+#[derive(Debug, serde::Deserialize)]
+pub struct WhichPlate {
+    plate: Option<u32>,
+}
+
+/// `GET /api/prints/{id}/printers/{bam_id}/checks`: every check for sending
+/// the print, or its plate `?plate=`, to a printer on the tower.
+pub async fn check(
+    State(state): State<AppState>,
+    Extension(me): Extension<User>,
+    Path((id, printer)): Path<(String, String)>,
+    axum::extract::Query(which): axum::extract::Query<WhichPlate>,
+) -> Response {
+    match for_print(&state, &me, &id, &printer, which.plate).await {
+        Ok(Some(v)) => Json(v).into_response(),
+        Ok(None) => error(
+            StatusCode::NOT_FOUND,
+            "you have no such print waiting, or there's no such printer on the tower",
+        ),
+        Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
+    }
 }
 
 fn error(code: StatusCode, msg: impl Into<String>) -> Response {

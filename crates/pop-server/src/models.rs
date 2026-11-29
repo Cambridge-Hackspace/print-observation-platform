@@ -63,6 +63,18 @@ const MAKERS: &[&str] = &[
     "lulzbot",
 ];
 
+/// A print's name as people say it: "gear_housing" from
+/// "gear_housing.gcode", as the tower's screens do (web: tower/need.ts).
+pub fn print_name(file: &str) -> &str {
+    let lower = file.to_ascii_lowercase();
+    for ending in [".gcode.3mf", ".bgcode", ".gcode", ".gco", ".3mf", ".g"] {
+        if lower.ends_with(ending) && file.len() > ending.len() {
+            return &file[..file.len() - ending.len()];
+        }
+    }
+    file
+}
+
 /// The most characters a model may have in an alias.
 const MODEL_CHARS: usize = 128;
 
@@ -338,7 +350,7 @@ pub async fn add(
                 printer: None,
                 subject: None,
                 summary: format!(
-                    "{} said a file sliced for {file_model:?} runs on a {printer_model:?}",
+                    "{} said a file sliced for {file_model:?} runs on the {printer_model:?}",
                     admin.name
                 ),
             },
@@ -389,7 +401,7 @@ pub async fn remove(
                     kind: AuditKind::ModelAliasRemoved,
                     printer: None,
                     subject: None,
-                    summary: format!("{} took away the alias of {f:?} for a {p:?}", admin.name),
+                    summary: format!("{} took away the alias of {f:?} for the {p:?}", admin.name),
                 },
             )
             .await?;

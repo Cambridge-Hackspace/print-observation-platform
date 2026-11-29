@@ -321,7 +321,7 @@ async fn an_admins_alias_joins_a_model_until_it_is_taken_away() {
     assert_eq!(models.body["aliases"][0]["printer_model"], "Prusa MK4");
     assert_eq!(
         pop.audit("model_alias_added").await,
-        ["ada said a file sliced for \"MK4S\" runs on a \"Prusa MK4\""]
+        ["ada said a file sliced for \"MK4S\" runs on the \"Prusa MK4\""]
     );
 
     // The same alias spelled otherwise, one model with itself, and nothing.
@@ -380,7 +380,7 @@ async fn an_admins_alias_joins_a_model_until_it_is_taken_away() {
     );
     assert_eq!(
         pop.audit("model_alias_removed").await,
-        ["ada took away the alias of \"MK4S\" for a \"Prusa MK4\""]
+        ["ada took away the alias of \"MK4S\" for the \"Prusa MK4\""]
     );
     let again = pop
         .send(

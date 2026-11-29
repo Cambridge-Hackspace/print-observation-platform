@@ -31,7 +31,7 @@
     confirmed = null;
     const a = await call<ModelAlias>('POST', '/api/admin/model-aliases', { file_model, printer_model });
     if (a.ok) {
-      confirmed = `A file sliced for “${a.data.file_model}” now fits a ${a.data.printer_model}.`;
+      confirmed = `A file sliced for “${a.data.file_model}” now fits the ${a.data.printer_model}.`;
       delete chosen[file_model];
       fileModel = '';
     } else problem = a.error;
@@ -47,7 +47,7 @@
     problem = null;
     confirmed = null;
     const r = await call('DELETE', `/api/admin/model-aliases/${a.id}`);
-    if (r.ok) confirmed = `A file sliced for “${a.file_model}” no longer fits a ${a.printer_model}, unless it is one.`;
+    if (r.ok) confirmed = `A file sliced for “${a.file_model}” no longer fits the ${a.printer_model}, unless it is one.`;
     else problem = r.error;
     await load();
   }
@@ -101,7 +101,7 @@
       <ul>
         {#each models.aliases as a (a.id)}
           <li data-testid="alias">
-            <span><span class="model">{a.file_model}</span> <span class="muted">fits a</span> <span class="model">{a.printer_model}</span></span>
+            <span><span class="model">{a.file_model}</span> <span class="muted">fits the</span> <span class="model">{a.printer_model}</span></span>
             <Button size="sm" onclick={() => remove(a)} aria-label="Remove the alias of {a.file_model} for {a.printer_model}">Remove</Button>
           </li>
         {/each}
@@ -113,7 +113,7 @@
         <span class="row">
           <label for="alias-file">A file sliced for</label>
           <input id="alias-file" bind:value={fileModel} maxlength="128" placeholder="ENDER3V2" required />
-          <label for="alias-printer">fits a</label>
+          <label for="alias-printer">fits the</label>
           <select id="alias-printer" bind:value={printerModel} required>
             <option value="" disabled>printer model…</option>
             {#each models.printers as m (m)}<option value={m}>{m}</option>{/each}
