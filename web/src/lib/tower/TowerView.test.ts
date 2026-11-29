@@ -68,15 +68,22 @@ describe('the tower', () => {
     expect(ender.textContent).toContain('Stopped at 37% · The filament ran out');
   });
 
-  it('opens a printer that needs a hand when it is tapped, and only that one', async () => {
+  it('opens a printer that needs a hand, or one with a print on its bed, when it is tapped, and only those', async () => {
     const onopen = vi.fn();
-    const { getAllByTestId } = render(TowerView, { screen: screen(TOWER), connection: 'live', now: NOW, onopen });
+    const onbed = vi.fn();
+    const { getAllByTestId } = render(TowerView, { screen: screen(TOWER), connection: 'live', now: NOW, onopen, onbed });
     const cards = getAllByTestId('printer');
-    expect(cards.map((c) => within(c).queryAllByRole('button').length)).toEqual([1, 0, 0, 0]);
-    for (const c of cards.slice(1)) await fireEvent.click(c);
+    // Needs a hand, printing, done, free.
+    expect(cards.map((c) => within(c).queryAllByRole('button').length)).toEqual([1, 0, 1, 0]);
+    for (const c of [cards[1]!, cards[3]!]) await fireEvent.click(c);
     expect(onopen).not.toHaveBeenCalled();
+    expect(onbed).not.toHaveBeenCalled();
     await fireEvent.click(within(cards[0]!).getByRole('button', { name: 'See what Ender 3 needs' }));
     expect(onopen).toHaveBeenCalledWith('id-Ender 3');
+    // The done one opens its bed (#47), not what it needs.
+    await fireEvent.click(within(cards[2]!).getByRole('button', { name: "Clear Mini+'s bed" }));
+    expect(onbed).toHaveBeenCalledWith('id-Mini+');
+    expect(onopen).toHaveBeenCalledTimes(1);
   });
 
   it('counts each state in the header', () => {

@@ -228,11 +228,26 @@ pub struct Kiosk {
     /// How long a session started at a kiosk lasts with the screen left
     /// alone, in seconds: the countdown the screen shows. 15 to 3600.
     pub idle_secs: u32,
+    /// Who may say a printer's bed is cleared at the kiosk (#47).
+    pub bed_cleared_by: BedClearedBy,
+}
+
+/// Who may say a bed is cleared (#47).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BedClearedBy {
+    /// Any member signed in at the kiosk.
+    Member,
+    /// Only an admin.
+    Admin,
 }
 
 impl Default for Kiosk {
     fn default() -> Self {
-        Self { idle_secs: 90 }
+        Self {
+            idle_secs: 90,
+            bed_cleared_by: BedClearedBy::Member,
+        }
     }
 }
 
@@ -709,6 +724,18 @@ impl Config {
                     format!("{v:?}: expected a number of seconds"),
                 )
             })?;
+        }
+        if let Some(v) = env("POP_KIOSK_BED_CLEARED_BY") {
+            self.kiosk.bed_cleared_by = match v.as_str() {
+                "member" => BedClearedBy::Member,
+                "admin" => BedClearedBy::Admin,
+                _ => {
+                    return Err(err(
+                        "POP_KIOSK_BED_CLEARED_BY",
+                        format!("{v:?}: expected member or admin"),
+                    ));
+                }
+            };
         }
         if let Some(v) = env("POP_GUIDES_INDEXABLE") {
             self.guides.indexable = match v.as_str() {
@@ -1447,6 +1474,31 @@ mod tests {
         }
         let e = env_err(&[("POP_KIOSK_IDLE_SECS", "a minute")]);
         assert_eq!(e.key, "POP_KIOSK_IDLE_SECS");
+    }
+
+    #[test]
+    fn any_member_says_a_bed_is_cleared_unless_set_to_admins() {
+        assert_eq!(Config::default().kiosk.bed_cleared_by, BedClearedBy::Member);
+        assert_eq!(
+            Config::parse("[kiosk]\nbed_cleared_by = \"admin\"\n")
+                .unwrap()
+                .kiosk
+                .bed_cleared_by,
+            BedClearedBy::Admin
+        );
+        assert!(Config::parse("[kiosk]\nbed_cleared_by = \"anyone\"\n").is_err());
+        let e = env_err(&[("POP_KIOSK_BED_CLEARED_BY", "anyone")]);
+        assert_eq!(e.key, "POP_KIOSK_BED_CLEARED_BY");
+        for (v, want) in [
+            ("admin", BedClearedBy::Admin),
+            ("member", BedClearedBy::Member),
+        ] {
+            let from_env = Config::load(None, |k| {
+                (k == "POP_KIOSK_BED_CLEARED_BY").then(|| v.to_owned())
+            })
+            .unwrap();
+            assert_eq!(from_env.kiosk.bed_cleared_by, want, "{v}");
+        }
     }
 
     #[test]
