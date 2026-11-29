@@ -25,10 +25,10 @@ const admin = (more: Partial<AdminPrinter> = {}): AdminPrinter => ({
 const live = (s: Partial<PrinterState>): TowerPrinter => ({
   id: 'id-voron',
   name: 'Voron 2.4',
-  state: { status: 'idle', progress: null, layer: null, seconds_left: null, job: null, error: null, held: false, ...s },
+  state: { status: 'idle', progress: null, layer: null, seconds_left: null, job: null, error: null, held: false, position: null, ...s },
   watched: true,
   materials: [],
-  training: 'advanced', camera: false, on_bed: null, line: null,
+  training: 'advanced', camera: false, on_bed: null, line: null, drawing: null,
 });
 
 describe('the printers table', () => {

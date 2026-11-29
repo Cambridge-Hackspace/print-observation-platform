@@ -13,13 +13,13 @@ function printer(id: string, s: Partial<PrinterState>, camera = true): TowerPrin
   return {
     id,
     name: id === 'x1' ? 'X1 Carbon' : 'Voron 2.4',
-    state: { status: 'printing', progress: 0.23, layer: null, seconds_left: 9660, job: { name: 'enclosure_lid.gcode', owner: 'Alex Kim' }, error: null, held: false, ...s },
+    state: { status: 'printing', progress: 0.23, layer: null, seconds_left: 9660, job: { name: 'enclosure_lid.gcode', owner: 'Alex Kim' }, error: null, held: false, position: null, ...s },
     watched: true,
     materials: [],
     training: null,
     camera,
     on_bed: null,
-    line: null,
+    line: null, drawing: null,
   };
 }
 
@@ -81,6 +81,15 @@ describe('a member’s home at the kiosk', () => {
     expect(r.queryByRole('button', { name: 'Something’s wrong' })).toBeNull();
     await fireEvent.click(r.getByRole('button', { name: 'Take it off the bed' }));
     expect(p.onbed).toHaveBeenCalledWith('x1');
+  });
+
+  it('draws their print as it builds, when POP has its drawing (#95)', async () => {
+    pop(['x1']);
+    const r = render(MemberHome, props([{ ...printer('x1', {}), drawing: { layer: 3, layers: 10, fraction: 0.5, nozzle: null, approximate: false, stopped: false } }]));
+    await waitFor(() => expect(r.getAllByTestId('your-print')).toHaveLength(1));
+    const fig = r.getByTestId('your-print').querySelector('[data-testid="print-drawing"]') as HTMLElement;
+    expect(fig.dataset.layer).toBe('3');
+    expect(fig.textContent).toContain('On layer 4 of 10');
   });
 
   it('offers no camera for a printer that has none', async () => {

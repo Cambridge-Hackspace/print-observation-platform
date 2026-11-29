@@ -57,6 +57,8 @@ pub struct Runner {
     pub sent: Arc<Notify>,
     /// Who waits for which printer (#46), sent to screens with it.
     pub lines: crate::line::Lines,
+    /// Where sends' drawings are kept (#95), when POP keeps files.
+    pub files_dir: Option<std::path::PathBuf>,
 }
 
 /// How to make each running printer's driver, by id, for sending it a print
@@ -166,6 +168,21 @@ async fn run(mut r: Runner, tx: watch::Sender<Vec<TowerPrinter>>) {
         })
     };
     let mut sent = owners().await;
+    // The drawings of the prints last sent (#95).
+    let last_sends = || async {
+        crate::drawings::last_sends(&r.db)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::error!("the prints last sent: {e}");
+                BTreeMap::new()
+            })
+    };
+    let mut sends = last_sends().await;
+    let mut drawings = crate::drawings::Drawings::default();
+    drawings.sent(r.files_dir.as_deref(), &sends).await;
+    // A printer standing still says nothing: this notices it (#95).
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let shown = || async {
         r.lines.shown().await.unwrap_or_else(|e| {
             tracing::error!("who waits for the printers: {e}");
@@ -175,7 +192,12 @@ async fn run(mut r: Runner, tx: watch::Sender<Vec<TowerPrinter>>) {
     let mut lines = shown().await;
     loop {
         tokio::select! {
-            () = r.sent.notified() => sent = owners().await,
+            () = r.sent.notified() => {
+                sent = owners().await;
+                sends = last_sends().await;
+                drawings.sent(r.files_dir.as_deref(), &sends).await;
+            }
+            _ = tick.tick() => {}
             () = r.lines.changed.notified() => lines = shown().await,
             changed = r.view.changed() => {
                 if changed.is_err() {
@@ -191,6 +213,15 @@ async fn run(mut r: Runner, tx: watch::Sender<Vec<TowerPrinter>>) {
             },
         }
         let on_beds = beds(&r.db, &r.beds, &fleet, &running, &sent).await;
+        let at = std::time::Instant::now();
+        let drawn: BTreeMap<String, crate::api::DrawingNow> = running
+            .keys()
+            .filter_map(|id| {
+                let state = fleet.state(id)?;
+                let sent_as = sends.get(id).map(|(_, n)| n.as_str());
+                Some((id.clone(), drawings.now(id, sent_as, &state, at)?))
+            })
+            .collect();
         publish(
             &r.events,
             &tx,
@@ -200,6 +231,7 @@ async fn run(mut r: Runner, tx: watch::Sender<Vec<TowerPrinter>>) {
                 on_beds: &on_beds,
                 sent: &sent,
                 lines: &lines,
+                drawn: &drawn,
             },
             r.cameras.is_some(),
         );
@@ -403,6 +435,8 @@ struct Known<'a> {
     sent: &'a BTreeMap<String, (String, String)>,
     /// Who waits for it (#46).
     lines: &'a BTreeMap<String, crate::api::Line>,
+    /// Where it is on its print's drawing (#95).
+    drawn: &'a BTreeMap<String, crate::api::DrawingNow>,
 }
 
 fn publish(
@@ -417,6 +451,7 @@ fn publish(
         on_beds,
         sent,
         lines,
+        drawn,
     } = known;
     let mut printers: Vec<TowerPrinter> = running
         .iter()
@@ -439,6 +474,7 @@ fn publish(
                 .is_some(),
             on_bed: on_beds.get(id).cloned(),
             line: lines.get(id).cloned(),
+            drawing: drawn.get(id).copied(),
         })
         .collect();
     printers.sort_by_key(|a| a.name.to_lowercase());

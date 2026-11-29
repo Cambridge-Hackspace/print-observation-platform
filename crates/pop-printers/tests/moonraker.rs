@@ -306,3 +306,21 @@ async fn an_error_the_catalog_does_not_know_is_shown_as_the_printer_said_it() {
         e.words
     );
 }
+
+#[tokio::test]
+async fn its_place_in_the_file_is_subscribed_to_and_comes_back_on_reconnecting() {
+    let r = rig().await;
+    r.fake.set(printing());
+    r.fake
+        .set(json!({"virtual_sdcard": {"file_position": 81_920}}));
+    r.until(|s| s.position == Some(81_920), "at its place")
+        .await;
+    // A fresh subscription is answered with only the fields it asks for.
+    r.fake.drop_connections();
+    r.until(|s| s.status == PrinterStatus::Offline, "offline")
+        .await;
+    let s = r
+        .until(|s| s.status == PrinterStatus::Printing, "printing again")
+        .await;
+    assert_eq!(s.position, Some(81_920));
+}

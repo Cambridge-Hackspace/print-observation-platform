@@ -20,12 +20,13 @@ function printing(camera: boolean): TowerPrinter {
       job: { name: 'benchy.gcode', owner: 'Sam Lee' },
       error: null,
       held: false,
+      position: null,
     },
     watched: true,
     materials: [],
     training: null,
     camera,
-    on_bed: null, line: null,
+    on_bed: null, line: null, drawing: null,
   };
 }
 
@@ -41,6 +42,16 @@ describe('watching a print', () => {
     // Whose print and what, marked so a feedback screenshot never shows it.
     const job = r.getByText(/benchy/);
     expect(job.getAttribute('data-sensitive')).toBe('file');
+  });
+
+  it('draws the print as it builds, when POP has its drawing, and not otherwise (#95)', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('none', { status: 404 })));
+    const none = render(Watch, { printer: printing(false), now: NOW, signedIn: false });
+    expect(none.queryByTestId('print-drawing')).toBeNull();
+    cleanup();
+    const r = render(Watch, { printer: { ...printing(false), drawing: { layer: 3, layers: 10, fraction: 0.5, nozzle: null, approximate: false, stopped: false } }, now: NOW, signedIn: false });
+    expect(r.getByTestId('print-drawing').dataset.layer).toBe('3');
+    vi.unstubAllGlobals();
   });
 
   it('has no way to pause, stop or change the print: watching is remote', () => {

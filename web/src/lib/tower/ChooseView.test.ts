@@ -43,13 +43,13 @@ function printer(id: string, s: Partial<PrinterState>, more: Partial<TowerPrinte
   return {
     id,
     name: id,
-    state: { status: 'idle', progress: null, layer: null, seconds_left: null, job: null, error: null, held: false, ...s },
+    state: { status: 'idle', progress: null, layer: null, seconds_left: null, job: null, error: null, held: false, position: null, ...s },
     watched: true,
     materials: ['PLA', 'PETG'],
     training: null,
     camera: false,
     on_bed: null,
-    line: null,
+    line: null, drawing: null,
     ...more,
   };
 }

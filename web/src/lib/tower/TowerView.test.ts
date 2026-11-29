@@ -16,6 +16,7 @@ const state = (s: Partial<PrinterState> & Pick<PrinterState, 'status'>): Printer
   job: null,
   error: null,
   held: false,
+  position: null,
   ...s,
 });
 const printer = (name: string, s: PrinterState, more: Partial<TowerPrinter> = {}): TowerPrinter => ({
@@ -27,7 +28,7 @@ const printer = (name: string, s: PrinterState, more: Partial<TowerPrinter> = {}
   training: null,
   camera: false,
   // As the server sends a finished print (#36): on the bed until cleared.
-  on_bed: s.status === 'done' ? { job: s.job, since: 0 } : null, line: null,
+  on_bed: s.status === 'done' ? { job: s.job, since: 0 } : null, line: null, drawing: null,
   ...more,
 });
 const screen = (printers: TowerPrinter[], public_url: string | null = null): ScreenState => ({
@@ -55,6 +56,19 @@ describe('the tower', () => {
       'Voron 2.4',
     ]);
     expect(cards.map((c) => c.dataset.need)).toEqual(['needs_hand', 'printing', 'done', 'free']);
+  });
+
+  it('draws a printing card’s print as it builds, from above, and the printer for the rest (#95)', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('none', { status: 404 })));
+    const drawn = TOWER.map((p) => (p.name === 'Mk4 Left' ? { ...p, drawing: { layer: 3, layers: 10, fraction: 0.5, nozzle: null, approximate: false, stopped: false } } : p));
+    const { getAllByTestId } = render(TowerView, { screen: screen(drawn), connection: 'live', now: NOW });
+    const figs = getAllByTestId('print-drawing');
+    expect(figs).toHaveLength(1);
+    expect(figs[0]!.closest('[data-testid="printer"]')!.querySelector('h2')!.textContent).toBe('Mk4 Left');
+    expect(figs[0]!.dataset.layer).toBe('3');
+    // Until its drawing arrives, or when there is none, the printer is drawn.
+    expect(figs[0]!.querySelector('svg')).not.toBeNull();
+    vi.unstubAllGlobals();
   });
 
   it('says each card in words, with the owner by first name', () => {

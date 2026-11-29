@@ -19,11 +19,12 @@ const ender = (s: Partial<PrinterState> = {}): TowerPrinter => ({
     job: { name: 'phone_stand.gcode', owner: 'Sam Lee' },
     error: { words: 'The filament ran out at layer 112.', raw: 'runout', known: true, key: 'klipper-runout' },
     held: true,
+    position: null,
     ...s,
   },
   watched: true,
   materials: [],
-  training: null, camera: false, on_bed: null, line: null,
+  training: null, camera: false, on_bed: null, line: null, drawing: null,
 });
 
 const GUIDE: PublicGuide = {

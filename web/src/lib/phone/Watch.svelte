@@ -11,6 +11,7 @@
   import type { TowerPrinter } from '../generated/TowerPrinter';
   import { card, lineWords, need, type Need } from '../tower/need';
   import CameraView from './CameraView.svelte';
+  import PrintDrawing from '../drawing/PrintDrawing.svelte';
 
   let {
     printer,
@@ -85,6 +86,10 @@
       <CameraView printer={printer.id} {signedIn} {onsignin} />
     {/if}
     {#if w.job}<p class="job" use:sensitive={'file'}>{w.job}</p>{/if}
+    {#if printer.drawing}
+      <!-- The print as it builds (#95): what the file says, beside the camera's what happened. -->
+      <PrintDrawing printer={printer.id} now={printer.drawing} size={240} />
+    {/if}
     {#if printer.state.progress !== null && (n === 'printing' || n === 'needs_hand' || n === 'done')}
       <ProgressBar
         value={n === 'done' ? 1 : printer.state.progress}

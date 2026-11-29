@@ -10,13 +10,13 @@ import type { TowerPrinter } from '../generated/TowerPrinter';
 const voron = (on: boolean): TowerPrinter => ({
   id: 'id voron',
   name: 'Voron 2.4',
-  state: { status: 'idle', progress: null, layer: null, seconds_left: null, job: null, error: null, held: false },
+  state: { status: 'idle', progress: null, layer: null, seconds_left: null, job: null, error: null, held: false, position: null },
   watched: true,
   materials: [],
   training: null,
   camera: false,
   on_bed: on ? { job: { name: 'gear_housing.gcode', owner: 'Sam Lee' }, since: 1 } : null,
-  line: null,
+  line: null, drawing: null,
 });
 
 const GRACE: SessionInfo = { user: { id: 3, username: 'grace', name: 'Grace H', role: 'member' }, idle_secs: 90 };

@@ -143,6 +143,39 @@ async fn progress_is_how_much_of_the_file_has_run() {
 }
 
 #[tokio::test]
+async fn its_place_in_the_file_is_where_the_last_line_done_ends() {
+    let r = rig("/dev/fake-position").await;
+    let (print, commands) = file(&r._dir, 40);
+    let text = std::fs::read_to_string(&print.path).unwrap();
+    // Where each command's line ends, comment and all, read here: the blank
+    // line after each is not part of it.
+    let ends: Vec<u64> = text
+        .match_indices(" ; move\n")
+        .map(|(i, m)| (i + m.len()) as u64)
+        .collect();
+    assert_eq!(ends.len(), 40);
+    r.fake.busy(20, 10);
+    r.sender().send(print).await.unwrap();
+    let s = r
+        .until("partway", |s| {
+            s.status == PrinterStatus::Printing && s.position.is_some_and(|p| p > 0)
+        })
+        .await;
+    let at = s.position.unwrap();
+    let k = ends
+        .iter()
+        .position(|&e| e == at)
+        .unwrap_or_else(|| panic!("{at} ends no line"))
+        + 1;
+    // As far as its progress says: k commands done.
+    let total: usize = commands.iter().map(String::len).sum();
+    let done: usize = commands[..k].iter().map(String::len).sum();
+    assert_eq!(s.progress, Some(done as f32 / total as f32), "{k} done");
+    let s = r.until("done", |s| s.status == PrinterStatus::Done).await;
+    assert_eq!(s.position, Some(ends[39]));
+}
+
+#[tokio::test]
 async fn a_firmware_error_stops_the_print_and_needs_a_hand() {
     let r = rig("/dev/fake-halt").await;
     let (print, commands) = file(&r._dir, 80);

@@ -18,6 +18,7 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use http_body_util::BodyExt;
+use pop_gcode::drawing::{Drawing, Limits};
 use pop_integrations::{
     bam::Bam,
     fakes::bam::{FakeBam, TOKEN},
@@ -155,6 +156,7 @@ async fn pop(model: &str, training: &str) -> Pop {
         senders: state.senders.clone(),
         sent: state.sent.clone(),
         lines: state.lines.clone(),
+        files_dir: state.files_dir.clone(),
         secrets: Secrets::none(),
         fields: FieldMap::default(),
         view,
@@ -1205,4 +1207,85 @@ async fn a_bambu_printer_is_not_sent_plain_g_code() {
     );
     assert!(fake.ftp_commands().is_empty(), "nothing sent");
     assert_eq!(pop.waiting(&pop.grace).await, ["plate.gcode"]);
+}
+
+#[tokio::test]
+async fn a_print_sent_is_drawn_as_it_builds_from_where_the_printer_is_in_its_file() {
+    let pop = pop("MK4S", "").await;
+    let gcode = fixture("prusaslicer-mk4s.gcode");
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let drawing_of = |who: &Account| {
+        let uri = format!("/api/printers/{}/drawing", pop.voron);
+        let cookie = who.cookie.clone();
+        let app = pop.app.clone();
+        async move {
+            let mut req = Request::builder()
+                .uri(uri)
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut()
+                .insert(ConnectInfo(LOCAL.parse::<SocketAddr>().unwrap()));
+            let res = app.oneshot(req).await.unwrap();
+            let code = res.status();
+            (code, res.into_body().collect().await.unwrap().to_bytes())
+        }
+    };
+    // Before it is sent, the printer is on no print of POP's.
+    assert_eq!(drawing_of(&pop.alan).await.0, StatusCode::NOT_FOUND);
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    pop.until("printing", |p| p.state.status == PrinterStatus::Printing)
+        .await;
+    // Anyone who may see the tower is sent its drawing: the file's own,
+    // ten layers.
+    let (code, bytes) = drawing_of(&pop.alan).await;
+    assert_eq!(code, StatusCode::OK);
+    let d = Drawing::decode(&bytes, Limits::default()).unwrap();
+    assert_eq!(d.layers.len(), 10);
+    assert_eq!(d, Drawing::read(&gcode, Limits::default()).unwrap());
+    // Partway along its fourth layer, by its place in the file.
+    let (start, end) = (d.layers[3].offset, d.layers[4].offset);
+    pop.printer.set(
+        json!({"virtual_sdcard": {"progress": 0.4, "file_position": start + (end - start) / 2}}),
+    );
+    let p = pop
+        .until("on its fourth layer", |p| {
+            p.drawing.is_some_and(|d| d.layer == 3)
+        })
+        .await;
+    let now = p.drawing.unwrap();
+    assert_eq!(now.layers, 10);
+    assert!(now.fraction > 0.05 && now.fraction < 0.95, "{now:?}");
+    assert!(
+        now.nozzle.is_some() && !now.approximate && !now.stopped,
+        "{now:?}"
+    );
+    // Paused, it stops.
+    pop.printer.set(json!({"print_stats": {"state": "paused"}}));
+    pop.until("stopped", |p| p.drawing.is_some_and(|d| d.stopped))
+        .await;
+    // Done, it is drawn whole; then a print started at the printer itself
+    // is none of POP's to draw.
+    pop.printer
+        .set(json!({"print_stats": {"state": "complete"}}));
+    let p = pop
+        .until("done", |p| p.state.status == PrinterStatus::Done)
+        .await;
+    let whole = p.drawing.unwrap();
+    assert_eq!(
+        (whole.layer, whole.fraction, whole.stopped),
+        (9, 1.0, false)
+    );
+    pop.printer
+        .set(json!({"print_stats": {"state": "printing", "filename": "at_the_printer.gcode"}}));
+    let p = pop
+        .until("printing the other", |p| {
+            p.state.job.as_ref().map(|j| j.name.as_str()) == Some("at_the_printer.gcode")
+        })
+        .await;
+    assert_eq!(p.drawing, None);
+    assert_eq!(drawing_of(&pop.alan).await.0, StatusCode::NOT_FOUND);
 }

@@ -196,6 +196,8 @@ pub fn state(printer: &Value, job: &Value) -> PrinterState {
         }),
         error,
         held: false,
+        // The bytes of the file it has sent the printer.
+        position: job["progress"]["filepos"].as_u64().filter(|_| has_print),
     }
 }
 
@@ -429,6 +431,16 @@ mod tests {
         assert!((s.progress.unwrap() - 0.2298).abs() < 1e-4);
         assert_eq!(s.seconds_left, Some(912));
         assert_eq!(s.job.unwrap().name, "Whistle v2.gcode");
+    }
+
+    #[test]
+    fn its_place_in_the_file_is_octoprints_file_position_while_it_has_a_print() {
+        let printing = printer("Printing", &["operational", "printing"]);
+        let mut j = job(Some(22.98), Some(912.0));
+        j["progress"]["filepos"] = json!(337_942);
+        assert_eq!(state(&printing, &j).position, Some(337_942));
+        let ready = printer("Operational", &["operational", "ready"]);
+        assert_eq!(state(&ready, &j).position, None);
     }
 
     #[test]

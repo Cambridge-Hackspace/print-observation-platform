@@ -18,6 +18,7 @@ import type { GroupNotice } from './generated/GroupNotice';
 import type { Job } from './generated/Job';
 import type { OnBed } from './generated/OnBed';
 import type { Line } from './generated/Line';
+import type { DrawingNow } from './generated/DrawingNow';
 
 export type Connection = 'connecting' | 'live' | 'reconnecting';
 
@@ -116,9 +117,12 @@ function printerState(v: unknown): PrinterState | null {
   // than it, which never said so.
   if (o.held !== undefined && typeof o.held !== 'boolean') return null;
   const held = o.held ?? false;
+  // How far into its file it is (#95); absent from a server older than it.
+  const position = o.position === undefined ? null : nullable(o.position, (n) => (num(n) && n >= 0 ? n : null));
+  if (position === undefined) return null;
   // Built field by field, with no cast, so a field the server adds fails the
   // type check here until it is read.
-  const state: PrinterState = { status: o.status as PrinterStatus, progress, seconds_left, layer, job, error, held };
+  const state: PrinterState = { status: o.status as PrinterStatus, progress, seconds_left, layer, job, error, held, position };
   return state;
 }
 
@@ -140,7 +144,23 @@ function printer(v: unknown): TowerPrinter | null {
   // Who waits for it (#46); absent from a server older than it.
   const line = o.line === undefined ? null : nullable(o.line, readLine);
   if (line === undefined) return null;
-  return { id: o.id, name: o.name, state, watched: o.watched, materials: [...o.materials], training, camera, on_bed, line };
+  // Where it is on its print's drawing (#95); absent from a server older
+  // than it.
+  const drawing = o.drawing === undefined ? null : nullable(o.drawing, drawingNow);
+  if (drawing === undefined) return null;
+  return { id: o.id, name: o.name, state, watched: o.watched, materials: [...o.materials], training, camera, on_bed, line, drawing };
+}
+
+function drawingNow(v: unknown): DrawingNow | null {
+  const o = obj(v);
+  if (!o || !num(o.layer) || !num(o.layers) || !num(o.fraction)) return null;
+  if (typeof o.approximate !== 'boolean' || typeof o.stopped !== 'boolean') return null;
+  if (o.layers < 1 || o.layer < 0 || o.layer >= o.layers || o.fraction < 0 || o.fraction > 1) return null;
+  const nozzle = nullable(o.nozzle, (n) =>
+    Array.isArray(n) && n.length === 2 && num(n[0]) && num(n[1]) ? ([n[0], n[1]] as [number, number]) : null,
+  );
+  if (nozzle === undefined) return null;
+  return { layer: o.layer, layers: o.layers, fraction: o.fraction, nozzle, approximate: o.approximate, stopped: o.stopped };
 }
 
 /** Every printer, or null if any is not one. */

@@ -16,11 +16,13 @@
 //! file that says it weighs 0 g while using filament has no weight.
 
 pub mod bgcode;
+pub mod drawing;
 mod read;
 pub mod threemf;
 mod zip;
 
 pub use bgcode::{Bgcode, read_bgcode};
+pub use drawing::{Drawing, Place, Tracer};
 pub use read::{MAX_LINE, Scanner};
 pub use threemf::{Limits, Plate, extract_plate, read_3mf};
 

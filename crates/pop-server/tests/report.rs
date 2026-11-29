@@ -162,6 +162,7 @@ async fn pop_with(webhook: bool) -> Pop {
         senders: Default::default(),
         sent: Default::default(),
         lines: pop_server::line::Lines::new(db.clone()),
+        files_dir: None,
         secrets: secrets.clone(),
         fields: FieldMap::default(),
         view,

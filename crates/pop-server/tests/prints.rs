@@ -265,7 +265,11 @@ async fn a_print_is_kept_whole_with_what_its_slicer_wrote() {
     assert_eq!(p.format, PrintFormat::Gcode);
     assert_eq!(p.bytes, gcode.len() as u64);
     assert_eq!(p.expires_at - p.created_at, 14 * 86_400);
-    assert_eq!(pop.kept(), vec![p.id.clone()]);
+    // The file, and its drawing (#95).
+    assert_eq!(
+        pop.kept(),
+        vec![p.id.clone(), format!("{}.plate-1.drawing", p.id)]
+    );
     assert_eq!(
         std::fs::read(pop.files().join("prints").join(&p.id)).unwrap(),
         gcode,
@@ -324,7 +328,14 @@ async fn a_sliced_3mf_is_kept_with_its_pictures() {
         .unwrap();
     assert_eq!(p.format, PrintFormat::Gcode3mf);
     assert!(p.plates[0].has_thumbnail);
-    assert_eq!(pop.kept(), [p.id.clone(), format!("{}.plate-1.png", p.id)]);
+    assert_eq!(
+        pop.kept(),
+        [
+            p.id.clone(),
+            format!("{}.plate-1.drawing", p.id),
+            format!("{}.plate-1.png", p.id)
+        ]
+    );
     let png = pop
         .send(
             Method::GET,
@@ -524,7 +535,8 @@ async fn a_member_sees_and_deletes_only_their_own() {
         r.body["error"], "you have no such print",
         "the same answer as for none"
     );
-    assert_eq!(pop.kept().len(), 2, "Alan's delete deleted nothing");
+    // Its file, picture and drawing.
+    assert_eq!(pop.kept().len(), 3, "Alan's delete deleted nothing");
     let r = pop.send(Method::GET, "/api/admin/prints", &pop.alan).await;
     assert_eq!(r.code, StatusCode::FORBIDDEN);
 
@@ -634,7 +646,8 @@ async fn a_print_waiting_too_long_is_deleted_and_its_owner_told() {
             .unwrap(),
         0
     );
-    assert_eq!(pop.kept().len(), 2);
+    // Its file, picture and drawing.
+    assert_eq!(pop.kept().len(), 3);
 
     assert_eq!(
         prints::expire(&pop.db, &pop.files(), p.expires_at)
@@ -645,7 +658,7 @@ async fn a_print_waiting_too_long_is_deleted_and_its_owner_told() {
     assert_eq!(
         pop.kept(),
         Vec::<String>::new(),
-        "its file and its picture are deleted"
+        "its file, its picture and its drawing are deleted"
     );
     assert_eq!(
         prints::expire(&pop.db, &pop.files(), p.expires_at + 99)

@@ -47,6 +47,7 @@ fn printer(id: &str, name: &str, status: PrinterStatus) -> TowerPrinter {
         camera: false,
         on_bed: None,
         line: None,
+        drawing: None,
     }
 }
 

@@ -194,6 +194,7 @@ pub fn state(status: &Value, name: Option<&str>) -> PrinterState {
         job,
         error,
         held,
+        position: None,
     }
 }
 
