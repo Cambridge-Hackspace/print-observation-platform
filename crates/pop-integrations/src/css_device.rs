@@ -286,6 +286,8 @@ async fn run(
     alive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut wait = Duration::from_secs(1);
     let mut connected = false;
+    // Of this connection's subscriptions, how many the broker has.
+    let mut acked = 0;
     loop {
         let event = tokio::select! {
             e = events.poll() => e,
@@ -297,6 +299,7 @@ async fn run(
         match event {
             Ok(Event::Incoming(Packet::ConnAck(_))) => {
                 // A clean session: subscribed again on every connection.
+                acked = 0;
                 for t in TOPICS {
                     if let Err(e) = client.try_subscribe(t, QoS::AtMostOnce) {
                         let _ = hearing.send(Some(e.to_string()));
@@ -304,11 +307,15 @@ async fn run(
                 }
                 connected = true;
             }
-            // Hearing once the broker has the subscriptions, not when they are
-            // asked for: until then a lease would be missed.
+            // Hearing once the broker has every subscription, not when they
+            // are asked for, nor when the first is: until then a lease or a
+            // hello would be missed.
             Ok(Event::Incoming(Packet::SubAck(_))) => {
-                wait = Duration::from_secs(1);
-                let _ = hearing.send(None);
+                acked += 1;
+                if acked == TOPICS.len() {
+                    wait = Duration::from_secs(1);
+                    let _ = hearing.send(None);
+                }
             }
             Ok(Event::Incoming(Packet::Publish(p))) => {
                 for h in wire.heard(&p.topic, &p.payload, now()) {
