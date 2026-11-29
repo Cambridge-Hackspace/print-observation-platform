@@ -120,6 +120,7 @@ pub fn kind_str(k: AuditKind) -> &'static str {
         AuditKind::CheckModeSet => "check_mode_set",
         AuditKind::ChecksOverridden => "checks_overridden",
         AuditKind::PrintSent => "print_sent",
+        AuditKind::SettingChanged => "setting_changed",
         AuditKind::Other => "other",
     }
 }
@@ -175,6 +176,7 @@ fn kind_from(s: &str) -> AuditKind {
         AuditKind::CheckModeSet,
         AuditKind::ChecksOverridden,
         AuditKind::PrintSent,
+        AuditKind::SettingChanged,
     ]
     .into_iter()
     .find(|k| kind_str(*k) == s)

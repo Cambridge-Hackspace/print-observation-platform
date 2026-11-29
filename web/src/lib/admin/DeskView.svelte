@@ -12,6 +12,7 @@
   import Models from './Models.svelte';
   import Checks from './Checks.svelte';
   import Numbers from './Numbers.svelte';
+  import Settings from './Settings.svelte';
   import SecretForm, { type Secret } from './SecretForm.svelte';
   import type { UpdaterStatus } from '../generated/UpdaterStatus';
   import { connectsBy, fieldsSay, needsAccessCode, needsYou, now, offered, training, updaterSays, whatItNeeds, type Now } from './desk';
@@ -231,6 +232,8 @@
   <Numbers />
 
   <Checks printers={printers ?? []} />
+
+  <Settings />
 
   <Models />
 

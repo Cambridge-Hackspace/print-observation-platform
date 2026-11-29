@@ -600,6 +600,8 @@ pub enum AuditKind {
     ChecksOverridden,
     /// A member sent a print to a printer, and it started (#45).
     PrintSent,
+    /// An admin set a setting on the desk, or set it back (#89).
+    SettingChanged,
     /// A kind this build does not know, written by a newer POP. Shown, never
     /// hidden.
     Other,

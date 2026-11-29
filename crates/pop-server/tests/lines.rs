@@ -280,7 +280,12 @@ async fn the_group_is_told_whose_turn_it_is() {
         reqwest::Client::new(),
         notify::Options::default(),
     );
-    let _ticker = spawn(pop.lines.clone(), pop.tower.subscribe(), notifier, 300);
+    let _ticker = spawn(
+        pop.lines.clone(),
+        pop.tower.subscribe(),
+        notifier,
+        pop_server::config::Kiosk::default(),
+    );
     pop.line(Method::POST, &pop.grace).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(discord.texts().is_empty(), "busy: no one's turn");

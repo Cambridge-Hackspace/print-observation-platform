@@ -528,7 +528,7 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         state.lines.clone(),
         state.tower.clone(),
         notifier.clone(),
-        config.kiosk.turn_hold_secs,
+        config.kiosk.clone(),
     );
     state = state.with_notifier(notifier).with_told(told);
     let events = state.events.clone();

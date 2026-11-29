@@ -148,3 +148,12 @@ first, each with its state and, where it can't be used, why:
 - **See what happened** for one that needs a hand.
 - **Can't print here**, with the reason, for one a check blocks (training,
   say), and **Offline** for one POP can't reach.
+
+## Settings on the desk
+
+The kiosk session's length (`[kiosk] idle_secs`), the line hold
+(`turn_hold_secs`) and who may clear a bed (`bed_cleared_by`) can also be set
+on the desk's **Settings** (#89): set there, they win over the configuration
+file's, at once, and **Use the file's** takes them back to it. Each change is
+in the audit log. The same section says what each adapter is (BAM!, go2rtc,
+sign-in, cards, training, the group chat, feedback), set where it is set.

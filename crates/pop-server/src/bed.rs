@@ -233,7 +233,10 @@ pub async fn cleared(
     axum::extract::Path(bam_id): axum::extract::Path<String>,
 ) -> axum::response::Response {
     use axum::{http::StatusCode, response::IntoResponse};
-    if state.kiosk.bed_cleared_by == crate::config::BedClearedBy::Admin
+    if crate::settings::kiosk(&state.db, &state.kiosk)
+        .await
+        .bed_cleared_by
+        == crate::config::BedClearedBy::Admin
         && me.role != crate::api::Role::Admin
     {
         return refuse(

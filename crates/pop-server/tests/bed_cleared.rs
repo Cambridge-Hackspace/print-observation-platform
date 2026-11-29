@@ -214,3 +214,25 @@ async fn where_only_an_admin_may_a_member_is_told_to_ask_one() {
     assert!(!pop.on_bed("voron").await);
     assert_eq!(pop.audit().await[0].0.as_deref(), Some("ada"));
 }
+
+#[tokio::test]
+async fn the_desks_setting_over_the_files_is_in_effect_at_once() {
+    // #89: the file says any member; an admin says, on the desk, admins only.
+    let pop = pop(BedClearedBy::Member).await;
+    let mut req = Request::put("/api/admin/settings/kiosk.bed_cleared_by")
+        .header(header::COOKIE, &pop.ada)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"value":"admin"}"#))
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo(LOCAL.parse::<SocketAddr>().unwrap()));
+    assert_eq!(
+        pop.app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let (code, body) = pop.clear("voron", &pop.grace, LOCAL).await;
+    assert_eq!(code, StatusCode::FORBIDDEN, "{body}");
+    assert!(pop.on_bed("voron").await);
+    let (code, _) = pop.clear("voron", &pop.ada, LOCAL).await;
+    assert_eq!(code, StatusCode::NO_CONTENT);
+}

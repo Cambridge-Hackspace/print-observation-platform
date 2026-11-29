@@ -93,6 +93,13 @@ function pop(start: { me: User | null; printers: AdminPrinter[]; refuse?: string
         const n = { started: 9, needed_hand: 1, grams: 1400 };
         return json({ today: n, week: n });
       }
+      if (url === '/api/admin/settings' && method === 'GET')
+        return json({
+          idle_secs: { value: '90', on_desk: false },
+          turn_hold_secs: { value: '300', on_desk: false },
+          bed_cleared_by: { value: 'member', on_desk: false },
+          adapters: { bam: true, go2rtc: false, sign_in: [], cards: false, training: 'local', group_chat: false, feedback: false },
+        });
       if (url === '/api/admin/checks' && method === 'GET')
         return json({ tower: [{ check: 'training', mode: 'block' }], overrides: [] });
       if (url === '/api/admin/updater') return json({ running: '0.2.0', last: { at: 1, kind: 'rolled_back', version: 'v0.3.0', summary: 'v0.3.0 failed its health check: back to v0.2.0' } });
@@ -143,6 +150,7 @@ describe('the admin desk', () => {
     await waitFor(() => expect(r.getByTestId('models').textContent).toContain('Printer models'));
     await waitFor(() => expect(r.getAllByTestId('check')).toHaveLength(1));
     await waitFor(() => expect(r.getAllByTestId('filament')[0]!.textContent).toBe('1.4 kg'));
+    await waitFor(() => expect(r.getByTestId('adapters').textContent).toContain('Printers (BAM!)set up'));
     expect(calls.some((c) => c.url === '/api/admin/models')).toBe(true);
     const signIn = calls.find((c) => c.url === '/api/session' && c.method === 'POST')!;
     expect(signIn.type).toBe('application/json');
