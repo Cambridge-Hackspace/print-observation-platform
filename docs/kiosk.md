@@ -131,3 +131,20 @@ done goes to its bed, to clear it. "Every printer" shows the tower's list,
 and "Back" in the bar returns to their screen. The bar says who, counts down
 to signing out, and tags out.
 
+
+## Starting a print
+
+From their screen, **Start a new print** lists the member's prints waiting
+(#52): each with what POP read from it (the printer it was sliced for, time,
+filament) and which printers on the tower it was sliced for. **Choose a
+printer** shows every printer for it (#53), free printers the checks pass
+first, each with its state and, where it can't be used, why:
+
+- **Print here:** sent and started (#45); the member's screen then shows it.
+- **Print here?** for one the checks warn about: the warning is shown, and
+  **Print here anyway** sends it, which is recorded.
+- **Wait for this one** for a busy printer: a place in its line (#46).
+- **I've cleared the bed** for a printer with a print still on it (#47).
+- **See what happened** for one that needs a hand.
+- **Can't print here**, with the reason, for one a check blocks (training,
+  say), and **Offline** for one POP can't reach.

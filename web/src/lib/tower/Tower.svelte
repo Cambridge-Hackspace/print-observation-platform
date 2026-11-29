@@ -15,6 +15,9 @@
   import KioskSignIn from './KioskSignIn.svelte';
   import KioskSession from './KioskSession.svelte';
   import MemberHome from './MemberHome.svelte';
+  import WaitingView from './WaitingView.svelte';
+  import ChooseView from './ChooseView.svelte';
+  import type { Print } from '../generated/Print';
   import CardTap from './CardTap.svelte';
   import { watchTaps } from './taps';
   import type { TapView } from '../generated/TapView';
@@ -33,6 +36,9 @@
   let signingIn = $state(false);
   /** Signed in, on the member's own screen (#50) rather than every printer. */
   let home = $state(false);
+  /** Choosing a print to start (#52), and then its printer (#53). */
+  let waiting = $state(false);
+  let choosing: Print | null = $state(null);
   /** A card tap at this kiosk's reader (#19), while it is being shown. */
   let tap: TapView | null = $state(null);
   /** Bumped at each tap, so a new one replaces what is up rather than adding to it. */
@@ -79,10 +85,26 @@
   />
 {:else if watching !== null}
   <KioskCamera printer={screen.printers.find((p) => p.id === watching)} onback={() => (watching = null)} />
+{:else if session !== null && home && bed === null && open === null && choosing !== null}
+  <ChooseView
+    print={choosing}
+    printers={screen.printers}
+    {now}
+    onback={() => (choosing = null)}
+    onsent={() => {
+      choosing = null;
+      waiting = false;
+    }}
+    onbed={(id) => (bed = id)}
+    onhand={(id) => (open = id)}
+  />
+{:else if session !== null && home && bed === null && open === null && waiting}
+  <WaitingView onback={() => (waiting = false)} onchoose={(p) => (choosing = p)} />
 {:else if session !== null && home && bed === null && open === null}
   <MemberHome
     printers={screen.printers}
     {now}
+    onnew={() => (waiting = true)}
     onprinters={() => (home = false)}
     oncamera={(id) => (watching = id)}
     onbed={(id) => (bed = id)}
@@ -125,11 +147,16 @@
     onsignedout={() => {
       session = null;
       home = false;
+      waiting = false;
+      choosing = null;
     }}
-    onhome={home && bed === null && watching === null && open === null ? undefined : () => {
-      bed = open = watching = null;
-      home = true;
-    }}
+    onhome={home && bed === null && watching === null && open === null && !waiting && choosing === null
+      ? undefined
+      : () => {
+          bed = open = watching = choosing = null;
+          waiting = false;
+          home = true;
+        }}
   />
 {:else if !signingIn}
   <div class="signin"><Button size="md" onclick={() => (signingIn = true)}>Sign in</Button></div>
