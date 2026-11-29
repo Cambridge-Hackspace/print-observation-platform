@@ -1,6 +1,6 @@
 //! The interface every printer driver implements (#25).
 
-use std::{fmt, future::Future, pin::Pin};
+use std::{fmt, future::Future, path::PathBuf, pin::Pin};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -66,4 +66,45 @@ pub type DriverFuture = Pin<Box<dyn Future<Output = Result<(), DriverError>> + S
 pub trait Driver: Send + 'static {
     fn capabilities(&self) -> Capabilities;
     fn run(self: Box<Self>, reporter: Reporter) -> DriverFuture;
+    /// What sends a print to this printer and starts it (#28), when the
+    /// driver can: apart from `run`, which only watches, so a print is sent
+    /// while the printer is watched and whether or not it is. Making one,
+    /// like making a driver, connects to nothing.
+    fn sender(&self) -> Option<Box<dyn Sender>> {
+        None
+    }
+}
+
+/// A print to send: its file on POP's disk, and the name to give it on the
+/// printer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrintFile {
+    pub path: PathBuf,
+    pub name: String,
+}
+
+/// Why a print was not started, in words for the member at the kiosk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendError {
+    /// The printer said no: busy, out of room, or as it said.
+    Refused(String),
+    /// POP could not reach it, or it did not answer as it should.
+    Unreachable(String),
+}
+
+impl fmt::Display for SendError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(why) | Self::Unreachable(why) => f.write_str(why),
+        }
+    }
+}
+
+pub type SendFuture = Pin<Box<dyn Future<Output = Result<(), SendError>> + Send>>;
+
+/// Sends a print to one printer and starts it (#28). The file is sent only
+/// now, never staged early. On any error nothing is left half-done: what
+/// was uploaded is taken off the printer again, as far as it will let POP.
+pub trait Sender: Send + Sync {
+    fn send(&self, file: PrintFile) -> SendFuture;
 }

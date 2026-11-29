@@ -58,6 +58,7 @@ impl Default for Backoff {
 struct Entry {
     state: watch::Receiver<PrinterState>,
     capabilities: Capabilities,
+    factory: Factory,
     supervisor: JoinHandle<()>,
 }
 
@@ -95,7 +96,7 @@ impl Fleet {
         let (state_tx, state_rx) = watch::channel(PrinterState::offline());
         let supervisor = tokio::spawn(supervise(
             printer.id.clone(),
-            printer.factory,
+            printer.factory.clone(),
             state_tx,
             self.updates.clone(),
             self.backoff,
@@ -105,6 +106,7 @@ impl Fleet {
             Entry {
                 state: state_rx,
                 capabilities,
+                factory: printer.factory,
                 supervisor,
             },
         ) {
@@ -125,6 +127,12 @@ impl Fleet {
 
     pub fn capabilities(&self, id: &str) -> Option<Capabilities> {
         self.printers.get(id).map(|e| e.capabilities)
+    }
+
+    /// What sends a print to printer `id` and starts it (#28), if its driver
+    /// can: made fresh, as its driver is.
+    pub fn sender(&self, id: &str) -> Option<Box<dyn crate::driver::Sender>> {
+        self.printers.get(id).and_then(|e| (e.factory)().sender())
     }
 
     /// Every printer and its state, by id.

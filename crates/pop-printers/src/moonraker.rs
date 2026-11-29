@@ -18,6 +18,15 @@
 //! | print_stats `paused`                      | paused       |
 //! | print_stats `complete`                    | done         |
 //! | print_stats `error`                       | needs a hand |
+//!
+//! A print is sent (#28) through Moonraker's HTTP API, on the same host and
+//! port as its WebSocket: Klipper asked whether it is ready
+//! (`GET /server/info`, which also finds a wrong API key before a file is on
+//! the wire), then the file uploaded to `gcodes` (`POST /server/files/upload`,
+//! streamed from POP's file), then started (`POST /printer/print/start`). If
+//! the start is refused, the upload is deleted again
+//! (`DELETE /server/files/gcodes/{name}`), so nothing is left on the printer
+//! that POP did not start.
 
 use std::time::Duration;
 
@@ -26,7 +35,10 @@ use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
 
 use crate::{
-    driver::{Capabilities, Driver, DriverError, DriverFuture, Reporter},
+    driver::{
+        Capabilities, Driver, DriverError, DriverFuture, PrintFile, Reporter, SendError,
+        SendFuture, Sender,
+    },
     errors::PrinterError,
     state::{Job, Layer, PrinterState, PrinterStatus},
 };
@@ -206,13 +218,206 @@ fn fail(m: impl Into<String>) -> DriverError {
     DriverError(m.into())
 }
 
+/// Moonraker's HTTP address, from its WebSocket's: `ws://h:7125/websocket`
+/// is `http://h:7125`. None for one that is not a WebSocket address.
+pub fn http_base(ws_url: &str) -> Option<String> {
+    let (scheme, rest) = ws_url.split_once("://")?;
+    let scheme = match scheme {
+        "ws" => "http",
+        "wss" => "https",
+        _ => return None,
+    };
+    let host = rest.split('/').next().filter(|h| !h.is_empty())?;
+    Some(format!("{scheme}://{host}"))
+}
+
+/// Sends a print through Moonraker's HTTP API.
+pub struct MoonrakerSender {
+    base: String,
+    api_key: Option<String>,
+    http: reqwest::Client,
+}
+
+/// Moonraker's words for a refusal, from its error body.
+async fn moonraker_says(res: reqwest::Response) -> String {
+    let status = res.status();
+    let body: Value = res.json().await.unwrap_or(Value::Null);
+    body.pointer("/error/message")
+        .and_then(Value::as_str)
+        .map_or_else(|| format!("Moonraker answered {status}"), str::to_owned)
+}
+
+impl MoonrakerSender {
+    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let r = self.http.request(method, format!("{}{path}", self.base));
+        match &self.api_key {
+            Some(k) => r.header("X-Api-Key", k),
+            None => r,
+        }
+    }
+
+    /// Is Klipper there and ready, and does Moonraker take POP's key?
+    async fn ready(&self) -> Result<(), SendError> {
+        let res = self
+            .request(reqwest::Method::GET, "/server/info")
+            .send()
+            .await
+            .map_err(|e| SendError::Unreachable(format!("POP couldn't reach the printer: {e}")))?;
+        if res.status() == reqwest::StatusCode::UNAUTHORIZED
+            || res.status() == reqwest::StatusCode::FORBIDDEN
+        {
+            return Err(SendError::Refused(format!(
+                "The printer refused POP: {}. Its API key may have changed.",
+                moonraker_says(res).await
+            )));
+        }
+        if !res.status().is_success() {
+            return Err(SendError::Unreachable(format!(
+                "The printer didn't answer as it should: {}",
+                moonraker_says(res).await
+            )));
+        }
+        let info: Value = res.json().await.unwrap_or(Value::Null);
+        match info.pointer("/result/klippy_state").and_then(Value::as_str) {
+            Some("ready") => Ok(()),
+            Some(other) => Err(SendError::Refused(format!(
+                "Klipper isn't ready on the printer: it says {other}."
+            ))),
+            None => Err(SendError::Unreachable(
+                "The printer didn't say whether Klipper is ready.".into(),
+            )),
+        }
+    }
+
+    async fn upload(&self, file: &PrintFile, f: tokio::fs::File) -> Result<(), SendError> {
+        let len = f.metadata().await.map(|m| m.len()).ok();
+        let stream = tokio_util::io::ReaderStream::new(f);
+        let body = reqwest::Body::wrap_stream(stream);
+        let part = match len {
+            Some(n) => reqwest::multipart::Part::stream_with_length(body, n),
+            None => reqwest::multipart::Part::stream(body),
+        }
+        .file_name(file.name.clone())
+        .mime_str("application/octet-stream")
+        .expect("a valid media type");
+        let form = reqwest::multipart::Form::new()
+            .text("root", "gcodes")
+            .part("file", part);
+        let res = self
+            .request(reqwest::Method::POST, "/server/files/upload")
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| SendError::Unreachable(format!("POP couldn't reach the printer: {e}")))?;
+        if res.status().is_success() {
+            Ok(())
+        } else if res.status().is_client_error() {
+            Err(SendError::Refused(format!(
+                "The printer refused the file: {}",
+                moonraker_says(res).await
+            )))
+        } else {
+            Err(SendError::Unreachable(format!(
+                "The printer couldn't take the file: {}",
+                moonraker_says(res).await
+            )))
+        }
+    }
+
+    async fn start(&self, name: &str) -> Result<(), SendError> {
+        let res = self
+            .request(
+                reqwest::Method::POST,
+                &format!("/printer/print/start?filename={}", urlencode(name)),
+            )
+            .send()
+            .await
+            .map_err(|e| SendError::Unreachable(format!("POP couldn't reach the printer: {e}")))?;
+        if res.status().is_success() {
+            Ok(())
+        } else if res.status().is_client_error() {
+            Err(SendError::Refused(format!(
+                "The printer wouldn't start it: {}",
+                moonraker_says(res).await
+            )))
+        } else {
+            Err(SendError::Unreachable(format!(
+                "The printer couldn't start it: {}",
+                moonraker_says(res).await
+            )))
+        }
+    }
+
+    /// Take an upload off the printer again. What cannot be is logged: the
+    /// print was not started either way.
+    async fn take_back(&self, name: &str) {
+        let path = format!("/server/files/gcodes/{}", urlencode(name));
+        match self.request(reqwest::Method::DELETE, &path).send().await {
+            Ok(r) if r.status().is_success() => {}
+            Ok(r) => tracing::warn!(
+                "moonraker {}: {name} left on the printer: {}",
+                self.base,
+                r.status()
+            ),
+            Err(e) => tracing::warn!("moonraker {}: {name} left on the printer: {e}", self.base),
+        }
+    }
+}
+
+/// A path segment, percent-encoded but for what is safe in one.
+fn urlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+impl Sender for MoonrakerSender {
+    fn send(&self, file: PrintFile) -> SendFuture {
+        let me = Self {
+            base: self.base.clone(),
+            api_key: self.api_key.clone(),
+            http: self.http.clone(),
+        };
+        Box::pin(async move {
+            // POP's own file first: a print it cannot read asks the printer
+            // nothing.
+            let f = tokio::fs::File::open(&file.path).await.map_err(|e| {
+                SendError::Unreachable(format!("POP could not read the print: {e}"))
+            })?;
+            me.ready().await?;
+            me.upload(&file, f).await?;
+            if let Err(e) = me.start(&file.name).await {
+                me.take_back(&file.name).await;
+                return Err(e);
+            }
+            Ok(())
+        })
+    }
+}
+
 impl Driver for Moonraker {
     fn capabilities(&self) -> Capabilities {
+        let sends = http_base(&self.url).is_some();
         Capabilities {
             status: true,
             errors: true,
+            upload: sends,
+            start: sends,
             ..Capabilities::default()
         }
+    }
+
+    fn sender(&self) -> Option<Box<dyn Sender>> {
+        Some(Box::new(MoonrakerSender {
+            base: http_base(&self.url)?,
+            api_key: self.api_key.clone(),
+            http: reqwest::Client::new(),
+        }))
     }
 
     fn run(self: Box<Self>, r: Reporter) -> DriverFuture {
@@ -310,6 +515,21 @@ mod tests {
         let mut o = Objects::default();
         o.merge(&v);
         o
+    }
+
+    #[test]
+    fn its_http_address_is_its_websockets() {
+        assert_eq!(
+            http_base("ws://voron.local:7125/websocket").as_deref(),
+            Some("http://voron.local:7125")
+        );
+        assert_eq!(
+            http_base("wss://10.0.0.9/websocket").as_deref(),
+            Some("https://10.0.0.9")
+        );
+        assert_eq!(http_base("http://voron.local:7125"), None);
+        assert_eq!(http_base("ws:///websocket"), None);
+        assert_eq!(urlencode("a b/ü.gcode"), "a%20b%2F%C3%BC.gcode");
     }
 
     #[test]
