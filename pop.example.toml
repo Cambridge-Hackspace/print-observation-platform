@@ -101,6 +101,9 @@ idle_secs = 90
 # Who may say a printer's bed is cleared at the kiosk (#47): "member", any
 # member signed in there, or "admin", only an admin.
 bed_cleared_by = "member"
+# How long a free printer is held for the first in its line (#46), in seconds:
+# no one else may send it a print meanwhile. 60 to 3600.
+turn_hold_secs = 300
 
 [prints]
 # Prints waiting to be sent (#40), kept under the data directory's files/prints.

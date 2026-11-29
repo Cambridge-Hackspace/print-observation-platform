@@ -97,6 +97,21 @@ describe('parse', () => {
     expect(camera(with_(''))).toBe(false);
     expect(parse(with_('"camera":"yes",'))).toBeNull();
   });
+  it('reads who waits for a printer, and no one from a server that never said', () => {
+    const with_ = (line: string) =>
+      `{"type":"printers","data":[{"id":"a","name":"A","watched":true,"materials":[],"training":null,"camera":false,"on_bed":null,${line}"state":{"status":"idle","progress":null,"layer":null,"seconds_left":null,"job":null,"error":null,"held":false}}]}`;
+    const line = (raw: string) => {
+      const e = parse(raw);
+      return e?.type === 'printers' ? e.data[0]?.line : 'not read';
+    };
+    expect(line(with_('"line":{"waiting":2,"turn":{"owner":"Sam","until":9}},'))).toEqual({ waiting: 2, turn: { owner: 'Sam', until: 9 } });
+    expect(line(with_('"line":{"waiting":1,"turn":null},'))).toEqual({ waiting: 1, turn: null });
+    expect(line(with_('"line":null,'))).toBeNull();
+    expect(line(with_(''))).toBeNull();
+    for (const bad of ['"line":{"turn":null},', '"line":{"waiting":1,"turn":{"owner":"Sam"}},', '"line":7,']) {
+      expect(parse(with_(bad)), bad).toBeNull();
+    }
+  });
   it('reads what is on a printer’s bed, and nothing from a server that never said', () => {
     const with_ = (onBed: string) =>
       `{"type":"printers","data":[{"id":"a","name":"A","watched":true,"materials":[],"training":null,"camera":false,${onBed}"state":{"status":"idle","progress":null,"layer":null,"seconds_left":null,"job":null,"error":null,"held":false}}]}`;
@@ -131,7 +146,7 @@ describe('parse', () => {
       },
       watched: true,
       materials: ['PLA', 'PETG'],
-      training: 'advanced', camera: false, on_bed: null,
+      training: 'advanced', camera: false, on_bed: null, line: null,
     };
     expect(parse(JSON.stringify({ type: 'printers', data: [voron] }))).toEqual({ type: 'printers', data: [voron] });
   });

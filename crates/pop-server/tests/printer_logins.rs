@@ -113,6 +113,7 @@ async fn pop() -> Pop {
         beds: pop_server::bed::Beds::new(db.clone()),
         senders: Default::default(),
         sent: Default::default(),
+        lines: pop_server::line::Lines::new(db.clone()),
         secrets: Secrets::new(KEY),
         fields: FieldMap::default(),
         view,

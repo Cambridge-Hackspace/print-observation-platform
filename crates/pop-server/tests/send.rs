@@ -154,6 +154,7 @@ async fn pop(model: &str, training: &str) -> Pop {
         beds: state.beds.clone(),
         senders: state.senders.clone(),
         sent: state.sent.clone(),
+        lines: state.lines.clone(),
         secrets: Secrets::none(),
         fields: FieldMap::default(),
         view,
@@ -608,4 +609,40 @@ async fn two_sends_at_once_send_it_once() {
     assert_eq!(ok, 1, "{a:?} {b:?}");
     assert_eq!(pop.uploads().len(), 1, "{:?}", pop.printer.asked());
     assert_eq!(pop.sends().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_printer_held_for_someones_turn_is_theirs_to_send_to() {
+    let pop = pop("MK4S", "").await;
+    let mine = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let his = pop
+        .store(&pop.alan, "his.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    // Alan's turn (#46), held for five minutes.
+    sqlx::query(
+        "INSERT INTO printer_lines (printer, user_id, joined_at, turn_until) VALUES (?, ?, 0, ?)",
+    )
+    .bind(&pop.voron)
+    .bind(pop.alan.user.id)
+    .bind(pop_server::users::now() + 300)
+    .execute(&pop.db)
+    .await
+    .unwrap();
+    let (code, body) = pop.send(&mine, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"],
+        "The Voron 2.4 is held for alan, whose turn it is. Join its line to be next."
+    );
+    assert!(pop.uploads().is_empty());
+    // His to send to; sent, his turn is taken.
+    let (code, body) = pop.send(&his, &pop.alan, false).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM printer_lines")
+        .fetch_one(&pop.db)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
 }

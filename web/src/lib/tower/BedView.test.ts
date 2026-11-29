@@ -16,6 +16,7 @@ const voron = (on: boolean): TowerPrinter => ({
   training: null,
   camera: false,
   on_bed: on ? { job: { name: 'gear_housing.gcode', owner: 'Sam Lee' }, since: 1 } : null,
+  line: null,
 });
 
 const GRACE: SessionInfo = { user: { id: 3, username: 'grace', name: 'Grace H', role: 'member' }, idle_secs: 90 };

@@ -47,6 +47,16 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/printers/{bam_id}/line",
+        "tests/lines.rs: the_first_in_line_has_their_turn_when_the_printer_frees_up (records nothing: a place in line)",
+    ),
+    (
+        "DELETE",
+        "/api/printers/{bam_id}/line",
+        "tests/lines.rs: the_first_in_line_has_their_turn_when_the_printer_frees_up (records nothing: a place in line)",
+    ),
+    (
+        "POST",
         "/api/prints/{id}/send",
         "tests/send.rs: a_member_at_the_kiosk_sends_a_print_and_it_runs_named_as_theirs",
     ),

@@ -230,6 +230,9 @@ pub struct Kiosk {
     pub idle_secs: u32,
     /// Who may say a printer's bed is cleared at the kiosk (#47).
     pub bed_cleared_by: BedClearedBy,
+    /// How long a free printer is held for the first in its line (#46), in
+    /// seconds. 60 to 3600.
+    pub turn_hold_secs: u32,
 }
 
 /// Who may say a bed is cleared (#47).
@@ -247,6 +250,7 @@ impl Default for Kiosk {
         Self {
             idle_secs: 90,
             bed_cleared_by: BedClearedBy::Member,
+            turn_hold_secs: 300,
         }
     }
 }
@@ -725,6 +729,14 @@ impl Config {
                 )
             })?;
         }
+        if let Some(v) = env("POP_KIOSK_TURN_HOLD_SECS") {
+            self.kiosk.turn_hold_secs = v.parse().map_err(|_| {
+                err(
+                    "POP_KIOSK_TURN_HOLD_SECS",
+                    format!("{v:?}: expected a number of seconds"),
+                )
+            })?;
+        }
         if let Some(v) = env("POP_KIOSK_BED_CLEARED_BY") {
             self.kiosk.bed_cleared_by = match v.as_str() {
                 "member" => BedClearedBy::Member,
@@ -913,6 +925,15 @@ impl Config {
 
     /// Checks no type can express.
     fn validate(&self) -> Result<(), ConfigError> {
+        if !(60..=3600).contains(&self.kiosk.turn_hold_secs) {
+            return Err(err(
+                "kiosk.turn_hold_secs",
+                format!(
+                    "{}: a printer is held for its line 60 to 3600 seconds",
+                    self.kiosk.turn_hold_secs
+                ),
+            ));
+        }
         if !(15..=3600).contains(&self.kiosk.idle_secs) {
             return Err(err(
                 "kiosk.idle_secs",
@@ -1474,6 +1495,24 @@ mod tests {
         }
         let e = env_err(&[("POP_KIOSK_IDLE_SECS", "a minute")]);
         assert_eq!(e.key, "POP_KIOSK_IDLE_SECS");
+    }
+
+    #[test]
+    fn a_printer_is_held_for_its_line_five_minutes_unless_set() {
+        assert_eq!(Config::default().kiosk.turn_hold_secs, 300);
+        assert_eq!(
+            Config::parse("[kiosk]\nturn_hold_secs = 120\n")
+                .unwrap()
+                .kiosk
+                .turn_hold_secs,
+            120
+        );
+        for bad in [59, 3601] {
+            let e = parse_err(&format!("[kiosk]\nturn_hold_secs = {bad}\n"));
+            assert_eq!(e.key, "kiosk.turn_hold_secs", "{bad}");
+        }
+        let e = env_err(&[("POP_KIOSK_TURN_HOLD_SECS", "a while")]);
+        assert_eq!(e.key, "POP_KIOSK_TURN_HOLD_SECS");
     }
 
     #[test]

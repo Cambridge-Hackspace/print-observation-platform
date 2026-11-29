@@ -16,7 +16,7 @@ use http_body_util::BodyExt;
 use pop_printers::{Job, Layer, PrinterError, PrinterState, PrinterStatus};
 use pop_server::{
     AppState,
-    api::{GroupNotice, OnBed, Role, ServerEvent, Snapshot, Status, TowerPrinter},
+    api::{GroupNotice, Line, OnBed, Role, ServerEvent, Snapshot, Status, TowerPrinter, Turn},
     assets::Embedded,
     audit::Actor,
     config::{Access, Public},
@@ -64,6 +64,14 @@ fn printer(owner: &str) -> TowerPrinter {
                 owner: Some(owner.into()),
             }),
             since: 1_700_000_000,
+        }),
+        // Held for someone's turn (#46), named as an owner is.
+        line: Some(Line {
+            waiting: 2,
+            turn: Some(Turn {
+                owner: owner.into(),
+                until: 1_700_000_300,
+            }),
         }),
     }
 }
@@ -144,6 +152,12 @@ const REVIEWED: &[&str] = &[
     "data.printers[].on_bed.job",
     "data.printers[].on_bed.job.name",
     "data.printers[].on_bed.job.owner",
+    // Who waits for it (#46), named as an owner is.
+    "data.printers[].line",
+    "data.printers[].line.waiting",
+    "data.printers[].line.turn",
+    "data.printers[].line.turn.owner",
+    "data.printers[].line.turn.until",
     // What the group chat was told.
     "data.told",
     "data.told[].printer",

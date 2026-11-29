@@ -25,7 +25,7 @@ function printing(camera: boolean): TowerPrinter {
     materials: [],
     training: null,
     camera,
-    on_bed: null,
+    on_bed: null, line: null,
   };
 }
 
@@ -124,7 +124,54 @@ describe('watching a print', () => {
     it('asks someone not signed in to sign in first', () => {
       const r = render(Watch, { printer: printing(false), now: NOW, signedIn: false });
       expect(r.queryByRole('button', { name: 'Something looks wrong?' })).toBeNull();
-      expect(r.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+      const report = within(r.getByRole('region', { name: 'Something looks wrong?' }));
+      expect(report.getByRole('button', { name: 'Sign in' })).toBeTruthy();
     });
+  });
+});
+
+describe('waiting in line (#46)', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function pop() {
+    const asked: { method: string; url: string }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        asked.push({ method: init.method ?? 'GET', url });
+        if (init.method === 'POST') return new Response(JSON.stringify({ place: 2 }), { status: 200 });
+        return new Response(null, { status: 204 });
+      }),
+    );
+    return asked;
+  }
+
+  it('says who waits, and lets a member join and leave the line', async () => {
+    const asked = pop();
+    const p = { ...printing(false), line: { waiting: 1, turn: { owner: 'Sam Lee', until: 1 } } };
+    const r = render(Watch, { printer: p, now: NOW, signedIn: true });
+    expect(r.getByTestId('line').textContent).toBe('Sam’s turn · 1 in line');
+    await fireEvent.click(r.getByRole('button', { name: 'Join the line' }));
+    await waitFor(() => expect(r.getByTestId('place').textContent).toContain('You’re number 2 in line.'));
+    await fireEvent.click(r.getByRole('button', { name: 'Leave the line' }));
+    await waitFor(() => expect(r.getByRole('button', { name: 'Join the line' })).toBeTruthy());
+    expect(asked).toEqual([
+      { method: 'POST', url: '/api/printers/p1/line' },
+      { method: 'DELETE', url: '/api/printers/p1/line' },
+    ]);
+  });
+
+  it('asks someone not signed in to sign in, and offers no line for a free printer', async () => {
+    pop();
+    const r = render(Watch, { printer: printing(false), now: NOW, signedIn: false });
+    expect(r.queryByRole('button', { name: 'Join the line' })).toBeNull();
+    expect(r.getByText(/to join its line/)).toBeTruthy();
+    cleanup();
+    const idle: TowerPrinter = { ...printing(false), state: { ...printing(false).state, status: 'idle', job: null, progress: null } };
+    const s = render(Watch, { printer: idle, now: NOW, signedIn: true });
+    expect(s.queryByRole('button', { name: 'Join the line' })).toBeNull();
   });
 });

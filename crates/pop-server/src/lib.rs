@@ -20,6 +20,7 @@ pub mod guides;
 pub mod health;
 pub mod keys;
 pub mod kiosks;
+pub mod line;
 pub mod models;
 pub mod notices;
 pub mod notify;
@@ -120,6 +121,8 @@ pub struct AppState {
     pub senders: run::Senders,
     /// Told when a print is sent (#45), so the runner names its owner.
     pub sent: Arc<tokio::sync::Notify>,
+    /// Who waits for which printer (#46).
+    pub lines: line::Lines,
 }
 
 impl AppState {
@@ -128,6 +131,7 @@ impl AppState {
             beds: bed::Beds::new(db.clone()),
             senders: run::Senders::default(),
             sent: Arc::new(tokio::sync::Notify::new()),
+            lines: line::Lines::new(db.clone()),
             checks: Arc::new(vec![Arc::new(Database(db.clone()))]),
             db,
             events: Events::new(),
@@ -498,6 +502,24 @@ pub fn routes() -> Vec<Route> {
             need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
             handler: put(checks::set_printer),
+        },
+        // Waiting in line for a busy printer (#46): a member's own place,
+        // from the kiosk or a phone, as their own prints are.
+        Route {
+            method: Method::POST,
+            path: "/api/printers/{bam_id}/line",
+            effect: Effect::Upload,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: post(line::join),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/printers/{bam_id}/line",
+            effect: Effect::Upload,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: delete(line::leave),
         },
         // Sending a print (#45): at the kiosk, a member's own, to a free
         // printer on the tower, past the checks.

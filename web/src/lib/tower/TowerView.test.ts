@@ -27,7 +27,7 @@ const printer = (name: string, s: PrinterState, more: Partial<TowerPrinter> = {}
   training: null,
   camera: false,
   // As the server sends a finished print (#36): on the bed until cleared.
-  on_bed: s.status === 'done' ? { job: s.job, since: 0 } : null,
+  on_bed: s.status === 'done' ? { job: s.job, since: 0 } : null, line: null,
   ...more,
 });
 const screen = (printers: TowerPrinter[], public_url: string | null = null): ScreenState => ({

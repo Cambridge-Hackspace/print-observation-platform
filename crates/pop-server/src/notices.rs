@@ -57,6 +57,16 @@ fn without_owner(p: &TowerPrinter) -> TowerPrinter {
     p
 }
 
+/// "5 minutes", "1 minute": a hold of `secs`, rounded to the minute.
+pub fn minutes(secs: u32) -> String {
+    let m = (secs + 30) / 60;
+    if m == 1 {
+        "1 minute".into()
+    } else {
+        format!("{m} minutes")
+    }
+}
+
 /// "Sam" from "Sam Lee".
 pub fn first_name(owner: &str) -> Option<&str> {
     owner.split_whitespace().next()
@@ -305,6 +315,7 @@ mod tests {
             training: None,
             camera: false,
             on_bed: None,
+            line: None,
         }
     }
 
