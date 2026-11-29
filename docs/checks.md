@@ -24,5 +24,25 @@ Training and a cleared bed block until set otherwise: one is the space's
 rule, the other a print on top of a print. A member may know better than the
 file what printer and filament it suits, so those warn.
 
+## What each asks (#44)
+
+- **Training:** as docs/integrations/training.md says, from POP's desk or
+  from CS:S. A printer that names no training needs none.
+- **Bed cleared:** whether a print is still on the printer's bed
+  (docs/printers/README.md), naming whose it is.
+- **Printer model:** whether the plate was sliced for the printer's model in
+  BAM!, or one an admin joined to it (docs/integrations/bam.md).
+- **Material:** whether the printer's materials in BAM! include every
+  filament the plate uses, compared without regard to case.
+
+A check that cannot tell passes, and says so: a file that does not say what
+printer or filament it was sliced for, or a printer BAM! says nothing of. A
+warning on every such print would teach members to ignore warnings; put the
+model and materials in BAM! instead.
+
+`GET /api/prints/{id}/printers/{bam_id}/checks` gives every check for sending
+a print, or its plate `?plate=`, to a printer on the tower: the print's
+owner's, from anywhere, to see before going to the tower.
+
 Whether there is enough filament on the shelf is a check too, once POP knows
 the shelf (#78).
