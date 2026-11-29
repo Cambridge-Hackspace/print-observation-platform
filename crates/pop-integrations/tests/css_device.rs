@@ -204,3 +204,32 @@ async fn it_comes_back_after_the_broker_drops_it() {
     assert_eq!(t.member.id, "u-sam");
     task.abort();
 }
+
+#[tokio::test]
+async fn it_hears_only_once_the_broker_has_every_subscription() {
+    // A broker that answers one subscription later than another: until it
+    // has them all, a lease or a hello could be missed, so POP is not yet
+    // hearing it.
+    let b = FakeBroker::start(None).await;
+    b.hold_acks_for("resource/hello");
+    let (tx, _rx) = mpsc::channel(8);
+    let (mut h, task) = css_device::spawn(Broker::parse(&b.url(), "", "").unwrap(), wire(), tx);
+    // The precondition: both asked for, the first acknowledged.
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while b.subscriptions().len() < 2 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{:?}",
+            b.subscriptions()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        h.borrow().is_some(),
+        "not hearing it until every subscription is in"
+    );
+    b.release_acks();
+    heard(&mut h).await;
+    task.abort();
+}

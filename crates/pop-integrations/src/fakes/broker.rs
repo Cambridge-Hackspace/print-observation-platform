@@ -27,6 +27,8 @@ use tokio::{
 enum Push {
     Publish(String, Vec<u8>),
     Drop,
+    /// Send the acknowledgements held back.
+    Release,
 }
 
 struct Shared {
@@ -36,6 +38,9 @@ struct Shared {
     subscriptions: Mutex<Vec<String>>,
     publishes: Mutex<Vec<(String, Vec<u8>)>>,
     pushes: broadcast::Sender<Push>,
+    /// A topic whose subscription is not acknowledged until released, as a
+    /// slow broker answers one subscription later than another.
+    hold: Mutex<Option<String>>,
 }
 
 /// A fake broker, listening until dropped.
@@ -62,6 +67,7 @@ impl FakeBroker {
             subscriptions: Mutex::new(Vec::new()),
             publishes: Mutex::new(Vec::new()),
             pushes: broadcast::channel(256).0,
+            hold: Mutex::new(None),
         });
         let s = shared.clone();
         let task = tokio::spawn(async move {
@@ -119,6 +125,18 @@ impl FakeBroker {
     }
 
     /// Drop every connection, as a restarted broker would.
+    /// Hold back the acknowledgement of every subscription to `topic` until
+    /// [`Self::release_acks`].
+    pub fn hold_acks_for(&self, topic: &str) {
+        *self.shared.hold.lock().unwrap() = Some(topic.to_owned());
+    }
+
+    /// Acknowledge what was held back, and hold nothing more.
+    pub fn release_acks(&self) {
+        *self.shared.hold.lock().unwrap() = None;
+        let _ = self.shared.pushes.send(Push::Release);
+    }
+
     pub fn drop_connections(&self) {
         let _ = self.shared.pushes.send(Push::Drop);
     }
@@ -129,6 +147,7 @@ async fn serve(mut tcp: tokio::net::TcpStream, s: Arc<Shared>) {
     let mut buf = BytesMut::with_capacity(4096);
     let mut out = BytesMut::new();
     let mut subscribed: Vec<String> = Vec::new();
+    let mut held: Vec<SubAck> = Vec::new();
     loop {
         loop {
             match Packet::read(&mut buf, 1 << 20) {
@@ -162,7 +181,13 @@ async fn serve(mut tcp: tokio::net::TcpStream, s: Arc<Shared>) {
                         .iter()
                         .map(|_| SubscribeReasonCode::Success(QoS::AtMostOnce))
                         .collect();
-                    let _ = SubAck::new(sub.pkid, codes).write(&mut out);
+                    let ack = SubAck::new(sub.pkid, codes);
+                    let hold = s.hold.lock().unwrap().clone();
+                    if hold.is_some_and(|t| sub.filters.iter().any(|f| f.path == t)) {
+                        held.push(ack);
+                    } else {
+                        let _ = ack.write(&mut out);
+                    }
                 }
                 Ok(Packet::Publish(p)) => s
                     .publishes
@@ -195,6 +220,11 @@ async fn serve(mut tcp: tokio::net::TcpStream, s: Arc<Shared>) {
                     let _ = Publish::new(&topic, QoS::AtMostOnce, payload).write(&mut out);
                 }
                 Ok(Push::Publish(..)) => {}
+                Ok(Push::Release) => {
+                    for ack in held.drain(..) {
+                        let _ = ack.write(&mut out);
+                    }
+                }
                 Ok(Push::Drop) | Err(_) => return,
             }
         }
