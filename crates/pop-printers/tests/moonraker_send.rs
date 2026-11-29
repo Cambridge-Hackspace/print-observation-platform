@@ -19,6 +19,7 @@ fn print(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> PrintFile {
     PrintFile {
         path,
         name: name.into(),
+        plate: 1,
     }
 }
 
@@ -197,6 +198,7 @@ async fn a_printer_pop_cannot_reach_is_said_to_be_unreachable() {
     let gone = PrintFile {
         path: dir.path().join("nowhere"),
         name: "a.gcode".into(),
+        plate: 1,
     };
     let e = send(&fake.url(), None, gone).await.unwrap_err();
     assert!(

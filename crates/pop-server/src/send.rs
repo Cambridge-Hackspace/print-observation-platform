@@ -207,6 +207,19 @@ pub async fn send(
         );
     }
 
+    // A Bambu printer is sent a sliced .gcode.3mf, whole (#32): POP has no
+    // way to start plain G-code on it.
+    if sender.takes_3mf() && print.format != PrintFormat::Gcode3mf {
+        return refuse(
+            StatusCode::CONFLICT,
+            format!(
+                "The {} is a Bambu printer, and POP sends it only a sliced .gcode.3mf. Export the plate from Bambu Studio or OrcaSlicer as a .gcode.3mf and send that.",
+                printer.name
+            ),
+            None,
+        );
+    }
+
     // 2. The checks.
     let verdict = match crate::checks::for_print(&state, &me, &id, &printer.id, Some(plate)).await {
         Ok(Some(v)) => v,
@@ -322,6 +335,7 @@ pub async fn send(
         .send(PrintFile {
             path,
             name: name.clone(),
+            plate,
         })
         .await;
     // The name the printer gave it, which its job is reported by.

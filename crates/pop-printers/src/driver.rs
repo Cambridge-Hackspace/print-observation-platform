@@ -81,6 +81,9 @@ pub trait Driver: Send + 'static {
 pub struct PrintFile {
     pub path: PathBuf,
     pub name: String,
+    /// Which plate of a `.gcode.3mf` sent whole to print (#32); 1 for any
+    /// other file.
+    pub plate: u32,
 }
 
 /// Why a print was not started, in words for the member at the kiosk.

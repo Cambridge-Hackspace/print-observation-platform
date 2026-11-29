@@ -74,6 +74,8 @@ impl PinStore for MemoryPins {
 pub struct Bambu {
     pub host: String,
     pub port: u16,
+    /// Its file server, FTP over implicit TLS (#32).
+    pub ftps_port: u16,
     pub serial: String,
     pub access_code: String,
     pub pins: Arc<dyn PinStore>,
@@ -95,6 +97,7 @@ impl Bambu {
         Self {
             host: host.into(),
             port: 8883,
+            ftps_port: 990,
             serial: serial.into(),
             access_code: access_code.into(),
             pins,
@@ -332,6 +335,13 @@ impl Driver for Bambu {
         }
     }
 
+    fn sender(&self) -> Option<Box<dyn crate::driver::Sender>> {
+        Some(Box::new(BambuSender {
+            printer: self.clone(),
+            started_within: Duration::from_secs(30),
+        }))
+    }
+
     fn run(self: Box<Self>, r: Reporter) -> DriverFuture {
         Box::pin(async move {
             let (tls, mismatch) =
@@ -431,9 +441,307 @@ impl Driver for Bambu {
     }
 }
 
+// ---- sending a print (#32) -------------------------------------------------
+
+/// How to turn on what a Bambu printer needs before it takes a print from
+/// POP, said whenever it doesn't.
+pub const LAN_ONLY: &str = "A Bambu printer takes prints from POP only in LAN-only mode with Developer Mode on: on the printer's screen, turn on LAN-only mode, then Developer Mode under it.";
+
+/// Sends a `.gcode.3mf` whole to a Bambu printer over FTPS, then starts the
+/// chosen plate over MQTT (OpenBambuAPI's `project_file` command), and waits
+/// for the printer to say it took the command.
+pub struct BambuSender {
+    printer: Bambu,
+    /// How long the printer may take to answer the start command.
+    pub started_within: Duration,
+}
+
+impl BambuSender {
+    /// A sender for `printer`, waiting `started_within` for it to say it
+    /// took the start command.
+    pub fn new(printer: Bambu, started_within: Duration) -> Self {
+        Self {
+            printer,
+            started_within,
+        }
+    }
+
+    /// Whether the printer's certificate changed, as either connection found.
+    fn changed(m: &Mismatches) -> Option<crate::driver::SendError> {
+        m.lock().unwrap().take().map(|m| {
+            crate::driver::SendError::Refused(format!(
+                "the printer's certificate changed (now {}): an admin must confirm it is the same printer",
+                &m.seen[..16]
+            ))
+        })
+    }
+
+    async fn upload(
+        &self,
+        file: &crate::driver::PrintFile,
+    ) -> Result<(), crate::driver::SendError> {
+        use crate::{
+            driver::SendError,
+            ftps::{FtpError, Ftps},
+        };
+        let p = &self.printer;
+        let (tls, mismatch) = pinned_tls(&p.serial, p.pins.clone())
+            .map_err(|e| SendError::Unreachable(e.to_string()))?;
+        let mut ftp = match Ftps::sign_in(
+            &p.host,
+            p.ftps_port,
+            tls,
+            "bblp",
+            &p.access_code,
+            p.answer_within,
+        )
+        .await
+        {
+            Ok(f) => f,
+            Err(e) => {
+                return Err(Self::changed(&mismatch).unwrap_or(match e {
+                    FtpError::Refused(530, _) => SendError::Refused(
+                        "the printer refused POP's sign-in to its file server: check its LAN access code".into(),
+                    ),
+                    FtpError::Refused(c, w) => SendError::Refused(format!("the printer's file server said {c} {w}")),
+                    FtpError::Unreachable(w) => SendError::Unreachable(format!("POP couldn't reach the printer: {w}")),
+                }));
+            }
+        };
+        let stored = ftp.store(&file.path, &file.name).await;
+        if let Err(e) = stored {
+            // Nothing half-sent is left on it, as far as it lets POP.
+            let _ = ftp.delete(&file.name).await;
+            ftp.quit().await;
+            return Err(match e {
+                FtpError::Refused(c, w) => {
+                    SendError::Refused(format!("the printer wouldn't take the file: {c} {w}"))
+                }
+                FtpError::Unreachable(w) => {
+                    SendError::Unreachable(format!("the file didn't reach the printer: {w}"))
+                }
+            });
+        }
+        ftp.quit().await;
+        Ok(())
+    }
+
+    /// Take `name` off the printer again, as far as it lets POP.
+    async fn take_back(&self, name: &str) {
+        let p = &self.printer;
+        let Ok((tls, _)) = pinned_tls(&p.serial, p.pins.clone()) else {
+            return;
+        };
+        if let Ok(mut ftp) = crate::ftps::Ftps::sign_in(
+            &p.host,
+            p.ftps_port,
+            tls,
+            "bblp",
+            &p.access_code,
+            p.answer_within,
+        )
+        .await
+        {
+            if let Err(e) = ftp.delete(name).await {
+                tracing::warn!("bambu {}: taking {name} back: {e}", p.serial);
+            }
+            ftp.quit().await;
+        }
+    }
+
+    /// Ask the printer to print plate `plate` of `name`, and wait for it to
+    /// say it took the command.
+    async fn start(&self, name: &str, plate: u32) -> Result<(), crate::driver::SendError> {
+        use crate::driver::SendError;
+        let p = &self.printer;
+        let (tls, mismatch) = pinned_tls(&p.serial, p.pins.clone())
+            .map_err(|e| SendError::Unreachable(e.to_string()))?;
+        let mut opts = MqttOptions::new(format!("pop-send-{}", p.serial), p.host.clone(), p.port);
+        opts.set_credentials("bblp", p.access_code.clone());
+        opts.set_keep_alive(Duration::from_secs(30));
+        opts.set_max_packet_size(1 << 20, 1 << 16);
+        opts.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(
+            Arc::new(tls),
+        )));
+        let (client, mut events) = AsyncClient::new(opts, 16);
+        let report_topic = format!("device/{}/report", p.serial);
+        let request_topic = format!("device/{}/request", p.serial);
+        let sequence = format!(
+            "{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis())
+        );
+        let command = start_command(&sequence, name, plate);
+        let deadline = tokio::time::Instant::now() + self.started_within;
+        let answer = loop {
+            let event = match tokio::time::timeout_at(deadline, events.poll()).await {
+                Ok(e) => e,
+                Err(_) => {
+                    break Err(SendError::Unreachable(format!(
+                        "the printer didn't say whether it started the print. {LAN_ONLY}"
+                    )));
+                }
+            };
+            match event {
+                Ok(Event::Incoming(Packet::ConnAck(_))) => {
+                    client
+                        .subscribe(&report_topic, QoS::AtMostOnce)
+                        .await
+                        .map_err(|e| SendError::Unreachable(e.to_string()))?;
+                }
+                // Subscribed first, so its answer can't be missed.
+                Ok(Event::Incoming(Packet::SubAck(_))) => {
+                    client
+                        .publish(&request_topic, QoS::AtMostOnce, false, command.to_string())
+                        .await
+                        .map_err(|e| SendError::Unreachable(e.to_string()))?;
+                }
+                Ok(Event::Incoming(Packet::Publish(m))) if m.topic == report_topic => {
+                    let Ok(v) = serde_json::from_slice::<Value>(&m.payload) else {
+                        continue;
+                    };
+                    if let Some(said) = answer_to(&v, &sequence) {
+                        break said;
+                    }
+                }
+                Ok(_) => {}
+                Err(ConnectionError::ConnectionRefused(_)) => {
+                    break Err(SendError::Refused(
+                        "the printer refused POP's sign-in: check its LAN access code".into(),
+                    ));
+                }
+                Err(e) => {
+                    break Err(Self::changed(&mismatch).unwrap_or_else(|| {
+                        SendError::Unreachable(format!(
+                            "the connection to the printer dropped: {e}"
+                        ))
+                    }));
+                }
+            }
+        };
+        let _ = client.disconnect().await;
+        answer
+    }
+}
+
+/// The `project_file` command for plate `plate` of `name` on the printer's
+/// storage, as OpenBambuAPI documents it. The print is named `name`, which
+/// the printer then reports it by (`subtask_name`). It prints from the
+/// external spool: which AMS slot holds which filament is not POP's to know.
+pub fn start_command(sequence: &str, name: &str, plate: u32) -> Value {
+    json!({"print": {
+        "sequence_id": sequence,
+        "command": "project_file",
+        "param": format!("Metadata/plate_{plate}.gcode"),
+        "url": format!("file:///sdcard/{name}"),
+        "subtask_name": name,
+        "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0",
+        "md5": "",
+        "timelapse": false,
+        "bed_type": "auto",
+        "bed_levelling": true,
+        "flow_cali": false,
+        "vibration_cali": true,
+        "layer_inspect": false,
+        "use_ams": false,
+        "ams_mapping": [],
+    }})
+}
+
+/// What a report says of the command `sequence`, if it is its answer.
+pub fn answer_to(report: &Value, sequence: &str) -> Option<Result<(), crate::driver::SendError>> {
+    // A printer answers in the section the command was in, or, refusing an
+    // unsigned command, in another.
+    let answer = ["print", "system", "info"]
+        .iter()
+        .filter_map(|k| report.get(*k))
+        .find(|s| s.get("sequence_id").and_then(Value::as_str) == Some(sequence))?;
+    let result = answer
+        .get("result")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if result.eq_ignore_ascii_case("success") {
+        return Some(Ok(()));
+    }
+    let reason = answer
+        .get("reason")
+        .and_then(Value::as_str)
+        .filter(|r| !r.is_empty())
+        .unwrap_or(if result.is_empty() {
+            "no reason given"
+        } else {
+            result
+        });
+    Some(Err(crate::driver::SendError::Refused(format!(
+        "the printer refused to start it ({reason}). {LAN_ONLY}"
+    ))))
+}
+
+impl crate::driver::Sender for BambuSender {
+    fn send(&self, file: crate::driver::PrintFile) -> crate::driver::SendFuture {
+        let me = Self {
+            printer: self.printer.clone(),
+            started_within: self.started_within,
+        };
+        Box::pin(async move {
+            me.upload(&file).await?;
+            match me.start(&file.name, file.plate).await {
+                Ok(()) => Ok(file.name),
+                Err(e) => {
+                    me.take_back(&file.name).await;
+                    Err(e)
+                }
+            }
+        })
+    }
+
+    fn takes_3mf(&self) -> bool {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_start_answer_is_read_by_its_sequence() {
+        use crate::driver::SendError;
+        let ok =
+            json!({"print": {"command": "project_file", "sequence_id": "7", "result": "SUCCESS"}});
+        assert_eq!(answer_to(&ok, "7"), Some(Ok(())));
+        assert_eq!(answer_to(&ok, "8"), None, "another command's");
+        assert_eq!(
+            answer_to(&json!({"print": {"gcode_state": "IDLE"}}), "7"),
+            None
+        );
+        let no =
+            json!({"print": {"sequence_id": "7", "result": "FAILED", "reason": "file not found"}});
+        assert_eq!(
+            answer_to(&no, "7"),
+            Some(Err(SendError::Refused(format!(
+                "the printer refused to start it (file not found). {LAN_ONLY}"
+            ))))
+        );
+        let unsigned = json!({"system": {"sequence_id": "7", "result": "fail"}});
+        assert_eq!(
+            answer_to(&unsigned, "7"),
+            Some(Err(SendError::Refused(format!(
+                "the printer refused to start it (fail). {LAN_ONLY}"
+            ))))
+        );
+    }
+
+    #[test]
+    fn the_start_command_names_the_plate_and_the_file() {
+        let c = start_command("9", "benchy.gcode.3mf", 2);
+        assert_eq!(c["print"]["param"], "Metadata/plate_2.gcode");
+        assert_eq!(c["print"]["url"], "file:///sdcard/benchy.gcode.3mf");
+        assert_eq!(c["print"]["subtask_name"], "benchy.gcode.3mf");
+        assert_eq!(c["print"]["sequence_id"], "9");
+        assert_eq!(c["print"]["command"], "project_file");
+    }
 
     fn report(v: Value) -> Report {
         let mut r = Report::default();

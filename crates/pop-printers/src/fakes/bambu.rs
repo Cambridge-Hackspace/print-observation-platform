@@ -8,8 +8,16 @@
 //! real network can show them: the connection dropped, a report that is not
 //! JSON, the access code refused, and a different certificate (a printer
 //! replaced, or something pretending to be it).
+//!
+//! Beside the broker, its file server (#32): FTP over implicit TLS, signed
+//! in to as `bblp` with the access code, which keeps what it is sent. As the
+//! printer's vsftpd does, it refuses a data connection that doesn't resume
+//! the control connection's TLS session. The broker answers the
+//! `project_file` command: it starts the print if the file is there, or as
+//! a test says, refuses it, or says nothing.
 
 use std::{
+    collections::BTreeMap,
     net::SocketAddr,
     sync::{Arc, Mutex},
 };
@@ -46,18 +54,42 @@ struct Shared {
     connections: Mutex<u32>,
     requests: Mutex<Vec<Value>>,
     pushes: broadcast::Sender<Push>,
+    /// What its file server holds, by name.
+    files: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// Every FTP command it was sent, passwords hidden.
+    ftp: Mutex<Vec<String>>,
+    /// Refuse the next file stored, with this code and words.
+    refuse_store: Mutex<Option<(u16, String)>>,
+    /// Break off the next upload after this many bytes, keeping them.
+    break_upload: Mutex<Option<usize>>,
+    start: Mutex<Start>,
+}
+
+/// How the broker answers a `project_file` command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    /// Start it if the file is there; refuse it if it isn't.
+    AsAPrinterDoes,
+    /// Refuse it in this section of the report, with this reason, as a
+    /// printer not in Developer Mode refuses an unsigned command.
+    Refuse { section: String, reason: String },
+    /// Say nothing at all.
+    Silent,
 }
 
 /// A fake Bambu printer, listening until dropped.
 pub struct FakeBambu {
     addr: SocketAddr,
+    ftps: SocketAddr,
     shared: Arc<Shared>,
     task: JoinHandle<()>,
+    ftps_task: JoinHandle<()>,
 }
 
 impl Drop for FakeBambu {
     fn drop(&mut self) {
         self.task.abort();
+        self.ftps_task.abort();
     }
 }
 
@@ -98,6 +130,11 @@ impl FakeBambu {
             connections: Mutex::new(0),
             requests: Mutex::new(Vec::new()),
             pushes: broadcast::channel(256).0,
+            files: Mutex::new(BTreeMap::new()),
+            ftp: Mutex::new(Vec::new()),
+            refuse_store: Mutex::new(None),
+            break_upload: Mutex::new(None),
+            start: Mutex::new(Start::AsAPrinterDoes),
         });
         let s = shared.clone();
         let task = tokio::spawn(async move {
@@ -111,7 +148,58 @@ impl FakeBambu {
                 });
             }
         });
-        Self { addr, shared, task }
+        let ftp_listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let ftps = ftp_listener.local_addr().expect("its address");
+        let s = shared.clone();
+        let ftps_task = tokio::spawn(async move {
+            while let Ok((tcp, _)) = ftp_listener.accept().await {
+                let acceptor = s.acceptor.lock().unwrap().0.clone();
+                let s = s.clone();
+                tokio::spawn(async move {
+                    if let Ok(tls) = acceptor.accept(tcp).await {
+                        serve_ftp(tls, acceptor, s).await;
+                    }
+                });
+            }
+        });
+        Self {
+            addr,
+            ftps,
+            shared,
+            task,
+            ftps_task,
+        }
+    }
+
+    /// Its file server's port.
+    pub fn ftps_port(&self) -> u16 {
+        self.ftps.port()
+    }
+
+    /// What its file server holds, by name.
+    pub fn files(&self) -> BTreeMap<String, Vec<u8>> {
+        self.shared.files.lock().unwrap().clone()
+    }
+
+    /// Every FTP command it was sent, oldest first, with `PASS` hidden.
+    pub fn ftp_commands(&self) -> Vec<String> {
+        self.shared.ftp.lock().unwrap().clone()
+    }
+
+    /// Refuse the next file stored, as a full card does.
+    pub fn refuse_store(&self, code: u16, words: &str) {
+        *self.shared.refuse_store.lock().unwrap() = Some((code, words.to_owned()));
+    }
+
+    /// Break off the next upload after `bytes`, keeping what came, as a
+    /// printer losing its connection mid-file does.
+    pub fn break_upload_after(&self, bytes: usize) {
+        *self.shared.break_upload.lock().unwrap() = Some(bytes);
+    }
+
+    /// Answer `project_file` commands so from now on.
+    pub fn answer_start(&self, how: Start) {
+        *self.shared.start.lock().unwrap() = how;
     }
 
     pub fn host(&self) -> String {
@@ -214,6 +302,11 @@ where
                     if let Ok(v) = serde_json::from_slice::<Value>(&p.payload) {
                         let pushall = v.pointer("/pushing/command").and_then(Value::as_str)
                             == Some("pushall");
+                        if v.pointer("/print/command").and_then(Value::as_str)
+                            == Some("project_file")
+                        {
+                            start(&s, &v["print"]);
+                        }
                         s.requests.lock().unwrap().push(v);
                         if pushall && subscribed {
                             let mut full = s.state.lock().unwrap().clone();
@@ -255,6 +348,163 @@ where
                 };
                 let _ = Publish::new(&report_topic, QoS::AtMostOnce, payload).write(&mut out);
             }
+        }
+    }
+}
+
+/// Answer a `project_file` command, to every subscriber, as the test said.
+fn start(s: &Shared, cmd: &Value) {
+    let seq = cmd.get("sequence_id").cloned().unwrap_or(json!(""));
+    let how = s.start.lock().unwrap().clone();
+    let answer = |section: &str, result: &str, reason: &str| json!({ section: {"command": "project_file", "sequence_id": seq, "result": result, "reason": reason} });
+    let push = |v: Value| {
+        let _ = s.pushes.send(Push::Report(v));
+    };
+    match how {
+        Start::Silent => {}
+        Start::Refuse { section, reason } => push(answer(&section, "FAILED", &reason)),
+        Start::AsAPrinterDoes => {
+            let url = cmd.get("url").and_then(Value::as_str).unwrap_or_default();
+            let name = url.strip_prefix("file:///sdcard/").unwrap_or_default();
+            if !s.files.lock().unwrap().contains_key(name) {
+                push(answer("print", "FAILED", "file not found"));
+                return;
+            }
+            push(answer("print", "SUCCESS", ""));
+            let running = json!({"gcode_state": "RUNNING", "mc_percent": 0, "layer_num": 1,
+                "subtask_name": cmd.get("subtask_name").cloned().unwrap_or(json!(name)),
+                "gcode_file": cmd.get("param").cloned().unwrap_or(json!(""))});
+            {
+                let mut st = s.state.lock().unwrap();
+                for (k, v) in running.as_object().expect("an object") {
+                    st.insert(k.clone(), v.clone());
+                }
+            }
+            let mut print = running.as_object().cloned().expect("an object");
+            print.insert("command".into(), json!("push_status"));
+            push(json!({ "print": print }));
+        }
+    }
+}
+
+/// One FTP session over implicit TLS.
+async fn serve_ftp<S>(tls: S, acceptor: TlsAcceptor, s: Arc<Shared>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::AsyncBufReadExt;
+    let mut control = tokio::io::BufReader::new(tls);
+    let mut signed_in = false;
+    let mut user = false;
+    let mut passive: Option<TcpListener> = None;
+    macro_rules! say {
+        ($($t:tt)*) => {
+            if control
+                .get_mut()
+                .write_all(format!("{}\r\n", format!($($t)*)).as_bytes())
+                .await
+                .is_err()
+            {
+                return;
+            }
+        };
+    }
+    // A banner on two lines, as vsftpd's can be.
+    say!("220-Bambu fake FTP");
+    say!("220 ready");
+    loop {
+        let mut line = String::new();
+        match control.read_line(&mut line).await {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let line = line.trim_end().to_owned();
+        let (verb, arg) = line.split_once(' ').unwrap_or((line.as_str(), ""));
+        let verb = verb.to_ascii_uppercase();
+        s.ftp.lock().unwrap().push(if verb == "PASS" {
+            "PASS ****".into()
+        } else {
+            line.clone()
+        });
+        match verb.as_str() {
+            "USER" => {
+                user = arg == "bblp";
+                say!("331 Please specify the password.");
+            }
+            "PASS" => {
+                if user && arg == s.access_code {
+                    signed_in = true;
+                    say!("230 Login successful.");
+                } else {
+                    say!("530 Login incorrect.");
+                }
+            }
+            "QUIT" => {
+                say!("221 Goodbye.");
+                return;
+            }
+            _ if !signed_in => say!("530 Please login with USER and PASS."),
+            "TYPE" => say!("200 Switching to Binary mode."),
+            "PBSZ" => say!("200 PBSZ set to 0."),
+            "PROT" => say!("200 PROT now Private."),
+            "PASV" => {
+                let l = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+                let port = l.local_addr().expect("its address").port();
+                passive = Some(l);
+                say!(
+                    "227 Entering Passive Mode (127,0,0,1,{},{}).",
+                    port / 256,
+                    port % 256
+                );
+            }
+            "STOR" => {
+                let Some(l) = passive.take() else {
+                    say!("425 Use PORT or PASV first.");
+                    continue;
+                };
+                let refused = s.refuse_store.lock().unwrap().take();
+                if let Some((code, words)) = refused {
+                    say!("{code} {words}");
+                    continue;
+                }
+                say!("150 Ok to send data.");
+                let Ok((tcp, _)) = l.accept().await else {
+                    say!("425 Failed to establish connection.");
+                    continue;
+                };
+                let Ok(mut data) = acceptor.accept(tcp).await else {
+                    say!("522 SSL connection failed.");
+                    continue;
+                };
+                if data.get_ref().1.handshake_kind() != Some(rustls::HandshakeKind::Resumed) {
+                    say!("522 SSL connection failed: session reuse required");
+                    continue;
+                }
+                let mut bytes = Vec::new();
+                let cut = s.break_upload.lock().unwrap().take();
+                if let Some(n) = cut {
+                    let mut part = vec![0u8; n];
+                    let _ = data.read_exact(&mut part).await;
+                    drop(data);
+                    s.files.lock().unwrap().insert(arg.to_owned(), part);
+                    say!("426 Failure reading network stream.");
+                    continue;
+                }
+                if data.read_to_end(&mut bytes).await.is_err() {
+                    say!("426 Failure reading network stream.");
+                    continue;
+                }
+                s.files.lock().unwrap().insert(arg.to_owned(), bytes);
+                say!("226 Transfer complete.");
+            }
+            "DELE" => {
+                if s.files.lock().unwrap().remove(arg).is_some() {
+                    say!("250 Delete operation successful.");
+                } else {
+                    say!("550 Delete operation failed.");
+                }
+            }
+            _ => say!("502 Command not implemented."),
         }
     }
 }
