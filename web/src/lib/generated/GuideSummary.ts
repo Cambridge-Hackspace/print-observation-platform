@@ -4,4 +4,8 @@ import type { GuideStatus } from "./GuideStatus";
 /**
  * A guide, in a list.
  */
-export type GuideSummary = { slug: string, title: string, summary: string, status: GuideStatus, updated_at: number, };
+export type GuideSummary = { slug: string, title: string, summary: string, status: GuideStatus, 
+/**
+ * Published, with edits members don't see yet (#74).
+ */
+changed: boolean, updated_at: number, };

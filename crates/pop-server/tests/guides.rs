@@ -325,7 +325,9 @@ async fn a_guide_is_kept_and_read_back_as_written() {
         .json(Method::GET, "/api/admin/guides/stringing-on-petg", None)
         .await;
     assert_eq!(c, StatusCode::OK);
-    assert_eq!(back, as_json(&stringing()));
+    let mut want = as_json(&stringing());
+    want["changed"] = false.into();
+    assert_eq!(back, want);
     let (_, list) = pop.json(Method::GET, "/api/admin/guides", None).await;
     assert_eq!(list[0]["slug"], "stringing-on-petg");
     assert_eq!(list[0]["status"], "draft");
@@ -611,6 +613,10 @@ async fn only_an_admin_writes_or_reads_drafts() {
         (Method::GET, "/api/admin/guides/stringing-on-petg"),
         (Method::PUT, "/api/admin/guides/stringing-on-petg"),
         (Method::POST, "/api/admin/guides/stringing-on-petg/images"),
+        (
+            Method::POST,
+            "/api/admin/guides/stringing-on-petg/unpublish",
+        ),
     ] {
         let body = (method != Method::GET).then(|| as_json(&stringing()));
         let (c, _) = pop
@@ -620,4 +626,131 @@ async fn only_an_admin_writes_or_reads_drafts() {
         let (c, _) = pop.as_("", method.clone(), uri, body).await;
         assert_eq!(c, StatusCode::UNAUTHORIZED, "{method} {uri} signed out");
     }
+}
+
+#[tokio::test]
+async fn editing_a_published_guide_changes_nothing_members_see_until_it_is_published() {
+    let pop = pop().await;
+    let mut g = stringing();
+    g.status = GuideStatus::Published;
+    let (c, _) = pop
+        .json(Method::POST, "/api/admin/guides", Some(as_json(&g)))
+        .await;
+    assert_eq!(c, StatusCode::CREATED);
+    let uri = "/api/admin/guides/stringing-on-petg";
+    let public = "/api/public/guides/stringing-on-petg";
+    let seen = |title: &str| title.to_owned();
+
+    // Edited and kept as a draft: members see what they saw.
+    let mut edit = g.clone();
+    edit.status = GuideStatus::Draft;
+    edit.title = "Stringing on PETG and PLA".into();
+    edit.steps[3].title = "Dry it for 6 hours at 65 °C.".into();
+    let (c, body) = pop.json(Method::PUT, uri, Some(as_json(&edit))).await;
+    assert_eq!(c, StatusCode::OK, "{body}");
+    let (c, live) = pop.as_("", Method::GET, public, None).await;
+    assert_eq!(c, StatusCode::OK);
+    assert_eq!(live["title"], seen("Stringing on PETG"));
+    assert_eq!(live["steps"][3]["title"], "Dry it for 4 hours at 65 °C.");
+    let (_, list) = pop.as_("", Method::GET, "/api/public/guides", None).await;
+    assert_eq!(list["guides"][0]["title"], "Stringing on PETG");
+    // The desk sees the edit, still published, with changes to publish.
+    let (_, admin) = pop.json(Method::GET, uri, None).await;
+    assert_eq!(
+        (&admin["title"], &admin["status"], &admin["changed"]),
+        (
+            &"Stringing on PETG and PLA".into(),
+            &"published".into(),
+            &true.into()
+        )
+    );
+    assert_eq!(admin["steps"][3]["title"], "Dry it for 6 hours at 65 °C.");
+    let (_, list) = pop.json(Method::GET, "/api/admin/guides", None).await;
+    assert_eq!(
+        (&list[0]["title"], &list[0]["changed"]),
+        (&"Stringing on PETG and PLA".into(), &true.into())
+    );
+
+    // Published: members see the edit.
+    edit.status = GuideStatus::Published;
+    let (c, _) = pop.json(Method::PUT, uri, Some(as_json(&edit))).await;
+    assert_eq!(c, StatusCode::OK);
+    let (_, live) = pop.as_("", Method::GET, public, None).await;
+    assert_eq!(live["title"], "Stringing on PETG and PLA");
+    assert_eq!(live["steps"][3]["title"], "Dry it for 6 hours at 65 °C.");
+    let (_, admin) = pop.json(Method::GET, uri, None).await;
+    assert_eq!(admin["changed"], false);
+    // A step's edit alone is a change too.
+    edit.status = GuideStatus::Draft;
+    edit.steps[4].title = "Print with the nozzle 10 °C cooler.".into();
+    pop.json(Method::PUT, uri, Some(as_json(&edit))).await;
+    let (_, admin) = pop.json(Method::GET, uri, None).await;
+    assert_eq!(admin["changed"], true);
+    let (_, live) = pop.as_("", Method::GET, public, None).await;
+    assert_eq!(
+        live["steps"][4]["title"],
+        "Print with the nozzle 5 °C cooler."
+    );
+
+    // Taken back to a draft: no one but the desk sees it, and the edit stays.
+    let (c, body) = pop
+        .json(Method::POST, &format!("{uri}/unpublish"), Some(json!({})))
+        .await;
+    assert_eq!(c, StatusCode::NO_CONTENT, "{body}");
+    let (c, _) = pop.as_("", Method::GET, public, None).await;
+    assert_eq!(c, StatusCode::NOT_FOUND);
+    let (_, admin) = pop.json(Method::GET, uri, None).await;
+    assert_eq!(
+        (&admin["title"], &admin["status"], &admin["changed"]),
+        (
+            &"Stringing on PETG and PLA".into(),
+            &"draft".into(),
+            &false.into()
+        )
+    );
+    let (c, body) = pop
+        .json(Method::POST, &format!("{uri}/unpublish"), Some(json!({})))
+        .await;
+    assert_eq!(
+        (c, body["error"].as_str()),
+        (StatusCode::CONFLICT, Some("that guide isn't published"))
+    );
+    // A draft edited stays unseen, and has nothing published to differ from.
+    edit.title = "Strings".into();
+    pop.json(Method::PUT, uri, Some(as_json(&edit))).await;
+    assert_eq!(
+        pop.as_("", Method::GET, public, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, admin) = pop.json(Method::GET, uri, None).await;
+    assert_eq!(
+        (&admin["status"], &admin["changed"]),
+        (&"draft".into(), &false.into())
+    );
+    assert_eq!(
+        guides::get_live(&pop.db, "stringing-on-petg")
+            .await
+            .unwrap(),
+        None
+    );
+
+    let (_, log) = pop.json(Method::GET, "/api/admin/audit", None).await;
+    let summaries: Vec<&str> = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"].as_str().unwrap().starts_with("guide"))
+        .map(|e| e["summary"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        summaries,
+        [
+            "ada edited the guide Strings (stringing-on-petg)",
+            "ada took the guide Stringing on PETG and PLA (stringing-on-petg) back to a draft",
+            "ada edited the guide Stringing on PETG and PLA (stringing-on-petg) and kept the edit as a draft: members still see the published guide",
+            "ada edited the guide Stringing on PETG and PLA (stringing-on-petg) and published the edit",
+            "ada edited the guide Stringing on PETG and PLA (stringing-on-petg) and kept the edit as a draft: members still see the published guide",
+            "ada wrote the guide Stringing on PETG (stringing-on-petg)",
+        ]
+    );
 }

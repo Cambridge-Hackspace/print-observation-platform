@@ -54,6 +54,24 @@ no other guide can take it.
 
 Only published guides are shown to members and to the public (#94).
 
+A published guide keeps what members see apart from what is being edited
+(#74). Saving it as a draft (`"status": "draft"`) changes only the edit:
+members still see the guide as it was last published, and the desk says it
+has changes not yet published (`changed`). Saving it published puts the
+edit in front of members. **Take it back to a draft** hides it from them
+again, keeping the edit. A slug is the one thing not kept apart: a rename is
+at once, and the old slug still leads to the guide.
+
+## Writing guides on the desk
+
+The desk's **Guides** lists each guide and where it stands, and opens one to
+edit: its title, address and summary, then each step. A step says what to do
+or asks a yes/no question, and says where it leads: the end, another step, or
+a step for each answer. Steps are chosen by their titles. An image is added
+to a step once the guide has been saved. Beside the form, the flowchart is
+drawn as it is written. POP checks the guide when it's saved, and says
+everything wrong with it, by step.
+
 ## Images
 
 PNG, JPEG or WebP, up to 5 MB, sent as base64 in JSON like every other request
@@ -66,13 +84,15 @@ that changes something. They are kept under the data directory's
 |---|---|
 | `GET /api/admin/guides` | every guide, drafts too |
 | `POST /api/admin/guides` | a new guide |
-| `GET /api/admin/guides/{slug}` | one guide |
-| `PUT /api/admin/guides/{slug}` | replace it, perhaps renaming or publishing it |
+| `GET /api/admin/guides/{slug}` | one guide, as it is being edited, with `changed` |
+| `PUT /api/admin/guides/{slug}` | replace the edit, perhaps renaming it; `"status": "published"` publishes it |
+| `POST /api/admin/guides/{slug}/unpublish` | take it back to a draft |
 | `POST /api/admin/guides/{slug}/images` | `{content_type, data_base64}`: an image, by id |
 | `GET /api/admin/guides/{slug}/images/{id}` | an image |
 
 Admins only, from anywhere: nothing here reaches a printer. Writing, editing,
-renaming, publishing and adding an image are in the audit log.
+renaming, publishing, taking back to a draft and adding an image are in the
+audit log.
 
 ## For everyone
 

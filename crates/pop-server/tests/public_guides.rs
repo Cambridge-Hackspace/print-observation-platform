@@ -214,9 +214,7 @@ async fn an_old_slug_redirects_to_the_guide_as_it_is_now() {
         format!("/api/public/guides/stringing/images/{image}")
     );
     // Taken back to a draft, even its old slug leads nowhere.
-    let mut draft = renamed.clone();
-    draft.status = GuideStatus::Draft;
-    guides::update(&pop.db, "stringing", &draft).await.unwrap();
+    assert!(guides::unpublish(&pop.db, "stringing").await.unwrap());
     let (c, _) = pop.json("/api/public/guides/stringing-on-petg").await;
     assert_eq!(c, StatusCode::NOT_FOUND);
 }

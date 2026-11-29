@@ -178,6 +178,11 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/admin/guides/{slug}/unpublish",
+        "tests/guides.rs: editing_a_published_guide_changes_nothing_members_see_until_it_is_published",
+    ),
+    (
+        "POST",
         "/api/admin/guides/{slug}/images",
         "tests/guides.rs: writing_editing_publishing_and_renaming_are_recorded",
     ),

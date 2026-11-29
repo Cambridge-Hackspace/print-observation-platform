@@ -3,7 +3,9 @@
 // defence), except a file sent to be printed (`sendFile`). An error carries
 // the server's own words.
 
-export type Answer<T> = { ok: true; status: number; data: T } | { ok: false; status: number; error: string };
+export type Answer<T> =
+  | { ok: true; status: number; data: T }
+  | { ok: false; status: number; error: string; /** The answer as sent, for a refusal that says more (#74). */ body?: unknown };
 
 export async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, body?: unknown): Promise<Answer<T>> {
   let res: Response;
@@ -46,5 +48,5 @@ async function answer<T>(res: Response): Promise<Answer<T>> {
   }
   if (res.ok) return { ok: true, status: res.status, data: parsed as T };
   const said = (parsed as { error?: unknown } | null)?.error;
-  return { ok: false, status: res.status, error: typeof said === 'string' ? said : `POP answered ${res.status}.` };
+  return { ok: false, status: res.status, error: typeof said === 'string' ? said : `POP answered ${res.status}.`, body: parsed };
 }

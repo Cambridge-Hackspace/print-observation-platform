@@ -947,6 +947,15 @@ pub fn routes() -> Vec<Route> {
             reach: Reach::Anywhere,
             handler: put(guides::admin_update),
         },
+        // Editing guides (#74): take one back to a draft.
+        Route {
+            method: Method::POST,
+            path: "/api/admin/guides/{slug}/unpublish",
+            effect: Effect::Content,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: post(guides::admin_unpublish),
+        },
         Route {
             method: Method::POST,
             path: "/api/admin/guides/{slug}/images",
