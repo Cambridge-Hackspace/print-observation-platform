@@ -46,3 +46,19 @@ the desk asks for the key again.
 
 Built against OctoPrint's REST documentation, not yet checked against a
 printer of the space's: the first one added is the check.
+
+## Sending a print
+
+A print is sent (#45) through OctoPrint's file API, with the same API key:
+
+1. `GET /api/printer`: OctoPrint is connected to the printer, and the
+   printer is ready and not printing. If not, POP says so and sends nothing.
+2. `POST /api/files/local`: the file, uploaded to OctoPrint's own storage.
+   OctoPrint may tidy its name; POP keeps the name it answers with.
+3. `POST /api/files/local/{path}`, `{"command": "select", "print": true}`:
+   selected and started.
+
+If the start is refused, POP deletes the upload again
+(`DELETE /api/files/local/{path}`), so nothing is left on OctoPrint that POP
+did not start. A key OctoPrint refuses is said before any file is sent.
+

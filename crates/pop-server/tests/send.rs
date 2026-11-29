@@ -728,3 +728,36 @@ async fn a_member_sees_their_own_prints_running_and_no_one_elses() {
     assert_eq!(mine("alan").await, ["Voron 2.4"]);
     assert!(mine("grace").await.is_empty(), "same name, his print");
 }
+
+#[tokio::test]
+async fn a_print_sent_through_octoprint_is_named_as_its_owners_under_octoprints_name() {
+    // OctoPrint tidies a name it is given (#29): the tower must still know
+    // whose print it is, by the name OctoPrint reports.
+    let pop = pop("MK4S", "").await;
+    let octo = pop_printers::fakes::octoprint::FakeOctoPrint::start().await;
+    pop.fake.edit(&pop.voron, "connection", "octoprint");
+    pop.fake.edit(&pop.voron, "address", &octo.url());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while octo.asked().is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the runner never moved to OctoPrint"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    pop.until("idle on OctoPrint", |p| {
+        p.state.status == PrinterStatus::Idle
+    })
+    .await;
+    let id = pop
+        .store(&pop.grace, "my plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["sent_as"], "my_plate.gcode", "as OctoPrint named it");
+    assert!(octo.files().contains_key("my_plate.gcode"));
+    pop.until("printing grace's", |p| {
+        p.state.job.as_ref().and_then(|j| j.owner.as_deref()) == Some("grace")
+    })
+    .await;
+}

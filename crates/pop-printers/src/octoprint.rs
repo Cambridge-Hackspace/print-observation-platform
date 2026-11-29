@@ -1,5 +1,12 @@
-//! Printers behind OctoPrint (#29): watching, for now. Upload and start come
-//! with sending a print (#45).
+//! Printers behind OctoPrint (#29): watching, and sending a print (#45).
+//!
+//! A print is sent through OctoPrint's file API, with the same key: the
+//! printer asked whether it is connected and ready (`GET /api/printer`),
+//! the file uploaded to `local` (`POST /api/files/local`), then selected and
+//! started (`POST /api/files/local/{path}`, `{"command": "select", "print":
+//! true}`). OctoPrint may tidy the file's name; the name it answers with is
+//! the one its job is then reported by. A refused start deletes the upload
+//! again (`DELETE /api/files/local/{path}`).
 //!
 //! The driver asks `GET /api/printer` and `GET /api/job` every two seconds,
 //! with the API key in `X-Api-Key`. When OctoPrint answers 409, it is up but
@@ -28,7 +35,10 @@ use reqwest::StatusCode;
 use serde_json::Value;
 
 use crate::{
-    driver::{Capabilities, Driver, DriverError, DriverFuture, Reporter},
+    driver::{
+        Capabilities, Driver, DriverError, DriverFuture, PrintFile, Reporter, SendError,
+        SendFuture, Sender,
+    },
     errors::PrinterError,
     state::{Job, PrinterState, PrinterStatus},
 };
@@ -66,8 +76,18 @@ impl Driver for OctoPrint {
         Capabilities {
             status: true,
             errors: true,
+            upload: true,
+            start: true,
             ..Capabilities::default()
         }
+    }
+
+    fn sender(&self) -> Option<Box<dyn Sender>> {
+        Some(Box::new(OctoPrintSender {
+            base: self.base.clone(),
+            api_key: self.api_key.clone(),
+            http: reqwest::Client::new(),
+        }))
     }
 
     fn run(self: Box<Self>, r: Reporter) -> DriverFuture {
@@ -176,6 +196,193 @@ pub fn state(printer: &Value, job: &Value) -> PrinterState {
         }),
         error,
         held: false,
+    }
+}
+
+/// Sends a print through OctoPrint's file API.
+pub struct OctoPrintSender {
+    base: String,
+    api_key: Option<String>,
+    http: reqwest::Client,
+}
+
+/// OctoPrint's words for a refusal: its error, or its plain text.
+async fn octoprint_says(res: reqwest::Response) -> String {
+    let status = res.status();
+    let text = res.text().await.unwrap_or_default();
+    let said = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or(text);
+    let said = said.trim();
+    if said.is_empty() {
+        format!("OctoPrint answered {status}")
+    } else {
+        said.to_owned()
+    }
+}
+
+/// A path segment, percent-encoded but for what is safe in one.
+fn segment(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+impl OctoPrintSender {
+    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let r = self.http.request(method, format!("{}{path}", self.base));
+        match &self.api_key {
+            Some(k) => r.header("X-Api-Key", k),
+            None => r,
+        }
+    }
+
+    fn unreachable(e: reqwest::Error) -> SendError {
+        SendError::Unreachable(format!("POP couldn't reach OctoPrint: {e}"))
+    }
+
+    /// Connected to its printer, ready, and not printing.
+    async fn ready(&self) -> Result<(), SendError> {
+        let res = self
+            .request(reqwest::Method::GET, "/api/printer?exclude=temperature")
+            .send()
+            .await
+            .map_err(Self::unreachable)?;
+        match res.status() {
+            StatusCode::CONFLICT => {
+                return Err(SendError::Refused(
+                    "OctoPrint isn't connected to the printer.".into(),
+                ));
+            }
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                return Err(SendError::Refused(
+                    "OctoPrint refused POP's API key: check it on the admin desk.".into(),
+                ));
+            }
+            s if !s.is_success() => {
+                return Err(SendError::Unreachable(format!(
+                    "OctoPrint didn't answer as it should: {}",
+                    octoprint_says(res).await
+                )));
+            }
+            _ => {}
+        }
+        let p: Value = res.json().await.unwrap_or(Value::Null);
+        let flag = |f: &str| {
+            p.pointer(&format!("/state/flags/{f}"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        };
+        if flag("printing") || flag("paused") || flag("pausing") {
+            Err(SendError::Refused(
+                "The printer is busy with a print.".into(),
+            ))
+        } else if flag("error") || !flag("operational") || !flag("ready") {
+            let text = p
+                .pointer("/state/text")
+                .and_then(Value::as_str)
+                .unwrap_or("not ready");
+            Err(SendError::Refused(format!(
+                "The printer isn't ready: OctoPrint says {text}."
+            )))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Upload: the path OctoPrint keeps it at, and its name.
+    async fn upload(&self, part: reqwest::multipart::Part) -> Result<(String, String), SendError> {
+        let res = self
+            .request(reqwest::Method::POST, "/api/files/local")
+            .multipart(reqwest::multipart::Form::new().part("file", part))
+            .send()
+            .await
+            .map_err(Self::unreachable)?;
+        if !res.status().is_success() {
+            let client = res.status().is_client_error();
+            let said = octoprint_says(res).await;
+            return Err(if client {
+                SendError::Refused(format!("OctoPrint refused the file: {said}"))
+            } else {
+                SendError::Unreachable(format!("OctoPrint couldn't take the file: {said}"))
+            });
+        }
+        let v: Value = res.json().await.unwrap_or(Value::Null);
+        let local = v.pointer("/files/local");
+        let path = local.and_then(|l| l.get("path")).and_then(Value::as_str);
+        let name = local.and_then(|l| l.get("name")).and_then(Value::as_str);
+        match (path, name) {
+            (Some(p), Some(n)) => Ok((p.to_owned(), n.to_owned())),
+            _ => Err(SendError::Unreachable(
+                "OctoPrint took the file but didn't say where it put it.".into(),
+            )),
+        }
+    }
+
+    async fn start(&self, path: &str) -> Result<(), SendError> {
+        let res = self
+            .request(
+                reqwest::Method::POST,
+                &format!("/api/files/local/{}", segment(path)),
+            )
+            .json(&serde_json::json!({"command": "select", "print": true}))
+            .send()
+            .await
+            .map_err(Self::unreachable)?;
+        if res.status().is_success() {
+            Ok(())
+        } else if res.status().is_client_error() {
+            Err(SendError::Refused(format!(
+                "OctoPrint wouldn't start it: {}",
+                octoprint_says(res).await
+            )))
+        } else {
+            Err(SendError::Unreachable(format!(
+                "OctoPrint couldn't start it: {}",
+                octoprint_says(res).await
+            )))
+        }
+    }
+
+    async fn take_back(&self, path: &str) {
+        let r = self
+            .request(
+                reqwest::Method::DELETE,
+                &format!("/api/files/local/{}", segment(path)),
+            )
+            .send()
+            .await;
+        match r {
+            Ok(r) if r.status().is_success() => {}
+            Ok(r) => tracing::warn!("octoprint {}: {path} left on it: {}", self.base, r.status()),
+            Err(e) => tracing::warn!("octoprint {}: {path} left on it: {e}", self.base),
+        }
+    }
+}
+
+impl Sender for OctoPrintSender {
+    fn send(&self, file: PrintFile) -> SendFuture {
+        let me = Self {
+            base: self.base.clone(),
+            api_key: self.api_key.clone(),
+            http: self.http.clone(),
+        };
+        Box::pin(async move {
+            let part = crate::driver::file_part(&file).await?;
+            me.ready().await?;
+            let (path, name) = me.upload(part).await?;
+            if let Err(e) = me.start(&path).await {
+                me.take_back(&path).await;
+                return Err(e);
+            }
+            Ok(name)
+        })
     }
 }
 

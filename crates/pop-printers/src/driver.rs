@@ -100,7 +100,28 @@ impl fmt::Display for SendError {
     }
 }
 
-pub type SendFuture = Pin<Box<dyn Future<Output = Result<(), SendError>> + Send>>;
+/// Sent and started: the name the printer gave the file, which is the name
+/// its job is then reported by (a printer may tidy a name it is given).
+pub type SendFuture = Pin<Box<dyn Future<Output = Result<String, SendError>> + Send>>;
+
+/// `file` as a multipart part, streamed from POP's disk, for a printer's
+/// upload. POP's own file is opened first: a print it cannot read asks the
+/// printer nothing.
+pub(crate) async fn file_part(file: &PrintFile) -> Result<reqwest::multipart::Part, SendError> {
+    let f = tokio::fs::File::open(&file.path)
+        .await
+        .map_err(|e| SendError::Unreachable(format!("POP could not read the print: {e}")))?;
+    let len = f.metadata().await.map(|m| m.len()).ok();
+    let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(f));
+    let part = match len {
+        Some(n) => reqwest::multipart::Part::stream_with_length(body, n),
+        None => reqwest::multipart::Part::stream(body),
+    };
+    Ok(part
+        .file_name(file.name.clone())
+        .mime_str("application/octet-stream")
+        .expect("a valid media type"))
+}
 
 /// Sends a print to one printer and starts it (#28). The file is sent only
 /// now, never staged early. On any error nothing is left half-done: what
