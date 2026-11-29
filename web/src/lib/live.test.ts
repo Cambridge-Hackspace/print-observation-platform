@@ -130,6 +130,31 @@ describe('parse', () => {
       expect(parse(with_(bad)), bad).toBeNull();
     }
   });
+  it('reads where a printer is on its drawing and in its file, and nothing from a server that never said', () => {
+    const with_ = (drawing: string, position: string) =>
+      `{"type":"printers","data":[{"id":"a","name":"A","watched":true,"materials":[],"training":null,"camera":false,"on_bed":null,"line":null,${drawing}"state":{"status":"printing","progress":0.5,"layer":null,"seconds_left":null,"job":null,"error":null,"held":false${position}}}]}`;
+    const read = (raw: string) => {
+      const e = parse(raw);
+      return e?.type === 'printers' ? [e.data[0]?.drawing, e.data[0]?.state.position] : 'not read';
+    };
+    const ok = '"drawing":{"layer":2,"layers":10,"fraction":0.5,"nozzle":null,"approximate":true,"stopped":false},';
+    expect(read(with_(ok, ',"position":4096'))).toEqual([
+      { layer: 2, layers: 10, fraction: 0.5, nozzle: null, approximate: true, stopped: false },
+      4096,
+    ]);
+    expect(read(with_('"drawing":null,', ',"position":null'))).toEqual([null, null]);
+    expect(read(with_('', ''))).toEqual([null, null]);
+    for (const [bad, position] of [
+      ['"drawing":{"layer":10,"layers":10,"fraction":0.5,"nozzle":null,"approximate":true,"stopped":false},', ''],
+      ['"drawing":{"layer":2,"layers":10,"fraction":1.5,"nozzle":null,"approximate":true,"stopped":false},', ''],
+      ['"drawing":{"layer":2,"layers":10,"fraction":0.5,"nozzle":[1],"approximate":true,"stopped":false},', ''],
+      ['"drawing":{"layer":2,"layers":10,"fraction":0.5,"nozzle":null,"stopped":false},', ''],
+      [ok, ',"position":-1'],
+      [ok, ',"position":"far"'],
+    ] as const) {
+      expect(parse(with_(bad, position)), bad + position).toBeNull();
+    }
+  });
   it('reads the printers, as the server sends them', () => {
     // A frame as pop-server serializes it (tests/run.rs sees the same shape).
     const voron = {
@@ -143,10 +168,12 @@ describe('parse', () => {
         job: { name: 'phone_stand.gcode', owner: 'Sam Lee' },
         error: { words: 'The filament ran out', raw: 'filament runout', known: true, key: 'klipper-runout' },
         held: true,
+        position: 1_204_533,
       },
       watched: true,
       materials: ['PLA', 'PETG'],
       training: 'advanced', camera: false, on_bed: null, line: null,
+      drawing: { layer: 40, layers: 120, fraction: 0.25, nozzle: [118.5, 96], approximate: false, stopped: true },
     };
     expect(parse(JSON.stringify({ type: 'printers', data: [voron] }))).toEqual({ type: 'printers', data: [voron] });
   });

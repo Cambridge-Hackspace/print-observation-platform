@@ -10,6 +10,7 @@ const state = (s: Partial<PrinterState> & Pick<PrinterState, 'status'>): Printer
   job: null,
   error: null,
   held: false,
+  position: null,
   ...s,
 });
 const printer = (name: string, s: PrinterState, more: Partial<TowerPrinter> = {}): TowerPrinter => ({
@@ -21,7 +22,7 @@ const printer = (name: string, s: PrinterState, more: Partial<TowerPrinter> = {}
   training: null,
   camera: false,
   // As the server sends a finished print (#36): on the bed until cleared.
-  on_bed: s.status === 'done' ? { job: s.job, since: 0 } : null, line: null,
+  on_bed: s.status === 'done' ? { job: s.job, since: 0 } : null, line: null, drawing: null,
   ...more,
 });
 

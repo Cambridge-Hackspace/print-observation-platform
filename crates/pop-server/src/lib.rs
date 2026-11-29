@@ -14,6 +14,7 @@ pub mod checks;
 pub mod config;
 pub mod css_device;
 pub mod db;
+pub mod drawings;
 pub mod events;
 pub mod feedback;
 pub mod guides;
@@ -818,6 +819,16 @@ pub fn routes() -> Vec<Route> {
             need: Need::Account,
             reach: Reach::Anywhere,
             handler: post(report::report),
+        },
+        // ---- the drawing of a print as it builds (#95): visibility-class,
+        // as the tower's printers are ----
+        Route {
+            method: Method::GET,
+            path: "/api/printers/{bam_id}/drawing",
+            effect: Effect::Read,
+            need: Need::Class(Class::Visibility),
+            reach: Reach::Anywhere,
+            handler: get(drawings::drawing),
         },
         // ---- watching a camera (#67, #58): visibility-class ----
         Route {

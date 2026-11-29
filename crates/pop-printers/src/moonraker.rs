@@ -145,6 +145,10 @@ impl Objects {
             })
             .map(|p| p.clamp(0.0, 1.0) as f32)
             .filter(|_| has_print);
+        let position = self
+            .get("virtual_sdcard", "file_position")
+            .and_then(Value::as_u64)
+            .filter(|_| has_print);
         let info = self.get("print_stats", "info");
         let layer = info
             .and_then(|i| i.get("current_layer"))
@@ -195,6 +199,7 @@ impl Objects {
             // Klipper's error state has ended the print; a pause it can
             // resume from reads as paused, not as needing a hand.
             held: false,
+            position,
         }
     }
 }
@@ -208,7 +213,7 @@ pub fn subscription() -> Value {
             "webhooks": ["state", "state_message"],
             "print_stats": ["state", "filename", "print_duration", "message", "info"],
             "display_status": ["progress"],
-            "virtual_sdcard": ["progress"],
+            "virtual_sdcard": ["progress", "file_position"],
         }},
         "id": 1,
     })
@@ -527,6 +532,16 @@ mod tests {
             json!({"print_stats": {"state": "printing"}, "virtual_sdcard": {"progress": 0.9}}),
         );
         assert_eq!(file_only.state().progress, Some(0.9));
+    }
+
+    #[test]
+    fn its_place_in_the_file_is_klippers_file_position_while_it_has_a_print() {
+        let printing = objects(json!({"print_stats": {"state": "printing"},
+            "virtual_sdcard": {"progress": 0.5, "file_position": 4_096}}));
+        assert_eq!(printing.state().position, Some(4_096));
+        let idle = objects(json!({"print_stats": {"state": "standby"},
+            "virtual_sdcard": {"file_position": 4_096}}));
+        assert_eq!(idle.state().position, None);
     }
 
     #[test]

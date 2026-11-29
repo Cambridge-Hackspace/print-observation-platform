@@ -8,12 +8,12 @@ import KioskCamera from './KioskCamera.svelte';
 const voron = (camera: boolean): TowerPrinter => ({
   id: 'p1',
   name: 'Voron 2.4',
-  state: { status: 'printing', progress: 0.4, layer: null, seconds_left: null, job: null, error: null, held: false },
+  state: { status: 'printing', progress: 0.4, layer: null, seconds_left: null, job: null, error: null, held: false, position: null },
   watched: true,
   materials: [],
   training: null,
   camera,
-  on_bed: null, line: null,
+  on_bed: null, line: null, drawing: null,
 });
 
 describe('the kiosk’s camera view', () => {

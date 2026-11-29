@@ -193,10 +193,11 @@ describe('the admin desk', () => {
         job: { name: 'gear.gcode', owner: 'Alex Kim' },
         error: null,
         held: false,
+        position: null,
       },
       watched: true,
       materials: [],
-      training: null, camera: false, on_bed: null, line: null,
+      training: null, camera: false, on_bed: null, line: null, drawing: null,
     };
     pop({ me: ASH, printers: [printer('Voron 2.4')], live: [voron] });
     const r = render(Admin);
@@ -207,10 +208,10 @@ describe('the admin desk', () => {
     const stuck: TowerPrinter = {
       id: 'id-Ender 3',
       name: 'Ender 3',
-      state: { status: 'needs_hand', progress: 0.4, layer: null, seconds_left: null, job: null, error: null, held: false },
+      state: { status: 'needs_hand', progress: 0.4, layer: null, seconds_left: null, job: null, error: null, held: false, position: null },
       watched: true,
       materials: [],
-      training: null, camera: false, on_bed: null, line: null,
+      training: null, camera: false, on_bed: null, line: null, drawing: null,
     };
     pop({ me: ASH, printers: [printer('Ender 3')], live: [stuck] });
     const r = render(Admin);

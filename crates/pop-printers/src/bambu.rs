@@ -318,6 +318,8 @@ impl Report {
                 .filter(|_| status == PrinterStatus::NeedsHand)
                 .map(PrinterError::raw),
             held,
+            // It says its layer, and how far through the whole print it is.
+            position: None,
         }
     }
 }

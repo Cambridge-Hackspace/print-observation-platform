@@ -171,6 +171,28 @@ pub struct TowerPrinter {
     pub on_bed: Option<OnBed>,
     /// Who waits for it (#46), when anyone does.
     pub line: Option<Line>,
+    /// Where it is on the drawing of its print (#95), when POP sent the
+    /// print and has a drawing of it: `GET /api/printers/{id}/drawing`.
+    pub drawing: Option<DrawingNow>,
+}
+
+/// Where a printer is on the drawing of its print (#95).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
+pub struct DrawingNow {
+    /// The layer it is on, from 0, of `layers`.
+    pub layer: u32,
+    pub layers: u32,
+    /// How far along that layer, by length, from 0 to 1.
+    pub fraction: f32,
+    /// The nozzle's place on the bed in millimetres, when its place in the
+    /// file says.
+    pub nozzle: Option<[f32; 2]>,
+    /// Reckoned from its layer or its progress, not its place in the file:
+    /// the screens say it is approximate.
+    pub approximate: bool,
+    /// It isn't printing, or says it is while its place in the file stands
+    /// still: the drawing stops and dims.
+    pub stopped: bool,
 }
 
 /// A busy printer's line (#46).

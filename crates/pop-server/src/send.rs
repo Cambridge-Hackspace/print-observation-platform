@@ -370,7 +370,7 @@ pub async fn send(
             .fetch_one(&state.db)
             .await?;
         let mut tx = state.db.begin().await?;
-        sqlx::query(
+        let send = sqlx::query(
             "INSERT INTO sends (user_id, owner_name, printer, printer_name, filename, sent_as, \
              plate, sha256, sent_at, past_warnings, grams, tell_me) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
@@ -389,7 +389,8 @@ pub async fn send(
         .bind(grams)
         .bind(&print.id)
         .execute(&mut *tx)
-        .await?;
+        .await?
+        .last_insert_rowid();
         audit::record(
             &mut tx,
             &Actor::user(me.id, &me.name),
@@ -419,11 +420,22 @@ pub async fn send(
             .bind(me.id)
             .execute(&mut *tx)
             .await?;
-        tx.commit().await
+        tx.commit().await?;
+        Ok::<i64, sqlx::Error>(send)
     }
     .await;
     match recorded {
-        Ok(()) => prints::remove_files(&files_dir, &id, &print.plates).await,
+        Ok(send) => {
+            // The plate's drawing goes with the send, to be shown as it
+            // prints (#95); the print's other files go.
+            crate::drawings::keep(
+                &files_dir,
+                &prints::drawing_of(&files_dir, &id, plate),
+                send,
+            )
+            .await;
+            prints::remove_files(&files_dir, &id, &print.plates).await;
+        }
         // The printer is printing it; only the record is missing, and the
         // print stays held, so it is not sent twice.
         Err(e) => tracing::error!(

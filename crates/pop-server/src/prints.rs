@@ -242,7 +242,9 @@ fn named(filename: &str) -> Result<(String, PrintFormat), StoreError> {
 }
 
 /// A plate as read, with its picture if the slicer drew one.
-type ReadPlate = (PrintPlate, Option<Vec<u8>>);
+/// A plate as read: what its slicer wrote, its picture, and its drawing
+/// (#95), stored.
+type ReadPlate = (PrintPlate, Option<Vec<u8>>, Option<Vec<u8>>);
 
 /// What the slicer wrote into a print, and the file's SHA-256, read from
 /// `file` in one pass for G-code and two for an archive.
@@ -255,6 +257,7 @@ fn read_print(
     let mut f = std::fs::File::open(file)?;
     let mut buf = vec![0; 256 * 1024];
     let mut scanner = pop_gcode::Scanner::new();
+    let mut tracer = pop_gcode::Tracer::new(pop_gcode::drawing::Limits::default());
     loop {
         let n = f.read(&mut buf)?;
         if n == 0 {
@@ -263,11 +266,12 @@ fn read_print(
         hash.update(&buf[..n]);
         if format == PrintFormat::Gcode {
             scanner.push(&buf[..n]);
+            tracer.push(&buf[..n]);
         }
     }
     let sha256 = hex::encode(hash.finalize());
     let plates = match format {
-        PrintFormat::Gcode => vec![(plate(1, scanner.finish(), false), None)],
+        PrintFormat::Gcode => vec![(plate(1, scanner.finish(), false), None, drawn(tracer))],
         PrintFormat::Bgcode => {
             let b = pop_gcode::read_bgcode(
                 std::io::BufReader::new(std::fs::File::open(file)?),
@@ -275,24 +279,49 @@ fn read_print(
             )
             .map_err(|e| StoreError::Refused(e.to_string()))?;
             let has = b.thumbnail.is_some();
-            vec![(plate(1, b.metadata, has), b.thumbnail)]
+            // Binary G-code's moves are compressed, and not read: it has no
+            // drawing.
+            vec![(plate(1, b.metadata, has), b.thumbnail, None)]
         }
         PrintFormat::Gcode3mf => {
             let limits = pop_gcode::Limits {
                 gcode_bytes: bytes.saturating_mul(INFLATION),
                 thumbnail_bytes: THUMBNAIL_BYTES,
             };
-            pop_gcode::read_3mf(std::fs::File::open(file)?, &limits)
-                .map_err(|e| StoreError::Refused(e.to_string()))?
-                .into_iter()
-                .map(|p| {
-                    let has = p.thumbnail.is_some();
-                    (plate(p.index, p.metadata, has), p.thumbnail)
-                })
-                .collect()
+            let plates = pop_gcode::read_3mf(std::fs::File::open(file)?, &limits)
+                .map_err(|e| StoreError::Refused(e.to_string()))?;
+            let mut read = Vec::with_capacity(plates.len());
+            for p in plates {
+                let has = p.thumbnail.is_some();
+                // Each plate's G-code again, for its drawing: read already
+                // once whole, so it is there to read.
+                let mut t = pop_gcode::Tracer::new(pop_gcode::drawing::Limits::default());
+                let drawing = pop_gcode::extract_plate(
+                    std::fs::File::open(file)?,
+                    p.index,
+                    limits.gcode_bytes,
+                    |piece| t.push(piece),
+                )
+                .ok()
+                .and_then(|()| drawn(t));
+                read.push((plate(p.index, p.metadata, has), p.thumbnail, drawing));
+            }
+            read
         }
     };
     Ok((plates, sha256))
+}
+
+/// A plate's drawing, stored, if it has one: a file too large to draw, or
+/// that extrudes nothing, has none, and is shown without (#95).
+fn drawn(t: pop_gcode::Tracer) -> Option<Vec<u8>> {
+    match t.finish() {
+        Ok(d) => Some(d.encode()),
+        Err(e) => {
+            tracing::info!("a print with no drawing: {e}");
+            None
+        }
+    }
 }
 
 fn plate(index: u32, m: pop_gcode::Metadata, has_thumbnail: bool) -> PrintPlate {
@@ -341,11 +370,21 @@ fn thumbnail_of(files_dir: &Path, id: &str, plate: u32) -> PathBuf {
         .join(format!("{id}.plate-{plate}.png"))
 }
 
-/// Delete a print's files: its own, and every plate's picture.
+/// Where a plate's drawing is kept until it is sent (#95).
+pub(crate) fn drawing_of(files_dir: &Path, id: &str, plate: u32) -> PathBuf {
+    files_dir
+        .join(PRINTS_DIR)
+        .join(format!("{id}.plate-{plate}.drawing"))
+}
+
+/// Delete a print's files: its own, and every plate's picture and drawing.
 pub(crate) async fn remove_files(files_dir: &Path, id: &str, plates: &[PrintPlate]) {
     let _ = tokio::fs::remove_file(file_of(files_dir, id)).await;
-    for p in plates.iter().filter(|p| p.has_thumbnail) {
-        let _ = tokio::fs::remove_file(thumbnail_of(files_dir, id, p.index)).await;
+    for p in plates {
+        if p.has_thumbnail {
+            let _ = tokio::fs::remove_file(thumbnail_of(files_dir, id, p.index)).await;
+        }
+        let _ = tokio::fs::remove_file(drawing_of(files_dir, id, p.index)).await;
     }
 }
 
@@ -380,18 +419,23 @@ pub async fn store(
     let id = hex::encode(rand::random::<[u8; 16]>());
     tokio::fs::create_dir_all(files_dir.join(PRINTS_DIR)).await?;
     tokio::fs::rename(file, file_of(files_dir, &id)).await?;
-    let mut wrote = Vec::new();
-    for (p, png) in &plates {
-        if let Some(png) = png {
-            if let Err(e) = tokio::fs::write(thumbnail_of(files_dir, &id, p.index), png).await {
-                let kept: Vec<PrintPlate> = wrote.clone();
-                remove_files(files_dir, &id, &kept).await;
-                return Err(e.into());
+    let all: Vec<PrintPlate> = plates.iter().map(|(p, _, _)| p.clone()).collect();
+    for (p, png, drawing) in &plates {
+        let wrote = async {
+            if let Some(png) = png {
+                tokio::fs::write(thumbnail_of(files_dir, &id, p.index), png).await?;
             }
-            wrote.push(p.clone());
+            if let Some(d) = drawing {
+                tokio::fs::write(drawing_of(files_dir, &id, p.index), d).await?;
+            }
+            Ok::<(), std::io::Error>(())
+        };
+        if let Err(e) = wrote.await {
+            remove_files(files_dir, &id, &all).await;
+            return Err(e.into());
         }
     }
-    let plates: Vec<PrintPlate> = plates.into_iter().map(|(p, _)| p).collect();
+    let plates = all;
     let created_at = now();
     let print = Print {
         id: id.clone(),

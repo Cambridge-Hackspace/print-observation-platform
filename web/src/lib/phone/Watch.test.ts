@@ -20,12 +20,13 @@ function printing(camera: boolean): TowerPrinter {
       job: { name: 'benchy.gcode', owner: 'Sam Lee' },
       error: null,
       held: false,
+      position: null,
     },
     watched: true,
     materials: [],
     training: null,
     camera,
-    on_bed: null, line: null,
+    on_bed: null, line: null, drawing: null,
   };
 }
 

@@ -421,6 +421,7 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             senders: state.senders.clone(),
             sent: state.sent.clone(),
             lines: state.lines.clone(),
+            files_dir: state.files_dir.clone(),
         });
         state = state.with_tower(tower);
     }

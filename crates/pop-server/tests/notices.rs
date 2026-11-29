@@ -122,6 +122,7 @@ async fn pop(webhook: Option<&str>) -> Pop {
         senders: Default::default(),
         sent: Default::default(),
         lines: pop_server::line::Lines::new(db.clone()),
+        files_dir: None,
         secrets: Secrets::none(),
         fields: FieldMap::default(),
         view,

@@ -16,7 +16,10 @@ use http_body_util::BodyExt;
 use pop_printers::{Job, Layer, PrinterError, PrinterState, PrinterStatus};
 use pop_server::{
     AppState,
-    api::{GroupNotice, Line, OnBed, Role, ServerEvent, Snapshot, Status, TowerPrinter, Turn},
+    api::{
+        DrawingNow, GroupNotice, Line, OnBed, Role, ServerEvent, Snapshot, Status, TowerPrinter,
+        Turn,
+    },
     assets::Embedded,
     audit::Actor,
     config::{Access, Public},
@@ -51,6 +54,7 @@ fn printer(owner: &str) -> TowerPrinter {
                 key: Some("klipper.clog".into()),
             }),
             held: true,
+            position: Some(4096),
         },
         watched: true,
         materials: vec!["PLA".into()],
@@ -72,6 +76,15 @@ fn printer(owner: &str) -> TowerPrinter {
                 owner: owner.into(),
                 until: 1_700_000_300,
             }),
+        }),
+        // Where it is on its print's drawing (#95).
+        drawing: Some(DrawingNow {
+            layer: 3,
+            layers: 10,
+            fraction: 0.5,
+            nozzle: Some([110.0, 95.5]),
+            approximate: false,
+            stopped: false,
         }),
     }
 }
@@ -137,6 +150,8 @@ const REVIEWED: &[&str] = &[
     "data.printers[].state.layer.total",
     "data.printers[].state.seconds_left",
     "data.printers[].state.held",
+    // How far into its file it is (#95): what its progress says, in bytes.
+    "data.printers[].state.position",
     "data.printers[].state.job",
     "data.printers[].state.job.name",
     // Whose print it is: named only as [public] owner_names says.
@@ -158,6 +173,16 @@ const REVIEWED: &[&str] = &[
     "data.printers[].line.turn",
     "data.printers[].line.turn.owner",
     "data.printers[].line.turn.until",
+    // Where it is on its print's drawing (#95): its progress, by layer, and
+    // the nozzle's place on the bed. No one is named; the drawing itself is
+    // the visibility class's (GET /api/printers/{id}/drawing).
+    "data.printers[].drawing",
+    "data.printers[].drawing.layer",
+    "data.printers[].drawing.layers",
+    "data.printers[].drawing.fraction",
+    "data.printers[].drawing.nozzle",
+    "data.printers[].drawing.approximate",
+    "data.printers[].drawing.stopped",
     // What the group chat was told.
     "data.told",
     "data.told[].printer",

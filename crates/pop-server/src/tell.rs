@@ -132,6 +132,7 @@ mod tests {
             camera: false,
             on_bed: None,
             line: None,
+            drawing: None,
         }
     }
 

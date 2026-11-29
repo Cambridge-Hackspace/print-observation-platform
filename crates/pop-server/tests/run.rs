@@ -83,6 +83,7 @@ async fn pop(added: &[&str]) -> Pop {
         senders: state.senders.clone(),
         sent: state.sent.clone(),
         lines: state.lines.clone(),
+        files_dir: state.files_dir.clone(),
         secrets: Secrets::none(),
         fields: FieldMap::default(),
         view,

@@ -77,6 +77,8 @@ pub fn device_and_baud(address: &str) -> Result<(String, u32), String> {
 struct Print {
     name: String,
     lines: Vec<String>,
+    /// Where each line ends in the file.
+    ends: Vec<u64>,
     answer: oneshot::Sender<Result<(), SendError>>,
 }
 
@@ -123,12 +125,26 @@ pub fn numbered(n: u64, line: &str) -> String {
 /// The commands of a G-code file, as they are sent: comments and blank
 /// lines left out.
 pub fn commands(gcode: &str) -> Vec<String> {
-    gcode
-        .lines()
-        .map(|l| l.split(';').next().unwrap_or_default().trim())
-        .filter(|l| !l.is_empty())
-        .map(str::to_owned)
+    commands_at(gcode.as_bytes())
+        .into_iter()
+        .map(|(c, _)| c)
         .collect()
+}
+
+/// [`commands`], each with where its line ends in the file, in bytes: so
+/// with a command done, the printer has had the file that far (#95).
+pub fn commands_at(gcode: &[u8]) -> Vec<(String, u64)> {
+    let mut at = 0u64;
+    let mut out = Vec::new();
+    for line in gcode.split_inclusive(|&b| b == b'\n') {
+        at += line.len() as u64;
+        let text = String::from_utf8_lossy(line);
+        let c = text.split(';').next().unwrap_or_default().trim();
+        if !c.is_empty() {
+            out.push((c.to_owned(), at));
+        }
+    }
+    out
 }
 
 /// What the firmware said it is (`M115`).
@@ -266,9 +282,18 @@ enum Ended {
 }
 
 impl UsbSerial {
-    fn state(&self, status: PrinterStatus, job: &str, sent: usize, total: usize) -> PrinterState {
+    /// `job`'s state, with `sent` of its `total` bytes of commands done, and
+    /// the file read to `position`.
+    fn state(
+        &self,
+        status: PrinterStatus,
+        job: &str,
+        (sent, total): (usize, usize),
+        position: u64,
+    ) -> PrinterState {
         PrinterState {
             status,
+            position: Some(position),
             progress: Some(if total == 0 {
                 1.0
             } else {
@@ -289,16 +314,19 @@ impl UsbSerial {
         r: &Reporter,
         name: &str,
         lines: &[String],
+        ends: &[u64],
     ) -> Result<Ended, DriverError> {
         // Numbered from 1, the printer told the count starts again.
         wire.ask(&numbered(0, "M110 N0"), self.answer_within, |_| {})
             .await?;
         let total: usize = lines.iter().map(String::len).sum();
+        // How far into the file the printer has had, with i lines done.
+        let read = |i: usize| if i == 0 { 0 } else { ends[i - 1] };
         let mut done_bytes = 0usize;
         let mut i = 0usize; // the line in flight, from 0
         let mut resend: Option<u64> = None;
         let mut quiet = 0u32;
-        r.report(self.state(PrinterStatus::Printing, name, 0, total));
+        r.report(self.state(PrinterStatus::Printing, name, (0, total), 0));
         if !lines.is_empty() {
             wire.send(&numbered(1, &lines[0])).await?;
         }
@@ -332,13 +360,23 @@ impl UsbSerial {
                                 error: Some(PrinterError::raw(format!(
                                     "the printer asked for line {k}, which the print hasn't"
                                 ))),
-                                ..self.state(PrinterStatus::NeedsHand, name, done_bytes, total)
+                                ..self.state(
+                                    PrinterStatus::NeedsHand,
+                                    name,
+                                    (done_bytes, total),
+                                    read(i),
+                                )
                             }));
                         }
                         None => {
                             done_bytes += lines[i].len();
                             i += 1;
-                            r.report(self.state(PrinterStatus::Printing, name, done_bytes, total));
+                            r.report(self.state(
+                                PrinterStatus::Printing,
+                                name,
+                                (done_bytes, total),
+                                read(i),
+                            ));
                         }
                     }
                     if i < lines.len() {
@@ -351,14 +389,14 @@ impl UsbSerial {
                     return Ok(Ended::Stopped(PrinterState {
                         error: Some(PrinterError::raw(why)),
                         held: true,
-                        ..self.state(PrinterStatus::NeedsHand, name, done_bytes, total)
+                        ..self.state(PrinterStatus::NeedsHand, name, (done_bytes, total), read(i))
                     }));
                 }
                 Heard::Halted(why) => {
                     return Ok(Ended::Stopped(PrinterState {
                         error: Some(PrinterError::raw(why)),
                         held: false,
-                        ..self.state(PrinterStatus::NeedsHand, name, done_bytes, total)
+                        ..self.state(PrinterStatus::NeedsHand, name, (done_bytes, total), read(i))
                     }));
                 }
             }
@@ -436,10 +474,11 @@ impl Driver for UsbSerial {
                             continue;
                         }
                         let _ = job.answer.send(Ok(()));
-                        now = match self.stream(&mut wire, &r, &job.name, &job.lines).await? {
+                        now = match self.stream(&mut wire, &r, &job.name, &job.lines, &job.ends).await? {
                             Ended::Done => {
                                 let total: usize = job.lines.iter().map(String::len).sum();
-                                self.state(PrinterStatus::Done, &job.name, total, total)
+                                let end = job.ends.last().copied().unwrap_or(0);
+                                self.state(PrinterStatus::Done, &job.name, (total, total), end)
                             }
                             Ended::Stopped(s) => s,
                         };
@@ -492,7 +531,7 @@ impl Sender for UsbSender {
             let text = tokio::fs::read(&file.path)
                 .await
                 .map_err(|e| SendError::Unreachable(format!("POP couldn't read the print: {e}")))?;
-            let lines = commands(&String::from_utf8_lossy(&text));
+            let (lines, ends) = commands_at(&text).into_iter().unzip();
             let host = HOSTS.lock().unwrap().get(&device).cloned();
             let Some(host) = host else {
                 return Err(SendError::Unreachable(format!(
@@ -503,6 +542,7 @@ impl Sender for UsbSender {
             host.send(Print {
                 name: file.name.clone(),
                 lines,
+                ends,
                 answer,
             })
             .await

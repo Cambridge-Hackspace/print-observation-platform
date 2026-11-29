@@ -13,13 +13,13 @@ function printer(id: string, s: Partial<PrinterState>, camera = true): TowerPrin
   return {
     id,
     name: id === 'x1' ? 'X1 Carbon' : 'Voron 2.4',
-    state: { status: 'printing', progress: 0.23, layer: null, seconds_left: 9660, job: { name: 'enclosure_lid.gcode', owner: 'Alex Kim' }, error: null, held: false, ...s },
+    state: { status: 'printing', progress: 0.23, layer: null, seconds_left: 9660, job: { name: 'enclosure_lid.gcode', owner: 'Alex Kim' }, error: null, held: false, position: null, ...s },
     watched: true,
     materials: [],
     training: null,
     camera,
     on_bed: null,
-    line: null,
+    line: null, drawing: null,
   };
 }
 

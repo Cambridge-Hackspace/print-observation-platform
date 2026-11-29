@@ -13,6 +13,7 @@ const state = (s: Partial<PrinterState>): PrinterState => ({
   job: null,
   error: null,
   held: false,
+  position: null,
   ...s,
 });
 const printer = (s: Partial<PrinterState>): TowerPrinter => ({
@@ -21,7 +22,7 @@ const printer = (s: Partial<PrinterState>): TowerPrinter => ({
   state: state(s),
   watched: true,
   materials: [],
-  training: null, camera: false, on_bed: null, line: null,
+  training: null, camera: false, on_bed: null, line: null, drawing: null,
 });
 const step = (id: string, then: GuideStep['then']): GuideStep => ({ id, title: `Do ${id}`, body: `About ${id}`, image: null, then });
 const titles = (r: { steps: { title: string }[] }) => r.steps.map((s) => s.title);

@@ -12,10 +12,10 @@ const ASH: User = { id: 1, username: 'ash', name: 'Ash', role: 'admin' };
 const printer = (name: string, s: Partial<TowerPrinter['state']>): TowerPrinter => ({
   id: `id-${name}`,
   name,
-  state: { status: 'idle', progress: null, layer: null, seconds_left: null, job: null, error: null, held: false, ...s },
+  state: { status: 'idle', progress: null, layer: null, seconds_left: null, job: null, error: null, held: false, position: null, ...s },
   watched: true,
   materials: [],
-  training: null, camera: false, on_bed: null, line: null,
+  training: null, camera: false, on_bed: null, line: null, drawing: null,
 });
 
 function pop(start: { me: User | null; printers?: TowerPrinter[] }) {

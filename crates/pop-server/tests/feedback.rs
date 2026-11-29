@@ -141,6 +141,7 @@ async fn pop_with(configured: bool, per_hour: u32) -> Pop {
         camera: false,
         on_bed: None,
         line: None,
+        drawing: None,
     };
     let (tx, rx) = watch::channel(vec![tower]);
     std::mem::forget(tx);

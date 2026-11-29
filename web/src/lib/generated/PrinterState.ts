@@ -27,4 +27,10 @@ error: PrinterError | null,
  * hand and this is false, the print has stopped and is gone (#55): the
  * screens say which, and POP never resumes either.
  */
-held: boolean, };
+held: boolean, 
+/**
+ * How far into the print's file the printer has read, in bytes, when it
+ * says: Klipper's file position, or the lines POP's own USB host has had
+ * done (#95). What the printer has made of what it read, it does not say.
+ */
+position: number | null, };
