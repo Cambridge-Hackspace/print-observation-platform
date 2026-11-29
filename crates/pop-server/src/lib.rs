@@ -18,6 +18,7 @@ pub mod guides;
 pub mod health;
 pub mod keys;
 pub mod kiosks;
+pub mod models;
 pub mod notices;
 pub mod notify;
 pub mod pins;
@@ -450,6 +451,41 @@ pub fn routes() -> Vec<Route> {
             need: Need::Account,
             reach: Reach::Anywhere,
             handler: delete(prints::delete),
+        },
+        // Which printers on the tower a print was sliced for (#24).
+        Route {
+            method: Method::GET,
+            path: "/api/prints/{id}/printers",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(models::for_print),
+        },
+        // ---- printer models (#24) ----
+        // What slicers call the printers, as admins join them to BAM!'s.
+        Route {
+            method: Method::GET,
+            path: "/api/admin/models",
+            effect: Effect::Read,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: get(models::list),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/admin/model-aliases",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: post(models::add),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/admin/model-aliases/{id}",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: delete(models::remove),
         },
         Route {
             method: Method::GET,

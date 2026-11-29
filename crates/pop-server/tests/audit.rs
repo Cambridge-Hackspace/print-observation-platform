@@ -46,6 +46,16 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
         "tests/prints.rs: the_browser_uploads_a_print_and_sees_what_pop_read",
     ),
     (
+        "POST",
+        "/api/admin/model-aliases",
+        "tests/models.rs: an_admins_alias_joins_a_model_until_it_is_taken_away",
+    ),
+    (
+        "DELETE",
+        "/api/admin/model-aliases/{id}",
+        "tests/models.rs: an_admins_alias_joins_a_model_until_it_is_taken_away",
+    ),
+    (
         "DELETE",
         "/api/prints/{id}",
         "tests/prints.rs: deleting_a_print_deletes_its_files_and_is_recorded",

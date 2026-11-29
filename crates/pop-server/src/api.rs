@@ -61,6 +61,92 @@ pub struct PrinterTraining {
     pub reason: Option<String>,
 }
 
+/// How a print's plate, by the printer model its slicer wrote, fits a
+/// printer, by the model BAM! gives it (#24).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelFit {
+    /// The same model, as the two are written.
+    Same,
+    /// A model an admin said is this printer's.
+    Alias,
+    /// Sliced for another printer.
+    Other,
+    /// The file does not say what it was sliced for.
+    FileSaysNone,
+    /// BAM! does not say what model the printer is.
+    PrinterSaysNone,
+}
+
+impl ModelFit {
+    /// Whether the file was sliced for this printer: the same model, or one
+    /// an admin said is.
+    pub fn fits(self) -> bool {
+        matches!(self, Self::Same | Self::Alias)
+    }
+}
+
+/// One plate's fit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct PlateFit {
+    pub index: u32,
+    pub fit: ModelFit,
+}
+
+/// `GET /api/prints/{id}/printers` (#24): each printer on the tower, and
+/// how each of the print's plates fits it. Printers every plate fits come
+/// first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct PrintPrinter {
+    /// Its BAM! id.
+    pub id: String,
+    pub name: String,
+    /// Its model, as BAM! gives it.
+    pub model: Option<String>,
+    pub plates: Vec<PlateFit>,
+    /// Every plate was sliced for it.
+    pub fits: bool,
+}
+
+/// An admin's word that a model a slicer writes is a printer's model (#24):
+/// slicers name the same printer differently.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ModelAlias {
+    #[ts(type = "number")]
+    pub id: i64,
+    /// As a slicer writes it: "ENDER3V2".
+    pub file_model: String,
+    /// As BAM! gives the printer's: "Ender-3 V2".
+    pub printer_model: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+}
+
+/// `POST /api/admin/model-aliases`.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct NewModelAlias {
+    pub file_model: String,
+    pub printer_model: String,
+}
+
+/// A model in waiting prints that no printer on the tower fits, and how
+/// many waiting prints name it: what an admin may want an alias for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct UnmatchedModel {
+    pub file_model: String,
+    #[ts(type = "number")]
+    pub prints: i64,
+}
+
+/// `GET /api/admin/models` (#24): the aliases, the models of the printers
+/// on the tower, and the models waiting prints name that none fits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct PrinterModels {
+    pub aliases: Vec<ModelAlias>,
+    pub printers: Vec<String>,
+    pub unmatched: Vec<UnmatchedModel>,
+}
+
 /// A printer the tower runs, as every screen shows it (#49).
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct TowerPrinter {
@@ -367,6 +453,10 @@ pub enum AuditKind {
     /// A print waited unsent longer than prints.keep_days: its file was
     /// deleted and its owner told.
     PrintExpired,
+    /// An admin said a model a slicer writes is a printer's model (#24).
+    ModelAliasAdded,
+    /// An admin took such an alias away.
+    ModelAliasRemoved,
     /// A kind this build does not know, written by a newer POP. Shown, never
     /// hidden.
     Other,
