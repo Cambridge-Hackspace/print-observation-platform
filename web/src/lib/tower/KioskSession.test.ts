@@ -84,6 +84,17 @@ describe('signing in at the kiosk', () => {
 });
 
 describe('the signed-in bar', () => {
+  it('leads back to the member’s own screen when it is asked to, and only then', async () => {
+    pop();
+    const onhome = vi.fn();
+    const r = render(KioskSession, { session: SESSION, onhome });
+    await fireEvent.click(r.getByRole('button', { name: 'Back to your prints' }));
+    expect(onhome).toHaveBeenCalledTimes(1);
+    cleanup();
+    const s = render(KioskSession, { session: SESSION });
+    expect(s.queryByRole('button', { name: 'Back to your prints' })).toBeNull();
+  });
+
   it('greets, counts down from POP’s time, and signs out when left alone', async () => {
     vi.useFakeTimers();
     const { calls } = pop();

@@ -10,7 +10,16 @@
   import type { SessionInfo } from '../generated/SessionInfo';
   import { clockOf, secondsLeft, shouldPing } from './session';
 
-  let { session, onsignedout = () => {} }: { session: SessionInfo; onsignedout?: () => void } = $props();
+  let {
+    session,
+    onsignedout = () => {},
+    onhome,
+  }: {
+    session: SessionInfo;
+    onsignedout?: () => void;
+    /** Back to the member's own screen (#50), when not on it. */
+    onhome?: () => void;
+  } = $props();
 
   let heardAt = $state(Date.now());
   let lastPing = Date.now();
@@ -49,7 +58,10 @@
 </script>
 
 <div class="bar" data-testid="kiosk-session">
-  <span class="who">Hi, <span use:sensitive={'name'}>{session.user.name}</span></span>
+  <span class="who">
+    {#if onhome}<Button size="md" variant="secondary" aria-label="Back to your prints" onclick={onhome}>‹ Back</Button>{/if}
+    Hi, <span use:sensitive={'name'}>{session.user.name}</span>
+  </span>
   <span class="right">
     {#if session.idle_secs !== null}
       <span class="timer" data-testid="countdown">Signs you out in {clockOf(left)}<br />if the screen is left alone</span>
@@ -76,6 +88,9 @@
     border-bottom: 3px solid var(--pop-ink);
   }
   .who {
+    display: flex;
+    align-items: center;
+    gap: 16px;
     font-size: 28px;
     font-weight: 600;
   }
