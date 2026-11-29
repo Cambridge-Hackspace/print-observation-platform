@@ -9,6 +9,7 @@ no one else's license.
 | File | Slicer | Printer | Presets |
 |---|---|---|---|
 | `prusaslicer-mk4s.gcode` | PrusaSlicer 2.9.4 (Ubuntu's `prusa-slicer` 2.9.4+dfsg-4) | Original Prusa MK4S HF0.4 nozzle | 0.20mm SPEED @MK4S HF0.4, Prusament PLA @MK4S HF0.4 |
+| `prusaslicer-mk4s.bgcode` | PrusaSlicer 2.9.4 (Ubuntu's `prusa-slicer` 2.9.4+dfsg-4) | Original Prusa MK4S HF0.4 nozzle, binary G-code as its profile has it (#206) | 0.20mm SPEED @MK4S HF0.4, Prusament PLA @MK4S HF0.4 |
 | `prusaslicer-no-presets.gcode` | PrusaSlicer 2.9.4 | none chosen | PrusaSlicer's defaults |
 | `superslicer-ender3v2.gcode` | SuperSlicer 2.5.59.13 | Creality Ender-3 V2 | 0.20mm NORMAL @CREALITY, Generic PLA @CREALITY |
 | `orcaslicer-ender3v2.gcode` | OrcaSlicer 2.5.0 | Creality Ender-3 V2 0.4 nozzle | 0.20mm Standard @Creality Ender3V2, CR-PETG @Ender-3 V2-all |

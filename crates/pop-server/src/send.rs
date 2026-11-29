@@ -81,7 +81,7 @@ fn refuse(code: StatusCode, error: impl Into<String>, checks: Option<CheckVerdic
 fn sent_as(filename: &str, format: PrintFormat, whole: bool, plate: u32, plates: usize) -> String {
     let name = filename.replace(['/', '\\'], "_");
     match format {
-        PrintFormat::Gcode => name,
+        PrintFormat::Gcode | PrintFormat::Bgcode => name,
         PrintFormat::Gcode3mf if whole => name,
         PrintFormat::Gcode3mf => {
             let stem = &name[..name.len() - ".gcode.3mf".len()];
@@ -195,6 +195,18 @@ pub async fn send(
         return refuse(StatusCode::NOT_FOUND, "that print has no such plate", None);
     };
 
+    // Binary G-code only to a printer that prints it (#206): no converting.
+    if print.format == PrintFormat::Bgcode && !sender.takes_bgcode() {
+        return refuse(
+            StatusCode::CONFLICT,
+            format!(
+                "The {} prints text G-code, and this is binary G-code (.bgcode). Slice it again with binary G-code off, or send it to a Prusa printer.",
+                printer.name
+            ),
+            None,
+        );
+    }
+
     // 2. The checks.
     let verdict = match crate::checks::for_print(&state, &me, &id, &printer.id, Some(plate)).await {
         Ok(Some(v)) => v,
@@ -254,7 +266,7 @@ pub async fn send(
     };
 
     // 4. Sent, and started.
-    let whole = sender.takes_3mf() || print.format == PrintFormat::Gcode;
+    let whole = sender.takes_3mf() || print.format != PrintFormat::Gcode3mf;
     let name = sent_as(
         &print.filename,
         print.format,

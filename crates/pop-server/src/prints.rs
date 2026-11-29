@@ -222,9 +222,11 @@ fn named(filename: &str) -> Result<(String, PrintFormat), StoreError> {
         (PrintFormat::Gcode3mf, ".gcode.3mf".len())
     } else if lower.ends_with(".gcode") {
         (PrintFormat::Gcode, ".gcode".len())
+    } else if lower.ends_with(".bgcode") {
+        (PrintFormat::Bgcode, ".bgcode".len())
     } else {
         return Err(StoreError::Refused(format!(
-            "POP keeps sliced prints, .gcode and .gcode.3mf files: {base:?} is neither"
+            "POP keeps sliced prints, .gcode, .bgcode and .gcode.3mf files: {base:?} is none of them"
         )));
     };
     // The ending is ASCII, so it is the last `ending` bytes.
@@ -264,6 +266,15 @@ fn read_print(
     let sha256 = hex::encode(hash.finalize());
     let plates = match format {
         PrintFormat::Gcode => vec![(plate(1, scanner.finish(), false), None)],
+        PrintFormat::Bgcode => {
+            let b = pop_gcode::read_bgcode(
+                std::io::BufReader::new(std::fs::File::open(file)?),
+                THUMBNAIL_BYTES,
+            )
+            .map_err(|e| StoreError::Refused(e.to_string()))?;
+            let has = b.thumbnail.is_some();
+            vec![(plate(1, b.metadata, has), b.thumbnail)]
+        }
         PrintFormat::Gcode3mf => {
             let limits = pop_gcode::Limits {
                 gcode_bytes: bytes.saturating_mul(INFLATION),
@@ -425,6 +436,7 @@ async fn record(
     let format = match print.format {
         PrintFormat::Gcode => "gcode",
         PrintFormat::Gcode3mf => "gcode.3mf",
+        PrintFormat::Bgcode => "bgcode",
     };
     let plates = serde_json::to_string(&print.plates).expect("plates serialize");
     let done = sqlx::query(
@@ -490,10 +502,10 @@ fn print_of(r: Row) -> Print {
         id,
         owner: PrintOwner { id: user_id, name },
         filename,
-        format: if format == "gcode.3mf" {
-            PrintFormat::Gcode3mf
-        } else {
-            PrintFormat::Gcode
+        format: match format.as_str() {
+            "gcode.3mf" => PrintFormat::Gcode3mf,
+            "bgcode" => PrintFormat::Bgcode,
+            _ => PrintFormat::Gcode,
         },
         bytes: bytes as u64,
         created_at,

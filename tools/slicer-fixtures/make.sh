@@ -58,12 +58,17 @@ python3 "$here/box.py" plate.stl
 plate=$work/plate.stl
 
 # PrusaSlicer 2.9.4: an Original Prusa MK4S, Prusament PLA. The MK4S's own
-# profile writes binary G-code, which POP does not read yet, so this one is
-# made as text, as any printer whose profile does not ask for binary is.
+# profile writes binary G-code; this one is made as text, as any printer
+# whose profile does not ask for binary is, and the next as the profile has
+# it (#206).
 python3 "$here/flatten_ini.py" /usr/share/PrusaSlicer/profiles/PrusaResearch.ini mk4s.ini \
 	"printer:Original Prusa MK4S HF0.4 nozzle" "print:0.20mm SPEED @MK4S HF0.4" "filament:Prusament PLA @MK4S HF0.4"
 sed -i 's/^binary_gcode = 1$/binary_gcode = 0/' mk4s.ini
 xvfb-run -a prusa-slicer --export-gcode --load mk4s.ini -o "$out/prusaslicer-mk4s.gcode" "$plate" >/dev/null
+python3 "$here/flatten_ini.py" /usr/share/PrusaSlicer/profiles/PrusaResearch.ini mk4s-binary.ini \
+	"printer:Original Prusa MK4S HF0.4 nozzle" "print:0.20mm SPEED @MK4S HF0.4" "filament:Prusament PLA @MK4S HF0.4"
+grep -q '^binary_gcode = 1$' mk4s-binary.ini
+xvfb-run -a prusa-slicer --export-gcode --load mk4s-binary.ini -o "$out/prusaslicer-mk4s.bgcode" "$plate" >/dev/null
 # PrusaSlicer with nothing chosen: no printer model, and a filament with no
 # density, so the file says it weighs 0 g.
 xvfb-run -a prusa-slicer --export-gcode -o "$out/prusaslicer-no-presets.gcode" "$plate" >/dev/null

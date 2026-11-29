@@ -742,6 +742,9 @@ pub enum PrintFormat {
     Gcode,
     #[serde(rename = "gcode.3mf")]
     Gcode3mf,
+    /// Binary G-code (#206).
+    #[serde(rename = "bgcode")]
+    Bgcode,
 }
 
 /// One plate of a print: plain G-code is one plate. What its slicer wrote,

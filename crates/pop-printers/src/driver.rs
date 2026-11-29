@@ -133,4 +133,9 @@ pub trait Sender: Send + Sync {
     fn takes_3mf(&self) -> bool {
         false
     }
+    /// Whether the printer prints binary G-code (`.bgcode`, #206), as a
+    /// Prusa printer does; Klipper and OctoPrint print text G-code only.
+    fn takes_bgcode(&self) -> bool {
+        false
+    }
 }

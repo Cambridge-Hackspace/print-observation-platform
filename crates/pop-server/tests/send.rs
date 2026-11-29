@@ -761,3 +761,44 @@ async fn a_print_sent_through_octoprint_is_named_as_its_owners_under_octoprints_
     })
     .await;
 }
+
+#[tokio::test]
+async fn binary_gcode_goes_only_to_a_printer_that_prints_it() {
+    // #206: a Klipper printer prints text G-code; a Prusa printer, through
+    // PrusaLink, prints .bgcode. POP converts nothing.
+    let pop = pop("MK4S", "").await;
+    let id = pop
+        .store(&pop.grace, "plate.bgcode", "prusaslicer-mk4s.bgcode")
+        .await;
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"],
+        "The Voron 2.4 prints text G-code, and this is binary G-code (.bgcode). Slice it again with binary G-code off, or send it to a Prusa printer."
+    );
+    assert!(pop.uploads().is_empty());
+    assert_eq!(pop.waiting(&pop.grace).await, ["plate.bgcode"]);
+
+    let link = pop_printers::fakes::prusalink::FakePrusaLink::start().await;
+    pop.fake.edit(&pop.voron, "connection", "prusalink");
+    pop.fake.edit(&pop.voron, "address", &link.url());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while link.asked().is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the runner never moved to PrusaLink"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    pop.until("idle on PrusaLink", |p| {
+        p.state.status == PrinterStatus::Idle
+    })
+    .await;
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(
+        link.files()["usb/plate.bgcode"],
+        fixture("prusaslicer-mk4s.bgcode"),
+        "sent whole, as it was uploaded"
+    );
+}

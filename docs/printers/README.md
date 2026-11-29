@@ -40,6 +40,9 @@ never staged on it early. In order:
    ten minutes.
 4. The printer is sent the file and starts it. A `.gcode.3mf` goes whole to
    a printer that takes one (Bambu), and as its plate's G-code to any other.
+   Binary G-code (`.bgcode`, as PrusaSlicer writes for Prusa's newer
+   printers) goes only to a printer that prints it, through PrusaLink: POP
+   converts nothing, and says to slice it again for any other.
    If the printer refuses, what was uploaded is taken off it again.
 5. Sent, it is recorded (who, what, which printer, when) and leaves the
    waiting list; the tower names whose print the printer is on. Not sent,
