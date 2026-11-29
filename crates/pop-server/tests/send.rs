@@ -646,3 +646,85 @@ async fn a_printer_held_for_someones_turn_is_theirs_to_send_to() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[tokio::test]
+async fn a_member_sees_their_own_prints_running_and_no_one_elses() {
+    let pop = pop("MK4S", "").await;
+    let mine = |who: &'static str| {
+        let pop = &pop;
+        async move {
+            let who = if who == "grace" {
+                &pop.grace
+            } else {
+                &pop.alan
+            };
+            let (code, body) = pop
+                .request(Method::GET, "/api/me/printing", who, REMOTE, None)
+                .await;
+            assert_eq!(code, StatusCode::OK, "{body}");
+            body.as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["name"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        }
+    };
+    assert!(mine("grace").await.is_empty());
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    assert_eq!(pop.send(&id, &pop.grace, false).await.0, StatusCode::OK);
+    pop.until("printing", |p| p.state.status == PrinterStatus::Printing)
+        .await;
+    assert_eq!(
+        mine("grace").await,
+        ["Voron 2.4"],
+        "from anywhere: it is hers"
+    );
+    assert!(mine("alan").await.is_empty());
+    // Done, it is still hers until the printer moves on.
+    pop.printer
+        .set(json!({"print_stats": {"state": "complete"}}));
+    pop.until("done", |p| p.state.status == PrinterStatus::Done)
+        .await;
+    assert_eq!(mine("grace").await, ["Voron 2.4"]);
+    // A print started at the printer is not.
+    pop.printer
+        .set(json!({"print_stats": {"state": "printing", "filename": "at_the_printer.gcode"}}));
+    pop.until("printing another", |p| {
+        p.state
+            .job
+            .as_ref()
+            .is_some_and(|j| j.name == "at_the_printer.gcode")
+    })
+    .await;
+    assert!(mine("grace").await.is_empty());
+    // Nor is the next member's, though its file has the same name: the last
+    // print sent is whose it is.
+    pop.printer
+        .set(json!({"print_stats": {"state": "standby", "filename": ""}}));
+    pop.until("idle", |p| p.state.status == PrinterStatus::Idle)
+        .await;
+    pop.state
+        .beds
+        .clear(
+            &pop.voron,
+            "Voron 2.4",
+            &Actor {
+                id: None,
+                name: Some("Sam".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let his = pop
+        .store(&pop.alan, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    assert_eq!(pop.send(&his, &pop.alan, false).await.0, StatusCode::OK);
+    pop.until("printing his", |p| {
+        p.state.status == PrinterStatus::Printing
+    })
+    .await;
+    assert_eq!(mine("alan").await, ["Voron 2.4"]);
+    assert!(mine("grace").await.is_empty(), "same name, his print");
+}

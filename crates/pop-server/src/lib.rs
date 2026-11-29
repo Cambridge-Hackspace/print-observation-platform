@@ -649,6 +649,15 @@ pub fn routes() -> Vec<Route> {
             reach: Reach::Anywhere,
             handler: get(auth::me),
         },
+        // The signed-in member's prints running now (#51).
+        Route {
+            method: Method::GET,
+            path: "/api/me/printing",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(send::mine),
+        },
         // ---- managing accounts (#11) ----
         Route {
             method: Method::GET,

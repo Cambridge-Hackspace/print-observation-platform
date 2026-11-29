@@ -91,6 +91,17 @@ test('a finished print stays on the bed until someone clears it at the kiosk', a
   });
   expect(signedIn.status()).toBe(200);
   await page.goto('/kiosk');
+  // Signed in, the kiosk opens on the member's own screen (#50).
+  const home = page.getByTestId('member-home');
+  await expect(home).toContainText('Nothing printing for you right now');
+  let a11y = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
+  expect(a11y.violations, JSON.stringify(a11y.violations, null, 1)).toEqual([]);
+  await page.getByRole('button', { name: /Every printer/ }).click();
+  await live(page);
+  // And back to it from every printer.
+  await page.getByRole('button', { name: 'Back to your prints' }).click();
+  await expect(home).toBeVisible();
+  await page.getByRole('button', { name: /Every printer/ }).click();
   await live(page);
   const voron = card(page, 'Voron 2.4');
   await set('Voron 2.4', { print_stats: { state: 'printing', filename: 'bed_test.gcode' }, display_status: { progress: 0.5 } });
@@ -102,8 +113,8 @@ test('a finished print stays on the bed until someone clears it at the kiosk', a
   await page.getByRole('button', { name: "Clear Voron 2.4's bed" }).click();
   const bed = page.getByTestId('bed');
   await expect(bed).toContainText('bed_test is still on the bed.');
-  const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
-  expect(results.violations, JSON.stringify(results.violations, null, 1)).toEqual([]);
+  a11y = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
+  expect(a11y.violations, JSON.stringify(a11y.violations, null, 1)).toEqual([]);
   await page.getByRole('button', { name: 'I’ve cleared the bed' }).click();
   await expect(bed.getByRole('status')).toContainText('The Voron 2.4 is free for the next print.');
   await bed.getByRole('button', { name: 'Back to the printers' }).last().click();

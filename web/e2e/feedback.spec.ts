@@ -23,7 +23,8 @@ test('an admin files feedback from the kiosk with touch alone', async ({ page, r
   });
   expect(signedIn.status()).toBe(200);
   await page.goto('/kiosk');
-  await expect(page.getByTestId('tower')).toBeVisible();
+  // Signed in, the kiosk opens on the member's own screen (#50).
+  await expect(page.getByTestId('member-home')).toBeVisible();
 
   await page.getByTestId('feedback-open').tap();
   await expect(page.getByTestId('feedback-annotate')).toBeVisible();

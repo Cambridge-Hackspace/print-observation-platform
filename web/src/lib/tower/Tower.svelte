@@ -14,6 +14,7 @@
   import { startCheckins } from './checkin';
   import KioskSignIn from './KioskSignIn.svelte';
   import KioskSession from './KioskSession.svelte';
+  import MemberHome from './MemberHome.svelte';
   import CardTap from './CardTap.svelte';
   import { watchTaps } from './taps';
   import type { TapView } from '../generated/TapView';
@@ -30,6 +31,8 @@
   /** Who is signed in here (#12), and whether the sign-in screen is up. */
   let session: SessionInfo | null = $state(null);
   let signingIn = $state(false);
+  /** Signed in, on the member's own screen (#50) rather than every printer. */
+  let home = $state(false);
   /** A card tap at this kiosk's reader (#19), while it is being shown. */
   let tap: TapView | null = $state(null);
   /** Bumped at each tap, so a new one replaces what is up rather than adding to it. */
@@ -38,7 +41,10 @@
   // A reload keeps a session that is still going.
   onMount(async () => {
     const a = await call<SessionInfo>('GET', '/api/session');
-    if (a.ok) session = a.data;
+    if (a.ok) {
+      session = a.data;
+      home = true;
+    }
   });
 
   const stop = follow('/api/events', {
@@ -66,11 +72,21 @@
     onsignedin={(s) => {
       session = s;
       signingIn = false;
+      // Signed in from a printer's screen, back to it; otherwise home.
+      home = bed === null;
     }}
     oncancel={() => (signingIn = false)}
   />
 {:else if watching !== null}
   <KioskCamera printer={screen.printers.find((p) => p.id === watching)} onback={() => (watching = null)} />
+{:else if session !== null && home && bed === null && open === null}
+  <MemberHome
+    printers={screen.printers}
+    {now}
+    onprinters={() => (home = false)}
+    oncamera={(id) => (watching = id)}
+    onbed={(id) => (bed = id)}
+  />
 {:else if bed !== null}
   <BedView
     printer={screen.printers.find((p) => p.id === bed)}
@@ -96,6 +112,7 @@
         session = s;
         signingIn = false;
         tap = null;
+        home = true;
       }}
       ondone={() => (tap = null)}
     />
@@ -103,7 +120,17 @@
 {/if}
 
 {#if session !== null && !signingIn}
-  <KioskSession {session} onsignedout={() => (session = null)} />
+  <KioskSession
+    {session}
+    onsignedout={() => {
+      session = null;
+      home = false;
+    }}
+    onhome={home && bed === null && watching === null && open === null ? undefined : () => {
+      bed = open = watching = null;
+      home = true;
+    }}
+  />
 {:else if !signingIn}
   <div class="signin"><Button size="md" onclick={() => (signingIn = true)}>Sign in</Button></div>
 {/if}

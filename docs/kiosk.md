@@ -121,3 +121,13 @@ leave the line, or their time runs out; then the next in line has theirs.
 
 The tower shows whose turn it is and how many wait, named as a print's
 owner is: a screen that may not see names sees "Someone's turn".
+
+## Signed in
+
+A member who taps in (or signs in) lands on their own screen (#50, #51):
+their prints running now, each with its progress, time left, its camera and
+"Something's wrong", which tells the group chat; a print of theirs that is
+done goes to its bed, to clear it. "Every printer" shows the tower's list,
+and "Back" in the bar returns to their screen. The bar says who, counts down
+to signing out, and tags out.
+

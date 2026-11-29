@@ -424,6 +424,42 @@ pub fn with_owner(
     state
 }
 
+/// The printers on the tower that are on a print `user` sent (#51):
+/// printing it, paused, stopped for a hand, or done with it on the bed.
+pub async fn printing_for(
+    state: &AppState,
+    user: i64,
+) -> Result<Vec<crate::api::TowerPrinter>, sqlx::Error> {
+    // The last print each printer was sent, if it was theirs.
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT s.printer, s.sent_as FROM sends s \
+         WHERE s.id = (SELECT MAX(id) FROM sends WHERE printer = s.printer) AND s.user_id = ?",
+    )
+    .bind(user)
+    .fetch_all(&state.db)
+    .await?;
+    let printers = state.tower.borrow().clone();
+    Ok(printers
+        .into_iter()
+        .filter(|p| {
+            rows.iter().any(|(id, name)| {
+                *id == p.id
+                    && p.state.job.as_ref().is_some_and(|j| j.name == *name)
+                    && !matches!(p.state.status, PrinterStatus::Idle | PrinterStatus::Offline)
+            })
+        })
+        .collect())
+}
+
+/// `GET /api/me/printing` (#51): the signed-in member's prints running now,
+/// as the tower shows each printer.
+pub async fn mine(State(state): State<AppState>, Extension(me): Extension<User>) -> Response {
+    match printing_for(&state, me.id).await {
+        Ok(p) => Json(p).into_response(),
+        Err(e) => refuse(StatusCode::SERVICE_UNAVAILABLE, e.to_string(), None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
