@@ -50,6 +50,9 @@ use crate::{
 
 /// Under the files directory.
 pub const PRINTS_DIR: &str = "prints";
+/// How long a print being sent (#45) is held for its send: one held longer
+/// was left by a POP stopped mid-send, and is free again.
+pub const SENDING_FOR: i64 = 600;
 /// Where uploads arrive, under the data directory.
 pub const UPLOADS_DIR: &str = "uploads";
 /// The header the browser names its upload in (#41), percent-encoded as
@@ -315,7 +318,7 @@ fn plate(index: u32, m: pop_gcode::Metadata, has_thumbnail: bool) -> PrintPlate 
     }
 }
 
-fn file_of(files_dir: &Path, id: &str) -> PathBuf {
+pub(crate) fn file_of(files_dir: &Path, id: &str) -> PathBuf {
     files_dir.join(PRINTS_DIR).join(id)
 }
 
@@ -326,7 +329,7 @@ fn thumbnail_of(files_dir: &Path, id: &str, plate: u32) -> PathBuf {
 }
 
 /// Delete a print's files: its own, and every plate's picture.
-async fn remove_files(files_dir: &Path, id: &str, plates: &[PrintPlate]) {
+pub(crate) async fn remove_files(files_dir: &Path, id: &str, plates: &[PrintPlate]) {
     let _ = tokio::fs::remove_file(file_of(files_dir, id)).await;
     for p in plates.iter().filter(|p| p.has_thumbnail) {
         let _ = tokio::fs::remove_file(thumbnail_of(files_dir, id, p.index)).await;
@@ -672,10 +675,17 @@ pub async fn delete(
         let Some(print) = row.map(print_of) else {
             return Ok(None);
         };
-        sqlx::query("DELETE FROM prints WHERE id = ?")
-            .bind(&id)
-            .execute(&mut *tx)
-            .await?;
+        let gone = sqlx::query(
+            "DELETE FROM prints WHERE id = ? AND (sending_at IS NULL OR sending_at < ?)",
+        )
+        .bind(&id)
+        .bind(now() - SENDING_FOR)
+        .execute(&mut *tx)
+        .await?;
+        if gone.rows_affected() == 0 {
+            // It is being sent (#45): its file is on its way to a printer.
+            return Ok(Some(Err(())));
+        }
         if print.expired_at.is_none() {
             let whose = if print.owner.id == me.id {
                 "their".to_owned()
@@ -695,11 +705,15 @@ pub async fn delete(
             .await?;
         }
         tx.commit().await?;
-        Ok::<_, sqlx::Error>(Some(print))
+        Ok::<_, sqlx::Error>(Some(Ok(print)))
     }
     .await;
     match done {
-        Ok(Some(print)) => {
+        Ok(Some(Err(()))) => error(
+            StatusCode::CONFLICT,
+            "that print is being sent to a printer right now",
+        ),
+        Ok(Some(Ok(print))) => {
             // After the commit: a file left behind by a failure here wastes
             // space; a row left pointing at no file would be a print that
             // cannot be sent.
@@ -725,14 +739,17 @@ pub async fn expire(db: &SqlitePool, files_dir: &Path, at: i64) -> Result<usize,
     let mut n = 0;
     for print in due.into_iter().map(print_of) {
         let mut tx = db.begin().await?;
-        let marked =
-            sqlx::query("UPDATE prints SET expired_at = ? WHERE id = ? AND expired_at IS NULL")
-                .bind(at)
-                .bind(&print.id)
-                .execute(&mut *tx)
-                .await?;
+        let marked = sqlx::query(
+            "UPDATE prints SET expired_at = ? WHERE id = ? AND expired_at IS NULL \
+                 AND (sending_at IS NULL OR sending_at < ?)",
+        )
+        .bind(at)
+        .bind(&print.id)
+        .bind(at - SENDING_FOR)
+        .execute(&mut *tx)
+        .await?;
         if marked.rows_affected() == 0 {
-            // Deleted or expired meanwhile.
+            // Deleted, expired or being sent (#45) meanwhile.
             continue;
         }
         audit::record(

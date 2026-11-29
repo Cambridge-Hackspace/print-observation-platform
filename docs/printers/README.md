@@ -25,3 +25,25 @@ The tower and the phone app show a printer with a print on its bed as done,
 "still on the bed", even once the printer itself says idle; and one whose bed
 was cleared as free, even while the printer still says done. What is on each
 bed outlives a restart of POP.
+
+## Sending a print
+
+A print is sent to a printer only when a member sends it at the kiosk (#45),
+never staged on it early. In order:
+
+1. The print is the member's own and waiting; the printer is on the tower,
+   free (idle, or done with its bed cleared), and POP can send it prints.
+2. The checks (docs/checks.md). One that blocks stops it. One that warns
+   stops it until the member says to carry on, which is recorded.
+3. The print is held for its send, so it goes once, and is not deleted or
+   expired meanwhile. One held by a POP stopped mid-send is free again after
+   ten minutes.
+4. The printer is sent the file and starts it. A `.gcode.3mf` goes whole to
+   a printer that takes one (Bambu), and as its plate's G-code to any other.
+   If the printer refuses, what was uploaded is taken off it again.
+5. Sent, it is recorded (who, what, which printer, when) and leaves the
+   waiting list; the tower names whose print the printer is on. Not sent,
+   the print is still waiting, and the printer is as it was.
+
+Klipper printers (Moonraker) are sent prints now; OctoPrint, PrusaLink and
+Bambu printers follow (#29, #30, #32).

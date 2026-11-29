@@ -19,7 +19,7 @@ pub mod threemf;
 mod zip;
 
 pub use read::{MAX_LINE, Scanner};
-pub use threemf::{Limits, Plate, read_3mf};
+pub use threemf::{Limits, Plate, extract_plate, read_3mf};
 
 /// What a slicer wrote about a print.
 #[derive(Debug, Clone, Default, PartialEq)]

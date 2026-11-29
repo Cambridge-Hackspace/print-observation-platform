@@ -153,6 +153,33 @@ pub fn read_3mf<R: Read + Seek>(r: R, limits: &Limits) -> Result<Vec<Plate>, Err
     Ok(out)
 }
 
+/// Stream plate `index`'s G-code out of a `.gcode.3mf` into `sink`, for a
+/// printer that takes G-code and not the archive (#45). Refused past
+/// `limit` bytes decompressed, as [`read_3mf`] refuses an archive.
+pub fn extract_plate<R: Read + Seek>(
+    r: R,
+    index: u32,
+    limit: u64,
+    sink: impl FnMut(&[u8]),
+) -> Result<(), Error> {
+    let mut archive = Archive::open(r)?;
+    let mut found = archive
+        .entries
+        .iter()
+        .filter(|e| plate_number(&e.name, ".gcode") == Some(index))
+        .cloned();
+    let Some(entry) = found.next() else {
+        return Err(Error::NoGcode);
+    };
+    if found.next().is_some() {
+        return Err(Error::Corrupt("two entries for one plate"));
+    }
+    if entry.size > limit {
+        return Err(Error::TooLarge("the G-code"));
+    }
+    archive.read(&entry, limit, sink)
+}
+
 /// `n` for `Metadata/plate_<n><ext>`, where `n` is a plate's number from 1.
 fn plate_number(name: &str, ext: &str) -> Option<u32> {
     let n = name.strip_prefix("Metadata/plate_")?.strip_suffix(ext)?;

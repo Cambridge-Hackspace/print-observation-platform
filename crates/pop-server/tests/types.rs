@@ -85,6 +85,9 @@ fn export(dir: &Path) {
     CheckSettings::export_all_to(dir).unwrap();
     CheckVerdict::export_all_to(dir).unwrap();
     NewCheckMode::export_all_to(dir).unwrap();
+    pop_server::send::SendPrint::export_all_to(dir).unwrap();
+    pop_server::send::SendRefused::export_all_to(dir).unwrap();
+    pop_server::send::Sent::export_all_to(dir).unwrap();
     ApiKey::export_all_to(dir).unwrap();
     NewApiKey::export_all_to(dir).unwrap();
     CreatedApiKey::export_all_to(dir).unwrap();

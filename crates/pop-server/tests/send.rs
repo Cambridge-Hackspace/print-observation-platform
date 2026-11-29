@@ -1,0 +1,611 @@
+//! Sending a print to a printer (#45): at the kiosk, the checks, the file to
+//! the printer and started, and who sent what, where and when, against a
+//! fake BAM! and a fake Moonraker run by POP's own runner. Nothing is left
+//! half-done: a print not sent is still waiting, and the printer has no file
+//! POP did not start.
+
+use std::{
+    net::SocketAddr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use ::tower::ServiceExt as _;
+use axum::{
+    Router,
+    body::Body,
+    extract::ConnectInfo,
+    http::{Method, Request, StatusCode, header},
+};
+use http_body_util::BodyExt;
+use pop_integrations::{
+    bam::Bam,
+    fakes::bam::{FakeBam, TOKEN},
+    printers::FieldMap,
+    sync,
+};
+use pop_printers::{
+    Job, PrinterState, PrinterStatus, fakes::moonraker::FakeMoonraker, fleet::Backoff,
+};
+use pop_server::{
+    AppState,
+    api::{Role, TowerPrinter, TowerState, User},
+    assets::Embedded,
+    audit::Actor,
+    backup, config, db,
+    pins::DbPins,
+    prints, router, run,
+    secrets::Secrets,
+    tower,
+    users::{self, NewAccount},
+};
+use serde_json::{Value, json};
+use sqlx::SqlitePool;
+use tokio::sync::watch;
+
+const RECORDING: &str =
+    include_str!("../../pop-integrations/tests/recordings/v0.20.0/recordings.json");
+/// Inside the space: a configured network with a kiosk checked in from it.
+const LOCAL: &str = "192.168.1.40:5000";
+const REMOTE: &str = "203.0.113.9:5000";
+
+fn fixture(name: &str) -> Vec<u8> {
+    let path = format!(
+        "{}/../pop-gcode/tests/fixtures/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+struct Account {
+    user: User,
+    cookie: String,
+}
+
+struct Pop {
+    dir: tempfile::TempDir,
+    db: SqlitePool,
+    state: AppState,
+    app: Router,
+    fake: FakeBam,
+    printer: FakeMoonraker,
+    tower: watch::Receiver<Vec<TowerPrinter>>,
+    voron: String,
+    grace: Account,
+    alan: Account,
+    ada: Account,
+}
+
+/// POP with the Voron on the tower, pointed at a fake Moonraker; its model
+/// and training as `model` and `training` say (BAM!'s recording has
+/// "Voron 2.4 R2" and "advanced").
+async fn pop(model: &str, training: &str) -> Pop {
+    let dir = tempfile::tempdir().unwrap();
+    let db = db::open(&dir.path().join("pop.db")).await.unwrap();
+    let fake = FakeBam::start(RECORDING).await;
+    let printer = FakeMoonraker::start().await;
+    let voron = fake.id("voron").to_owned();
+    fake.edit_without_event(&voron, "address", &printer.url());
+    fake.edit_without_event(&voron, "model", model);
+    fake.edit_without_event(&voron, "training", training);
+    tower::decide(
+        &db,
+        &voron,
+        "Voron 2.4",
+        TowerState::Added,
+        &Actor::command_line(),
+        "a test".into(),
+    )
+    .await
+    .unwrap();
+    let (view, _) = sync::spawn(
+        Bam::new(fake.url(), TOKEN).unwrap(),
+        fake.id("printers").to_owned(),
+        sync::Options {
+            first_retry: Duration::from_millis(50),
+            ..sync::Options::default()
+        },
+    );
+    let account = |role, username: &'static str| {
+        let db = db.clone();
+        async move {
+            let u = users::create(
+                &db,
+                NewAccount {
+                    username,
+                    name: username,
+                    role,
+                    password: "a long enough password",
+                },
+                &Actor::command_line(),
+            )
+            .await
+            .unwrap();
+            let t = users::start_session(&db, &u, false).await.unwrap();
+            Account {
+                user: User {
+                    id: u.id,
+                    username: username.into(),
+                    name: username.into(),
+                    role,
+                },
+                cookie: format!("pop_session={t}"),
+            }
+        }
+    };
+    let grace = account(Role::Member, "grace").await;
+    let alan = account(Role::Member, "alan").await;
+    let ada = account(Role::Admin, "ada").await;
+    let state = AppState::new(db.clone(), Arc::new(Embedded))
+        .with_access(config::Access {
+            local_networks: vec!["192.168.1.0/24".parse().unwrap()],
+            trusted_proxies: vec![],
+        })
+        .with_files_dir(dir.path().join(backup::FILES_DIR))
+        .with_prints(config::Prints::default())
+        .with_bam_sync(view.clone());
+    state.kiosks.saw_at(
+        1,
+        "192.168.1.10".parse().unwrap(),
+        Instant::now() - Duration::from_secs(5),
+    );
+    let (tower_rx, _) = run::spawn(run::Runner {
+        db: db.clone(),
+        beds: state.beds.clone(),
+        senders: state.senders.clone(),
+        sent: state.sent.clone(),
+        secrets: Secrets::none(),
+        fields: FieldMap::default(),
+        view,
+        events: state.events.clone(),
+        decided: state.decided.clone(),
+        pins: Arc::new(DbPins::load(db.clone()).await.unwrap()),
+        backoff: Backoff {
+            first: Duration::from_millis(50),
+            max: Duration::from_millis(200),
+            healthy_after: Duration::from_secs(60),
+        },
+        cameras: None,
+    });
+    let state = state.with_tower(tower_rx.clone());
+    let pop = Pop {
+        app: router(state.clone()),
+        state,
+        dir,
+        db,
+        fake,
+        printer,
+        tower: tower_rx,
+        voron,
+        grace,
+        alan,
+        ada,
+    };
+    pop.until("the Voron idle", |v| v.state.status == PrinterStatus::Idle)
+        .await;
+    pop
+}
+
+impl Pop {
+    async fn until(&self, what: &str, ok: impl Fn(&TowerPrinter) -> bool) -> TowerPrinter {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(p) = self.tower.borrow().iter().find(|p| p.id == self.voron)
+                && ok(p)
+            {
+                return p.clone();
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "never {what}: {:#?}",
+                *self.tower.borrow()
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    async fn store(&self, who: &Account, name: &str, fixture_name: &str) -> String {
+        let up = self.dir.path().join("uploads");
+        std::fs::create_dir_all(&up).unwrap();
+        let file = up.join(format!("{name}.part"));
+        std::fs::write(&file, fixture(fixture_name)).unwrap();
+        prints::store(
+            &self.db,
+            &self.dir.path().join(backup::FILES_DIR),
+            &config::Prints::default(),
+            &who.user,
+            name,
+            &file,
+        )
+        .await
+        .unwrap()
+        .id
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        uri: &str,
+        who: &Account,
+        from: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::COOKIE, &who.cookie);
+        let mut req = match body {
+            Some(b) => req
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(b.to_string())),
+            None => req.body(Body::empty()),
+        }
+        .unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo(from.parse::<SocketAddr>().unwrap()));
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let code = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    async fn send(&self, print: &str, who: &Account, carry_on: bool) -> (StatusCode, Value) {
+        self.request(
+            Method::POST,
+            &format!("/api/prints/{print}/send"),
+            who,
+            LOCAL,
+            Some(json!({"printer": self.voron, "carry_on": carry_on})),
+        )
+        .await
+    }
+
+    async fn waiting(&self, who: &Account) -> Vec<String> {
+        let (_, body) = self
+            .request(Method::GET, "/api/prints", who, LOCAL, None)
+            .await;
+        body.as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["filename"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    async fn sends(&self) -> Vec<(String, String, String, bool)> {
+        sqlx::query_as(
+            "SELECT owner_name, printer_name, sent_as, past_warnings FROM sends ORDER BY id",
+        )
+        .fetch_all(&self.db)
+        .await
+        .unwrap()
+    }
+
+    async fn audit(&self, kind: &str) -> Vec<String> {
+        sqlx::query_scalar("SELECT summary FROM audit WHERE kind = ? ORDER BY id")
+            .bind(kind)
+            .fetch_all(&self.db)
+            .await
+            .unwrap()
+    }
+
+    fn uploads(&self) -> Vec<String> {
+        self.printer
+            .asked()
+            .into_iter()
+            .filter(|a| a.contains("upload"))
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_member_at_the_kiosk_sends_a_print_and_it_runs_named_as_theirs() {
+    let pop = pop("MK4S", "").await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    // Nothing reaches the printer before the print is sent.
+    assert!(pop.uploads().is_empty());
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["sent_as"], "plate.gcode");
+    assert_eq!(body["printer_name"], "Voron 2.4");
+    assert_eq!(
+        pop.printer.files()["plate.gcode"],
+        fixture("prusaslicer-mk4s.gcode")
+    );
+    // Running, and the tower says whose: the printer itself cannot.
+    let p = pop
+        .until("printing grace's", |p| {
+            p.state.status == PrinterStatus::Printing
+                && p.state.job.as_ref().and_then(|j| j.owner.as_deref()) == Some("grace")
+        })
+        .await;
+    assert_eq!(p.state.job.unwrap().name, "plate.gcode");
+    // Off the waiting list, files and all; recorded and audited.
+    assert!(pop.waiting(&pop.grace).await.is_empty());
+    let kept = std::fs::read_dir(
+        pop.dir
+            .path()
+            .join(backup::FILES_DIR)
+            .join(prints::PRINTS_DIR),
+    )
+    .map(|d| d.count())
+    .unwrap_or(0);
+    assert_eq!(kept, 0, "the print's file is gone");
+    assert_eq!(
+        pop.sends().await,
+        [(
+            "grace".into(),
+            "Voron 2.4".into(),
+            "plate.gcode".into(),
+            false
+        )]
+    );
+    assert_eq!(
+        pop.audit("print_sent").await,
+        ["grace sent \"plate.gcode\" to the Voron 2.4"]
+    );
+    assert!(pop.audit("checks_overridden").await.is_empty());
+    // And the bed has grace's print on it (#36).
+    let p = pop.until("on the bed", |p| p.on_bed.is_some()).await;
+    assert_eq!(
+        p.on_bed.unwrap().job.unwrap().owner.as_deref(),
+        Some("grace")
+    );
+    // A print started at the printer itself is nobody's POP knows.
+    pop.printer
+        .set(json!({"print_stats": {"state": "printing", "filename": "at_the_printer.gcode"}}));
+    let p = pop
+        .until("printing the other", |p| {
+            p.state.job.as_ref().map(|j| j.name.as_str()) == Some("at_the_printer.gcode")
+        })
+        .await;
+    assert_eq!(p.state.job.unwrap().owner, None);
+}
+
+#[tokio::test]
+async fn a_warning_stops_it_until_the_member_carries_on_which_is_audited() {
+    // BAM!'s Voron is a "Voron 2.4 R2"; the file was sliced for an MK4S.
+    let pop = pop("Voron 2.4 R2", "").await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["checks"]["warned"], true);
+    assert_eq!(body["checks"]["blocked"], false);
+    assert!(pop.uploads().is_empty(), "nothing sent before carrying on");
+    assert_eq!(pop.waiting(&pop.grace).await, ["plate.gcode"]);
+
+    let (code, body) = pop.send(&id, &pop.grace, true).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert!(pop.sends().await[0].3, "sent past a warning");
+    assert_eq!(
+        pop.audit("checks_overridden").await,
+        [
+            "grace sent \"plate.gcode\" to Voron 2.4 past a warning: Printer model: it was sliced for the MK4S, and this printer is the Voron 2.4 R2. Slice it again for this one."
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_block_stops_it_whatever_the_member_says() {
+    let pop = pop("MK4S", "advanced").await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    for carry_on in [false, true] {
+        let (code, body) = pop.send(&id, &pop.grace, carry_on).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["checks"]["blocked"], true);
+        assert_eq!(
+            body["error"],
+            "Training: This printer needs advanced training. Ask an admin once you have it."
+        );
+    }
+    assert!(pop.uploads().is_empty());
+    assert!(pop.sends().await.is_empty());
+    assert_eq!(pop.waiting(&pop.grace).await, ["plate.gcode"]);
+}
+
+#[tokio::test]
+async fn a_printer_that_refuses_leaves_the_print_waiting_and_nothing_on_the_printer() {
+    let pop = pop("MK4S", "").await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    pop.printer.refuse_starts(Some("Klippy Disconnected"));
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"],
+        "The printer wouldn't start it: Klippy Disconnected"
+    );
+    assert!(pop.printer.files().is_empty(), "taken back off the printer");
+    assert_eq!(pop.waiting(&pop.grace).await, ["plate.gcode"]);
+    assert!(pop.sends().await.is_empty());
+    assert!(pop.audit("print_sent").await.is_empty());
+    // Let go, so it can be sent once the printer will take it.
+    pop.printer.refuse_starts(None);
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn only_its_owner_at_the_kiosk_sends_it_to_a_free_printer_on_the_tower() {
+    let pop = pop("MK4S", "").await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    // From outside the space: the kiosk's to do.
+    let (code, _) = pop
+        .request(
+            Method::POST,
+            &format!("/api/prints/{id}/send"),
+            &pop.grace,
+            REMOTE,
+            Some(json!({"printer": pop.voron})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+    // Someone else's, even to an admin, who sees it: it is theirs to send.
+    let (code, _) = pop.send(&id, &pop.alan, false).await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+    let (code, _) = pop.send(&id, &pop.ada, false).await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+    // A printer not on the tower.
+    let (code, body) = pop
+        .request(
+            Method::POST,
+            &format!("/api/prints/{id}/send"),
+            &pop.grace,
+            LOCAL,
+            Some(json!({"printer": pop.fake.id("mk4")})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "{body}");
+    // A busy printer.
+    pop.printer
+        .set(json!({"print_stats": {"state": "printing", "filename": "someone_elses.gcode"}}));
+    pop.until("printing", |p| p.state.status == PrinterStatus::Printing)
+        .await;
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"],
+        "The Voron 2.4 is printing, so it can't take a print now."
+    );
+    assert!(pop.uploads().is_empty());
+    assert_eq!(pop.waiting(&pop.grace).await, ["plate.gcode"]);
+}
+
+#[tokio::test]
+async fn a_print_on_the_bed_blocks_until_it_is_cleared() {
+    let pop = pop("MK4S", "").await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let done = PrinterState {
+        status: PrinterStatus::Done,
+        job: Some(Job {
+            name: "gear_housing.gcode".into(),
+            owner: Some("Sam Lee".into()),
+        }),
+        ..PrinterState::offline()
+    };
+    pop.state.beds.observe(&pop.voron, &done).await.unwrap();
+    let (code, body) = pop.send(&id, &pop.grace, true).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Bed: Sam's gear_housing is still on the bed.")
+    );
+    pop.state
+        .beds
+        .clear(
+            &pop.voron,
+            "Voron 2.4",
+            &Actor {
+                id: None,
+                name: Some("Sam".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_sliced_3mf_sends_its_plates_gcode_to_a_klipper_printer() {
+    let pop = pop("Ender-3 V2", "").await;
+    let id = pop
+        .store(
+            &pop.grace,
+            "bracket.gcode.3mf",
+            "orcaslicer-ender3v2.gcode.3mf",
+        )
+        .await;
+    let (code, body) = pop.send(&id, &pop.grace, true).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["sent_as"], "bracket.gcode");
+    let sent = pop.printer.files().remove("bracket.gcode").unwrap();
+    assert!(!sent.starts_with(b"PK"), "G-code, not the archive");
+    assert_eq!(
+        pop_gcode::read(&sent).printer_model.as_deref(),
+        Some("Creality Ender-3 V2")
+    );
+    // The G-code taken out is not left behind.
+    let left: Vec<_> = std::fs::read_dir(pop.dir.path().join(prints::UPLOADS_DIR))
+        .map(|d| d.map(|e| e.unwrap().file_name()).collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[tokio::test]
+async fn a_print_is_sent_once_and_kept_while_it_goes() {
+    let pop = pop("MK4S", "").await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    // Held for its send: not sent again, deleted, or expired meanwhile.
+    sqlx::query("UPDATE prints SET sending_at = strftime('%s','now') WHERE id = ?")
+        .bind(&id)
+        .execute(&pop.db)
+        .await
+        .unwrap();
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "That print is being sent already.");
+    let (code, body) = pop
+        .request(
+            Method::DELETE,
+            &format!("/api/prints/{id}"),
+            &pop.grace,
+            LOCAL,
+            None,
+        )
+        .await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    // Overdue, it still is not expired while it goes.
+    sqlx::query("UPDATE prints SET expires_at = 1 WHERE id = ?")
+        .bind(&id)
+        .execute(&pop.db)
+        .await
+        .unwrap();
+    let now = pop_server::users::now();
+    assert_eq!(
+        prints::expire(&pop.db, &pop.dir.path().join(backup::FILES_DIR), now)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(pop.waiting(&pop.grace).await, ["plate.gcode"]);
+    assert!(pop.uploads().is_empty());
+    // One held by a POP stopped mid-send is free after ten minutes.
+    sqlx::query("UPDATE prints SET sending_at = sending_at - 601 WHERE id = ?")
+        .bind(&id)
+        .execute(&pop.db)
+        .await
+        .unwrap();
+    let (code, body) = pop.send(&id, &pop.grace, false).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn two_sends_at_once_send_it_once() {
+    let pop = pop("MK4S", "").await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let (a, b) = tokio::join!(
+        pop.send(&id, &pop.grace, false),
+        pop.send(&id, &pop.grace, false)
+    );
+    let ok = [&a, &b].iter().filter(|r| r.0 == StatusCode::OK).count();
+    assert_eq!(ok, 1, "{a:?} {b:?}");
+    assert_eq!(pop.uploads().len(), 1, "{:?}", pop.printer.asked());
+    assert_eq!(pop.sends().await.len(), 1);
+}
