@@ -312,14 +312,18 @@ pub async fn send(
             name: name.clone(),
         })
         .await;
-    if let Err(e) = sent {
-        let_go().await;
-        let code = match e {
-            SendError::Refused(_) => StatusCode::CONFLICT,
-            SendError::Unreachable(_) => StatusCode::BAD_GATEWAY,
-        };
-        return refuse(code, e.to_string(), None);
-    }
+    // The name the printer gave it, which its job is reported by.
+    let name = match sent {
+        Ok(n) => n,
+        Err(e) => {
+            let_go().await;
+            let code = match e {
+                SendError::Refused(_) => StatusCode::CONFLICT,
+                SendError::Unreachable(_) => StatusCode::BAD_GATEWAY,
+            };
+            return refuse(code, e.to_string(), None);
+        }
+    };
 
     // 5. Recorded, and off the waiting list.
     let recorded = async {

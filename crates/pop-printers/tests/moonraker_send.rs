@@ -22,7 +22,7 @@ fn print(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> PrintFile {
     }
 }
 
-async fn send(url: &str, key: Option<&str>, file: PrintFile) -> Result<(), SendError> {
+async fn send(url: &str, key: Option<&str>, file: PrintFile) -> Result<String, SendError> {
     Moonraker::new(url, key.map(str::to_owned))
         .sender()
         .expect("a Moonraker printer can be sent a print")
@@ -62,10 +62,14 @@ async fn a_print_is_uploaded_whole_then_started_and_runs() {
     bytes.resize(3 << 20, b'\n');
     let dir = tempfile::tempdir().unwrap();
     let sender = fleet.sender("voron").expect("a sender");
-    sender
+    let name = sender
         .send(print(&dir, "pop-ab12 bracket.gcode", &bytes))
         .await
         .unwrap();
+    assert_eq!(
+        name, "pop-ab12 bracket.gcode",
+        "Moonraker keeps the name it is given"
+    );
     assert_eq!(
         fake.files().get("pop-ab12 bracket.gcode").map(Vec::len),
         Some(bytes.len())

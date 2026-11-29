@@ -289,17 +289,7 @@ impl MoonrakerSender {
         }
     }
 
-    async fn upload(&self, file: &PrintFile, f: tokio::fs::File) -> Result<(), SendError> {
-        let len = f.metadata().await.map(|m| m.len()).ok();
-        let stream = tokio_util::io::ReaderStream::new(f);
-        let body = reqwest::Body::wrap_stream(stream);
-        let part = match len {
-            Some(n) => reqwest::multipart::Part::stream_with_length(body, n),
-            None => reqwest::multipart::Part::stream(body),
-        }
-        .file_name(file.name.clone())
-        .mime_str("application/octet-stream")
-        .expect("a valid media type");
+    async fn upload(&self, part: reqwest::multipart::Part) -> Result<(), SendError> {
         let form = reqwest::multipart::Form::new()
             .text("root", "gcodes")
             .part("file", part);
@@ -384,18 +374,14 @@ impl Sender for MoonrakerSender {
             http: self.http.clone(),
         };
         Box::pin(async move {
-            // POP's own file first: a print it cannot read asks the printer
-            // nothing.
-            let f = tokio::fs::File::open(&file.path).await.map_err(|e| {
-                SendError::Unreachable(format!("POP could not read the print: {e}"))
-            })?;
+            let part = crate::driver::file_part(&file).await?;
             me.ready().await?;
-            me.upload(&file, f).await?;
+            me.upload(part).await?;
             if let Err(e) = me.start(&file.name).await {
                 me.take_back(&file.name).await;
                 return Err(e);
             }
-            Ok(())
+            Ok(file.name)
         })
     }
 }
