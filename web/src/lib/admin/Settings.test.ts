@@ -33,7 +33,7 @@ function pop() {
           idle_secs: state['kiosk.idle_secs'],
           turn_hold_secs: state['kiosk.turn_hold_secs'],
           bed_cleared_by: state['kiosk.bed_cleared_by'],
-          adapters: { bam: true, go2rtc: false, sign_in: ['CS:S'], cards: true, training: 'css', group_chat: false, feedback: false },
+          adapters: { bam: true, go2rtc: false, sign_in: ['CS:S'], cards: true, training: 'css', group_chat: false, feedback: false, messages: 'CS:S' },
         }),
         { status: 200 },
       );
@@ -72,6 +72,7 @@ describe('the desk’s settings', () => {
     expect(a).toContain('Cameras (go2rtc)not set up');
     expect(a).toContain('Sign-inCS:S');
     expect(a).toContain('Trainingfrom CS:S');
+    expect(a).toContain('Messages to membersthrough CS:S');
     await fireEvent.input(r.getByLabelText(/Kiosk session/), { target: { value: '5' } });
     await fireEvent.click(within(r.getByTestId('setting-kiosk.idle_secs')).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(r.getByRole('alert').textContent).toBe('How long a kiosk session lasts left alone: a number of seconds, 15 to 3600'));

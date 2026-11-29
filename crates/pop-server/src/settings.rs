@@ -108,6 +108,9 @@ pub struct Adapters {
     pub group_chat: bool,
     /// Feedback filed as GitHub issues.
     pub feedback: bool,
+    /// Personal messages to members, through this sign-in provider's relay
+    /// (#70), by its name.
+    pub messages: Option<String>,
 }
 
 /// `PUT /api/admin/settings/{key}`: a kiosk setting, or with a null value,
@@ -169,6 +172,7 @@ pub async fn list(State(state): State<AppState>) -> Response {
             },
             group_chat,
             feedback: state.feedback.is_some(),
+            messages: state.messages.clone(),
         },
     })
     .into_response()

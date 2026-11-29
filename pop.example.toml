@@ -178,3 +178,11 @@ source = "local"
 # With source = "css": the [[sign_in.providers]] that is CS:S, by its id. It
 # needs a client secret, and the training:members scope in CS:S.
 provider = ""
+
+# Personal messages to one member (#70): docs/integrations/messages.md.
+[messages]
+# Personal messages to a member about their own print: done, needing a hand,
+# their turn in a line. The [[sign_in.providers]] that is CS:S, by its id: it
+# delivers each as the member chose in CS:S, and POP never knows where. It
+# needs a client secret, and the notify:members scope in CS:S. Empty: none.
+provider = ""

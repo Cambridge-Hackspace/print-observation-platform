@@ -524,11 +524,43 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let (told, _notices) =
         pop_server::notices::spawn(state.tower.clone(), notifier.clone(), state.events.clone());
     // A free printer goes to the first in its line (#46), and the group hears.
+    // Personal messages (#70), through CS:S's relay when it is set.
+    let messages = match (&state.sign_ins, config.messages.provider.as_str()) {
+        (_, "") => {
+            tracing::info!("no personal messages: [messages] provider is not set");
+            None
+        }
+        (Some(s), provider) => {
+            let label = config
+                .sign_in
+                .providers
+                .iter()
+                .find(|p| p.id == provider)
+                .map_or(provider, |p| p.label.as_str());
+            tracing::info!("personal messages go through {label}'s relay");
+            Some((
+                pop_server::messages::Messages::new(
+                    state.db.clone(),
+                    s.clone(),
+                    provider,
+                    &config.server.public_url,
+                ),
+                label.to_owned(),
+            ))
+        }
+        (None, _) => unreachable!("a messages provider is a sign-in provider"),
+    };
+    let messages = messages.map(|(m, label)| {
+        state = state.clone().with_messages(label);
+        m
+    });
+    let _messages = messages.clone().map(pop_server::messages::spawn);
     let _lines = pop_server::line::spawn(
         state.lines.clone(),
         state.tower.clone(),
         notifier.clone(),
         config.kiosk.clone(),
+        messages,
     );
     state = state.with_notifier(notifier).with_told(told);
     let events = state.events.clone();

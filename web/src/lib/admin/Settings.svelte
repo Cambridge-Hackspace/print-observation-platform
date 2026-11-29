@@ -80,6 +80,7 @@
       <dt>Training</dt><dd>{settings.adapters.training === 'css' ? 'from CS:S' : 'ticked on this desk'}</dd>
       <dt>Group chat</dt><dd>{yes(settings.adapters.group_chat)}</dd>
       <dt>Feedback</dt><dd>{yes(settings.adapters.feedback)}</dd>
+      <dt>Messages to members</dt><dd>{settings.adapters.messages ? `through ${settings.adapters.messages}` : 'not set up'}</dd>
     </dl>
     <p class="muted small">Adapters are set in the configuration file, and the group chat in its own section here (docs/deployment.md).</p>
   {:else if !problem}

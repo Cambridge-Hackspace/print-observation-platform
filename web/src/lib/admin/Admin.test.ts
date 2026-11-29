@@ -98,7 +98,7 @@ function pop(start: { me: User | null; printers: AdminPrinter[]; refuse?: string
           idle_secs: { value: '90', on_desk: false },
           turn_hold_secs: { value: '300', on_desk: false },
           bed_cleared_by: { value: 'member', on_desk: false },
-          adapters: { bam: true, go2rtc: false, sign_in: [], cards: false, training: 'local', group_chat: false, feedback: false },
+          adapters: { bam: true, go2rtc: false, sign_in: [], cards: false, training: 'local', group_chat: false, feedback: false, messages: null },
         });
       if (url === '/api/admin/checks' && method === 'GET')
         return json({ tower: [{ check: 'training', mode: 'block' }], overrides: [] });

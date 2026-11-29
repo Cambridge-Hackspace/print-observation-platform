@@ -24,7 +24,7 @@ use pop_server::{
     assets::Embedded,
     audit::Actor,
     db,
-    line::{Lines, spawn},
+    line::{Given, Lines, spawn},
     notify::{self, WEBHOOK},
     router,
     secrets::Secrets,
@@ -196,7 +196,14 @@ async fn the_first_in_line_has_their_turn_when_the_printer_frees_up() {
     pop.tower.send_replace(vec![printer(PrinterStatus::Idle)]);
     assert_eq!(
         pop.lines.advance(&pop.printers(), 1000, 300).await.unwrap(),
-        [("voron".to_owned(), "Grace Hopper".to_owned())]
+        [(
+            "voron".to_owned(),
+            Given {
+                user_id: pop.grace.0,
+                name: "Grace Hopper".to_owned(),
+                until: 1300
+            }
+        )]
     );
     assert!(
         pop.lines
@@ -226,7 +233,14 @@ async fn the_first_in_line_has_their_turn_when_the_printer_frees_up() {
     assert_eq!(code, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(
         pop.lines.advance(&pop.printers(), 1010, 300).await.unwrap(),
-        [("voron".to_owned(), "Alan Turing".to_owned())]
+        [(
+            "voron".to_owned(),
+            Given {
+                user_id: pop.alan.0,
+                name: "Alan Turing".to_owned(),
+                until: 1310
+            }
+        )]
     );
     // His runs out: no one's turn, and the line is empty.
     assert!(pop.lines.holder("voron", 1310).await.unwrap().is_some());
@@ -285,6 +299,13 @@ async fn the_group_is_told_whose_turn_it_is() {
         pop.tower.subscribe(),
         notifier,
         pop_server::config::Kiosk::default(),
+        // And Grace, alone (#70): kept for the relay, which isn't asked here.
+        Some(pop_server::messages::Messages::new(
+            pop.db.clone(),
+            pop_server::sign_in::SignIns::new(vec![], ""),
+            "css",
+            "",
+        )),
     );
     pop.line(Method::POST, &pop.grace).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -301,5 +322,32 @@ async fn the_group_is_told_whose_turn_it_is() {
     assert_eq!(
         discord.texts(),
         ["Grace, it's your turn on the Voron 2.4: it's held for you for 5 minutes."]
+    );
+    let kept: Vec<(i64, String, String, Option<String>, String, String)> =
+        sqlx::query_as("SELECT user_id, kind, title, body, urgency, dedupe_key FROM messages")
+            .fetch_all(&pop.db)
+            .await
+            .unwrap();
+    assert_eq!(kept.len(), 1, "one message, to Grace alone: {kept:?}");
+    let (user, kind, title, body, urgency, key) = &kept[0];
+    assert_eq!(
+        (
+            *user,
+            kind.as_str(),
+            title.as_str(),
+            body.as_deref(),
+            urgency.as_str()
+        ),
+        (
+            pop.grace.0,
+            "queue.your_turn",
+            "It's your turn on the Voron 2.4",
+            Some("It's held for you for 5 minutes."),
+            "high"
+        )
+    );
+    assert!(
+        key.starts_with(&format!("turn:voron:{}:", pop.grace.0)),
+        "{key}"
     );
 }
