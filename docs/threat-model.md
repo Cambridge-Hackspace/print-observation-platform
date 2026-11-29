@@ -176,7 +176,7 @@ factor for admins online is #175 (gap 18).
   `SameSite=Lax` and no CORS, that is POP's defence against cross-site
   request forgery.
   `crates/pop-server/tests/users.rs::a_request_that_changes_something_must_be_json`.
-  The one exception is what slicers write with a key (#37): the upload
+  There are two exceptions. One is what slicers write with a key (#37): the upload
   (`POST /api/files/local`), a form, as slicers send it, and Cura's select
   after it (`POST /api/files/local/{id}`), which changes nothing. They
   answer only a personal API key in `X-Api-Key`, a header another site's
@@ -184,6 +184,15 @@ factor for admins online is #175 (gap 18).
   other route a cookie reaches takes a form.
   `crates/pop-server/tests/slicer_uploads.rs::without_its_key_an_upload_stores_nothing`,
   `crates/pop-server/tests/slicer_uploads.rs::only_a_key_route_takes_a_form`.
+  The other is the browser's upload (#41, `POST /api/prints`), a cookie's
+  route whose body is the file, not JSON: it must be
+  `Content-Type: application/octet-stream` and name the file in
+  `X-Filename`. A form can send neither, and either alone makes a browser ask
+  POP first, which it never grants. It is the only such route
+  (`access::FILE_BODIES`).
+  `crates/pop-server/tests/prints.rs::the_browser_upload_takes_only_a_file_as_it_is`,
+  `crates/pop-server/tests/prints.rs::only_the_browser_upload_takes_a_file`,
+  `crates/pop-server/tests/prints.rs::a_browser_upload_needs_a_session_and_no_key_stands_in`.
 
 ## Training
 

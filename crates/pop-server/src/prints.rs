@@ -9,6 +9,12 @@
 //! A member sees, and deletes, only their own prints. Admins see and delete
 //! everyone's. Someone else's print is not found, as one that does not exist.
 //!
+//! Prints arrive from a slicer (crate::slicer_upload, #37) and from the
+//! browser ([`upload`], #41). Either way the file streams to `uploads/` under
+//! the data directory ([`arrive`]), beside the files directory so a
+//! half-arrived upload is never in a backup, and is refused one byte past
+//! `[prints].max_file_mb`. Then it is stored ([`store`]).
+//!
 //! Limits (config::Prints): the largest file, all of one member's waiting
 //! prints together, and how many they may have waiting. A print unsent after
 //! `keep_days` expires: its files are deleted, and its row stays, listed to
@@ -22,11 +28,12 @@ use std::{
 
 use axum::{
     Extension, Json,
-    body::Body,
+    body::{Body, Bytes},
     extract::{Path as UrlPath, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use futures_util::{Stream, StreamExt};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use tokio::task::JoinHandle;
@@ -43,6 +50,12 @@ use crate::{
 
 /// Under the files directory.
 pub const PRINTS_DIR: &str = "prints";
+/// Where uploads arrive, under the data directory.
+pub const UPLOADS_DIR: &str = "uploads";
+/// The header the browser names its upload in (#41), percent-encoded as
+/// JavaScript's `encodeURIComponent` writes it, since a header is ASCII and a
+/// file's name need not be.
+pub const FILENAME_HEADER: &str = "x-filename";
 /// How often waiting prints are checked for expiry.
 pub const SWEEP_EVERY: Duration = Duration::from_secs(10 * 60);
 /// The largest picture of a plate kept.
@@ -83,6 +96,113 @@ impl From<std::io::Error> for StoreError {
     fn from(e: std::io::Error) -> Self {
         Self::Io(e)
     }
+}
+
+/// Where uploads arrive for `files_dir`: `uploads/` beside it.
+pub fn uploads_dir(files_dir: &Path) -> PathBuf {
+    files_dir
+        .parent()
+        .map_or_else(|| PathBuf::from(UPLOADS_DIR), |d| d.join(UPLOADS_DIR))
+}
+
+/// An upload being written, deleted unless [`store`] moved it into place.
+pub struct Arriving(Option<PathBuf>);
+
+impl Arriving {
+    /// Where it is being written.
+    pub fn path(&self) -> &Path {
+        self.0.as_deref().expect("an arriving upload has its path")
+    }
+}
+
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// Why an upload did not arrive, for whoever sent it.
+#[derive(Debug)]
+pub enum ArriveError {
+    /// Past `[prints].max_file_mb`, at this many MB.
+    TooLarge(u64),
+    /// The body broke off.
+    Broken(String),
+    Io(std::io::Error),
+}
+
+impl ArriveError {
+    pub fn status(&self) -> StatusCode {
+        match self {
+            Self::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::Broken(_) => StatusCode::BAD_REQUEST,
+            Self::Io(_) => StatusCode::SERVICE_UNAVAILABLE,
+        }
+    }
+}
+
+impl std::fmt::Display for ArriveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLarge(mb) => write!(f, "a print may be at most {mb} MB"),
+            Self::Broken(e) => write!(f, "the upload did not arrive whole: {e}"),
+            Self::Io(e) => write!(f, "the upload could not be kept: {e}"),
+        }
+    }
+}
+
+/// Write `body` to a new file in `dir`, refusing it one byte past `limit`:
+/// what has arrived is deleted then, and whenever the result is dropped
+/// unstored.
+pub async fn arrive<S, E>(mut body: S, dir: &Path, limit: u64) -> Result<Arriving, ArriveError>
+where
+    S: Stream<Item = Result<Bytes, E>> + Unpin,
+    E: std::fmt::Display,
+{
+    use tokio::io::AsyncWriteExt;
+    tokio::fs::create_dir_all(dir)
+        .await
+        .map_err(ArriveError::Io)?;
+    let path = dir.join(format!("{}.part", hex::encode(rand::random::<[u8; 16]>())));
+    let arriving = Arriving(Some(path.clone()));
+    let mut out = tokio::fs::File::create(&path)
+        .await
+        .map_err(ArriveError::Io)?;
+    let mut n: u64 = 0;
+    while let Some(chunk) = body.next().await {
+        let c = chunk.map_err(|e| ArriveError::Broken(e.to_string()))?;
+        n += c.len() as u64;
+        if n > limit {
+            return Err(ArriveError::TooLarge(limit / 1024 / 1024));
+        }
+        out.write_all(&c).await.map_err(ArriveError::Io)?;
+    }
+    out.flush().await.map_err(ArriveError::Io)?;
+    Ok(arriving)
+}
+
+/// `value` as `encodeURIComponent` wrote it, decoded: None if it is not
+/// percent-encoded UTF-8.
+fn unescape(value: &[u8]) -> Option<String> {
+    let mut out = Vec::with_capacity(value.len());
+    let mut i = 0;
+    while i < value.len() {
+        match value[i] {
+            b'%' => {
+                let hex = value.get(i + 1..i + 3)?;
+                let hex = std::str::from_utf8(hex).ok()?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                i += 3;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// The name to show for an upload: its last path component, trimmed, at most
@@ -400,6 +520,55 @@ fn error(code: StatusCode, msg: impl Into<String>) -> Response {
 
 fn not_found() -> Response {
     error(StatusCode::NOT_FOUND, "you have no such print")
+}
+
+/// `POST /api/prints`, from the browser (#41): the file is the body, as
+/// `application/octet-stream` (access::FILE_BODIES), and its name is in
+/// [`FILENAME_HEADER`]. Answers the print as stored, with what POP read from
+/// it, for the page to show.
+pub async fn upload(
+    State(state): State<AppState>,
+    Extension(me): Extension<User>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let Some(files_dir) = state.files_dir.clone() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "this POP keeps no files");
+    };
+    let Some(name) = headers.get(FILENAME_HEADER) else {
+        return error(StatusCode::BAD_REQUEST, "the upload has no file name");
+    };
+    let Some(name) = unescape(name.as_bytes()) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "the file name is not percent-encoded UTF-8",
+        );
+    };
+    let arriving = match arrive(
+        body.into_data_stream(),
+        &uploads_dir(&files_dir),
+        state.prints.max_file_bytes(),
+    )
+    .await
+    {
+        Ok(a) => a,
+        Err(e) => return error(e.status(), e.to_string()),
+    };
+    match store(
+        &state.db,
+        &files_dir,
+        &state.prints,
+        &me,
+        &name,
+        arriving.path(),
+    )
+    .await
+    {
+        Ok(print) => (StatusCode::CREATED, Json(print)).into_response(),
+        Err(StoreError::Refused(why)) => error(StatusCode::BAD_REQUEST, why),
+        Err(StoreError::Full(why)) => error(StatusCode::CONFLICT, why),
+        Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
+    }
 }
 
 /// `GET /api/prints`: the signed-in person's own prints, waiting and

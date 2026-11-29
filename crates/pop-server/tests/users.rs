@@ -83,11 +83,20 @@ impl Pop {
         cookie: Option<&str>,
         body: Option<Value>,
     ) -> Res {
+        // A route whose body is a file takes one, not JSON (#41): sent what
+        // it takes, it is asked who, and not refused for its shape first.
+        let file = pop_server::access::FILE_BODIES
+            .iter()
+            .any(|(m, p)| *m == method && *p == uri);
         let mut req = Request::builder().method(method).uri(uri);
         if let Some(c) = cookie {
             req = req.header(header::COOKIE, c);
         }
         let mut req = match body {
+            Some(_) if file => req
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .header("X-Filename", "a.gcode")
+                .body(Body::from("; nothing\n")),
             Some(b) => req
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(b.to_string())),

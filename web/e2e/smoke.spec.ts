@@ -51,7 +51,7 @@ test('the server reports its health, naming the database', async ({ request }) =
 
 test('the phone app passes an accessibility check at phone width, on each section', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const at of ['/', '/#you']) {
+  for (const at of ['/', '/#prints', '/#you']) {
     await page.goto(at);
     await expect(page.getByTestId('phone')).toBeVisible();
     if (at === '/') await expect(page.getByText(/an admin adds them from BAM!/)).toBeVisible();

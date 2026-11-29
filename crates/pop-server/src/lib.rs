@@ -431,6 +431,18 @@ pub fn routes() -> Vec<Route> {
             reach: Reach::Anywhere,
             handler: get(prints::thumbnail),
         },
+        // The browser's upload (#41): the file is the body, not JSON
+        // (access::FILE_BODIES), bounded by [prints].max_file_mb as it
+        // streams, as the slicer's is. The handler reads the body as a
+        // stream, which axum's default limit does not reach.
+        Route {
+            method: Method::POST,
+            path: "/api/prints",
+            effect: Effect::Upload,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: post(prints::upload),
+        },
         Route {
             method: Method::DELETE,
             path: "/api/prints/{id}",
