@@ -83,6 +83,34 @@ test('the printers added at the space are on the tower, and change as the printe
   await expect(voron).toHaveAttribute('data-need', 'done');
 });
 
+test('a finished print stays on the bed until someone clears it at the kiosk', async ({ page }) => {
+  // #36 and #47, end to end: the printer goes back to standby by itself, and
+  // the print is still on its bed until someone signed in says it is not.
+  const signedIn = await page.request.post('/api/session', {
+    data: { username: 'e2e', password: process.env.POP_E2E_ADMIN_PASSWORD },
+  });
+  expect(signedIn.status()).toBe(200);
+  await page.goto('/kiosk');
+  await live(page);
+  const voron = card(page, 'Voron 2.4');
+  await set('Voron 2.4', { print_stats: { state: 'printing', filename: 'bed_test.gcode' }, display_status: { progress: 0.5 } });
+  await expect(voron).toHaveAttribute('data-need', 'printing');
+  await set('Voron 2.4', STANDBY);
+  await expect(voron).toHaveAttribute('data-need', 'done');
+  await expect(voron).toContainText('still on the bed');
+
+  await page.getByRole('button', { name: "Clear Voron 2.4's bed" }).click();
+  const bed = page.getByTestId('bed');
+  await expect(bed).toContainText('bed_test is still on the bed.');
+  const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
+  expect(results.violations, JSON.stringify(results.violations, null, 1)).toEqual([]);
+  await page.getByRole('button', { name: 'I’ve cleared the bed' }).click();
+  await expect(bed.getByRole('status')).toContainText('The Voron 2.4 is free for the next print.');
+  await bed.getByRole('button', { name: 'Back to the printers' }).last().click();
+  await expect(voron).toHaveAttribute('data-need', 'free');
+  await page.request.delete('/api/session', { data: {} });
+});
+
 test('a printer that needs a hand says what to do, and the tower comes back', async ({ page }) => {
   await page.clock.install();
   await page.goto('/kiosk');

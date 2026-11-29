@@ -98,6 +98,9 @@ indexable = false
 # How long a session started at the kiosk lasts with the screen left alone, in
 # seconds (#12): the countdown it shows. 15 to 3600.
 idle_secs = 90
+# Who may say a printer's bed is cleared at the kiosk (#47): "member", any
+# member signed in there, or "admin", only an admin.
+bed_cleared_by = "member"
 
 [prints]
 # Prints waiting to be sent (#40), kept under the data directory's files/prints.

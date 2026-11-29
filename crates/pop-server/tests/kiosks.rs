@@ -627,10 +627,10 @@ async fn a_sign_in_elsewhere_is_not_a_kiosk_session() {
 #[tokio::test]
 async fn a_kiosk_session_lasts_as_configured() {
     let mut pop = pop().await;
-    pop.state = pop
-        .state
-        .clone()
-        .with_kiosk(pop_server::config::Kiosk { idle_secs: 30 });
+    pop.state = pop.state.clone().with_kiosk(pop_server::config::Kiosk {
+        idle_secs: 30,
+        ..Default::default()
+    });
     pop.app = router(pop.state.clone());
     let kiosk = pop.enroll("The tower", OUTSIDE).await;
     let session = pop.sign_in_at(&kiosk, "grace").await;

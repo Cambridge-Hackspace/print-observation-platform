@@ -8,6 +8,7 @@
   import { empty, reduce } from '../screen';
   import TowerView from './TowerView.svelte';
   import HandView from './HandView.svelte';
+  import BedView from './BedView.svelte';
   import { toldAbout } from './hand';
   import KioskCamera from './KioskCamera.svelte';
   import { startCheckins } from './checkin';
@@ -22,6 +23,8 @@
   let now = $state(new Date());
   /** The printer whose "needs a hand" screen is open (#55), by id. */
   let open: string | null = $state(null);
+  /** The printer whose bed is being cleared (#47), by id. */
+  let bed: string | null = $state(null);
   /** The printer whose camera is open, full screen (#58), by id. */
   let watching: string | null = $state(null);
   /** Who is signed in here (#12), and whether the sign-in screen is up. */
@@ -68,8 +71,15 @@
   />
 {:else if watching !== null}
   <KioskCamera printer={screen.printers.find((p) => p.id === watching)} onback={() => (watching = null)} />
+{:else if bed !== null}
+  <BedView
+    printer={screen.printers.find((p) => p.id === bed)}
+    {session}
+    onback={() => (bed = null)}
+    onsignin={() => (signingIn = true)}
+  />
 {:else if open === null}
-  <TowerView {screen} {connection} {now} onopen={(id) => (open = id)} oncamera={(id) => (watching = id)} />
+  <TowerView {screen} {connection} {now} onopen={(id) => (open = id)} onbed={(id) => (bed = id)} oncamera={(id) => (watching = id)} />
 {:else}
   <HandView
     printer={screen.printers.find((p) => p.id === open)}

@@ -46,6 +46,11 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
         "tests/prints.rs: the_browser_uploads_a_print_and_sees_what_pop_read",
     ),
     (
+        "POST",
+        "/api/printers/{bam_id}/bed-cleared",
+        "tests/bed_cleared.rs: a_member_at_the_kiosk_says_the_bed_is_cleared",
+    ),
+    (
         "PUT",
         "/api/admin/checks/{check}",
         "tests/checks.rs: an_admin_sets_each_check_tower_wide_and_for_a_printer",

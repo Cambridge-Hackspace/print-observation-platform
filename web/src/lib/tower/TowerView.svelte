@@ -18,6 +18,7 @@
     connection,
     now,
     onopen = () => {},
+    onbed = () => {},
     oncamera = () => {},
   }: {
     screen: ScreenState;
@@ -26,6 +27,8 @@
     now: Date;
     /** A printer that needs a hand was tapped, by id (#55). */
     onopen?: (id: string) => void;
+    /** A printer with a print on its bed was tapped, by id (#47). */
+    onbed?: (id: string) => void;
     /** Watch a printer's camera, full screen (#58). */
     oncamera?: (id: string) => void;
   } = $props();
@@ -113,6 +116,9 @@
         {#if n === 'needs_hand'}
           <!-- The whole card opens what it needs (#55). -->
           <button type="button" class="open" aria-label="See what {p.name} needs" onclick={() => onopen(p.id)}></button>
+        {:else if n === 'done'}
+          <!-- And one done says what is on its bed, to clear it (#47). -->
+          <button type="button" class="open" aria-label="Clear {p.name}'s bed" onclick={() => onbed(p.id)}></button>
         {/if}
         <div class="tile">
           <PrinterDrawing

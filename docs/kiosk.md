@@ -96,3 +96,16 @@ programs the unit starts are where it says, and has systemd check the unit
 that touch lands where it is tapped, that it never blanks over a day, and
 that it comes back after the browser is killed (`sudo pkill chromium`), are
 for the tower's own box: check each once when it is set up.
+
+## Clearing a bed
+
+A printer with a print still on its bed shows as done, "still on the bed",
+even once the printer itself has gone back to idle (#36). Tap its card to
+see whose print it is. Once it is off and the bed is clean, someone signed in
+at the kiosk taps **I've cleared the bed**, and the printer is free for the
+next print (#47). It is recorded in the audit log.
+
+Who may say so is `[kiosk] bed_cleared_by`: `member` (any member signed in
+at the kiosk, the default) or `admin` (only an admin). An admin can also say
+so from anywhere, having seen the bed through its camera.
+

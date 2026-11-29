@@ -202,3 +202,62 @@ impl Beds {
         Ok(Some(was))
     }
 }
+
+fn refuse(code: axum::http::StatusCode, msg: impl Into<String>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (code, axum::Json(crate::api::ApiError { error: msg.into() })).into_response()
+}
+
+/// `POST /api/printers/{bam_id}/bed-cleared` (#47): "I've cleared the bed",
+/// at the kiosk, by a member or, as `[kiosk] bed_cleared_by` says, an admin.
+pub async fn cleared(
+    axum::extract::State(state): axum::extract::State<crate::AppState>,
+    axum::Extension(me): axum::Extension<crate::api::User>,
+    axum::extract::Path(bam_id): axum::extract::Path<String>,
+) -> axum::response::Response {
+    use axum::{http::StatusCode, response::IntoResponse};
+    if state.kiosk.bed_cleared_by == crate::config::BedClearedBy::Admin
+        && me.role != crate::api::Role::Admin
+    {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "Here, only an admin can say a bed is cleared. Ask one to check it.",
+        );
+    }
+    let printer = state
+        .tower
+        .borrow()
+        .iter()
+        .find(|p| p.id == bam_id)
+        .cloned();
+    let Some(printer) = printer else {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            "There's no such printer on the tower.",
+        );
+    };
+    if matches!(
+        printer.state.status,
+        PrinterStatus::Printing | PrinterStatus::Paused
+    ) {
+        return refuse(
+            StatusCode::CONFLICT,
+            format!(
+                "{} is printing: its bed has that print on it.",
+                printer.name
+            ),
+        );
+    }
+    match state
+        .beds
+        .clear(&bam_id, &printer.name, &Actor::user(me.id, &me.name))
+        .await
+    {
+        Ok(Some(_)) => StatusCode::NO_CONTENT.into_response(),
+        Ok(None) => refuse(
+            StatusCode::CONFLICT,
+            format!("{}'s bed is clear already.", printer.name),
+        ),
+        Err(e) => refuse(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
+    }
+}

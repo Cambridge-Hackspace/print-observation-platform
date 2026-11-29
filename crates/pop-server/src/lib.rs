@@ -492,6 +492,16 @@ pub fn routes() -> Vec<Route> {
             reach: Reach::Anywhere,
             handler: put(checks::set_printer),
         },
+        // "I've cleared the bed" (#47): at the kiosk, by a member, or an
+        // admin where [kiosk] bed_cleared_by says.
+        Route {
+            method: Method::POST,
+            path: "/api/printers/{bam_id}/bed-cleared",
+            effect: Effect::ControlsPrinter,
+            need: Need::Class(Class::Printer),
+            reach: Reach::Anywhere,
+            handler: post(bed::cleared),
+        },
         // Every check for sending a print to a printer (#44): its owner's,
         // from anywhere, to see before going to the tower.
         Route {
