@@ -91,7 +91,7 @@
       </div>
       <p class="muted">
         In your slicer, add a physical printer of the type <strong>OctoPrint</strong>, at <strong>{address}</strong>, and paste
-        this as its API key.
+        this as its API key. The steps for your slicer are below.
       </p>
     </div>
   {/if}
