@@ -7,6 +7,13 @@
   import { call } from '../api';
   import { sensitive } from '../feedback/sensitive';
   import type { MyMessages } from '../generated/MyMessages';
+  import type { PushKey } from '../generated/PushKey';
+  import { browser as thisBrowser, state as alertsNow, subscribe, unsubscribe, type AlertsState, type Browser } from './alerts';
+
+  let {
+    /** The browser's push, given by tests; this browser's otherwise. */
+    browser = thisBrowser(),
+  }: { browser?: Browser | null } = $props();
 
   let mine = $state<MyMessages | null>(null);
   let address = $state('');
@@ -14,6 +21,9 @@
   let sent = $state<string | null>(null);
   let busy = $state(false);
   let input = $state<HTMLInputElement | null>(null);
+  /** POP's key for alerts, where it sends them. */
+  let pushKey = $state<string | null>(null);
+  let alerts = $state<AlertsState>('unsupported');
   /** Whether they've given POP an address: the button's word. */
   const given = $derived(mine?.email != null);
 
@@ -25,7 +35,51 @@
     } else problem = a.error;
   }
 
-  onMount(load);
+  onMount(async () => {
+    await load();
+    const k = await call<PushKey>('GET', '/api/push/key');
+    if (!k.ok) return;
+    pushKey = k.data.key;
+    alerts = await alertsNow(browser).catch(() => 'unsupported' as const);
+  });
+
+  async function alertsOn() {
+    if (!browser || !pushKey) return;
+    busy = true;
+    problem = null;
+    try {
+      const sub = await subscribe(browser, pushKey);
+      if (sub === 'blocked') {
+        alerts = 'blocked';
+        return;
+      }
+      const a = await call<unknown>('POST', '/api/me/push', sub);
+      if (a.ok) alerts = 'on';
+      else problem = a.error;
+    } catch (e) {
+      problem = `This phone couldn’t turn on alerts: ${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function alertsOff() {
+    if (!browser) return;
+    busy = true;
+    problem = null;
+    try {
+      const endpoint = await unsubscribe(browser);
+      if (endpoint) {
+        const a = await call<unknown>('DELETE', '/api/me/push', { endpoint });
+        if (!a.ok) problem = a.error;
+      }
+      alerts = 'off';
+    } catch (e) {
+      problem = `This phone couldn’t turn off alerts: ${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      busy = false;
+    }
+  }
 
   async function give(e: SubmitEvent) {
     e.preventDefault();
@@ -101,6 +155,22 @@
         </fieldset>
       {/if}
     {/if}
+    {#if pushKey}
+      <div class="alerts" data-testid="alerts" data-state={alerts}>
+        <h3>Alerts on this phone</h3>
+        {#if alerts === 'unsupported'}
+          <p class="muted">This browser can’t show alerts. On an iPhone, add POP to your Home Screen first, then open it from there.</p>
+        {:else if alerts === 'blocked'}
+          <p class="muted">This phone blocks POP’s alerts. Allow them in its settings for this site, then come back.</p>
+        {:else if alerts === 'on'}
+          <p>This phone shows an alert for each message.</p>
+          <button type="button" class="action" disabled={busy} onclick={alertsOff}>Turn off alerts</button>
+        {:else}
+          <p class="muted">Get an alert on this phone for each message, as well.</p>
+          <button type="button" class="action" disabled={busy} onclick={alertsOn}>Turn on alerts</button>
+        {/if}
+      </div>
+    {/if}
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   </section>
 {/if}
@@ -160,6 +230,19 @@
     padding: 0;
     text-decoration: underline;
     cursor: pointer;
+  }
+  .alerts {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .alerts h3 {
+    margin: 0;
+    font-size: 17px;
+  }
+  .alerts p {
+    margin: 0;
   }
   fieldset {
     display: flex;

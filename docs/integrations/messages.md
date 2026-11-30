@@ -87,7 +87,29 @@ as CS:S's relay. One it refuses for good (5xx) is given up and logged.
 Neither the address nor the choices go in the audit log: they are each
 member's own.
 
+## Alerts on a phone
+
+Wherever POP sends personal messages, through CS:S or by email, a member can
+also have each one as an alert on their phone, by web push. It's opt-in per
+phone, under **You → Messages about your prints → Alerts on this phone**:
+the phone asks them first, and they can turn it off there.
+
+- POP encrypts each alert for that phone (RFC 8291) and signs it as POP
+  (VAPID, RFC 8292), so the push service in between can read neither the
+  message nor who it's for. POP's signing key is made on first start and
+  kept in its database.
+- POP posts only to the push services browsers use: Google's (Chrome,
+  Android), Mozilla's (Firefox), Apple's (Safari) and Microsoft's (Edge).
+  A phone gives POP the address it posts to, so POP refuses any other,
+  its own network included.
+- It needs `server.public_url` to be `https://`: a browser allows alerts
+  only from a page served over HTTPS. On an iPhone, POP must be added to
+  the Home Screen first.
+- An alert is sent once, as the message is made. One that fails is logged,
+  not tried again; a phone whose push service says it has gone is
+  forgotten. The message itself still goes through CS:S or by email, with
+  their retries.
+
 ## Without either
 
-With neither set, POP sends no personal messages. Web push to POP's phone
-app is later work.
+With neither set, POP sends no personal messages, and no alerts.

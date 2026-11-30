@@ -72,6 +72,8 @@ pub struct Message {
 pub struct Messages {
     db: SqlitePool,
     via: Via,
+    /// Alerts on members' phones, beside however else messages go.
+    push: Option<crate::push::Pusher>,
     /// Where members reach POP, said in each message when known.
     link: Option<String>,
     wake: Arc<Notify>,
@@ -180,7 +182,14 @@ impl Messages {
             },
             link: link(public_url),
             wake: Arc::new(Notify::new()),
+            push: None,
         }
+    }
+
+    /// Each message also alerts the member's phones that allowed it.
+    pub fn with_push(mut self, p: crate::push::Pusher) -> Self {
+        self.push = Some(p);
+        self
     }
 
     /// Messages by POP's own email.
@@ -190,6 +199,7 @@ impl Messages {
             via: Via::Email(mailer),
             link: link(public_url),
             wake: Arc::new(Notify::new()),
+            push: None,
         }
     }
 
@@ -221,6 +231,22 @@ impl Messages {
         .await?;
         if kept.rows_affected() > 0 {
             self.wake.notify_one();
+            // Its phones are alerted now, once: a push is best effort.
+            if let Some(p) = self.push.clone() {
+                let alert = crate::push::Alert {
+                    title: m.title.clone(),
+                    body: m.body.clone(),
+                    url: self
+                        .link
+                        .clone()
+                        .map_or_else(|| "/".to_owned(), |l| format!("{l}/")),
+                    tag: m.dedupe_key.clone(),
+                };
+                let (user, high) = (m.user_id, m.high);
+                tokio::spawn(async move {
+                    p.push(user, &alert, high).await;
+                });
+            }
         }
         Ok(())
     }

@@ -370,15 +370,45 @@ async fn pop_names_its_kinds_and_hands_a_message_over_by_the_members_cs_s_id_alo
     .fetch_all(&pop.db)
     .await
     .unwrap();
-    let addressy: Vec<_> = everywhere
+    let addressy: Vec<(String, String)> = everywhere
         .iter()
         .filter(|(_, c)| {
-            ["email", "mail", "phone", "push", "endpoint", "smtp"]
-                .iter()
-                .any(|w| c.contains(w))
+            [
+                "email", "mail", "phone", "push", "endpoint", "smtp", "address",
+            ]
+            .iter()
+            .any(|w| c.contains(w))
         })
+        .cloned()
         .collect();
-    assert!(addressy.is_empty(), "{addressy:?}");
+    // Each place one could be, and whether it is a member's: a kiosk's own
+    // network address is not; an address a member gives POP for its own
+    // email, used only without CS:S (#70), is; so is a phone's push
+    // subscription, which the issue offers either way, opt-in per phone. A
+    // new one is a new decision, and fails here until it is made.
+    let known = [
+        ("kiosks", "last_address", false),
+        ("member_emails", "address", true),
+        ("push_subscriptions", "endpoint", true),
+    ];
+    assert_eq!(
+        addressy,
+        known
+            .iter()
+            .map(|(t, c, _)| ((*t).to_owned(), (*c).to_owned()))
+            .collect::<Vec<_>>()
+    );
+    // And with CS:S relaying, every member's one is empty: POP was given no
+    // address, and no phone asked for alerts.
+    for (table, column, _) in known.iter().filter(|k| k.2) {
+        let held: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM {table} WHERE {column} IS NOT NULL"
+        ))
+        .fetch_one(&pop.db)
+        .await
+        .unwrap();
+        assert_eq!(held, 0, "{table}.{column}");
+    }
 }
 
 #[tokio::test]

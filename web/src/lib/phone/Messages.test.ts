@@ -16,8 +16,9 @@ const KINDS = [
   { kind: 'queue.your_turn', label: 'It’s your turn on a printer', wanted: true },
 ];
 
-/** A POP whose messages go `via`, recording what is asked of it. */
-function pop(start: MyMessages) {
+/** A POP whose messages go `via`, recording what is asked of it; `key`,
+ *  its key for alerts, where it sends them. */
+function pop(start: MyMessages, key: string | null = null) {
   let mine = start;
   const asked: { method: string; url: string; body?: unknown }[] = [];
   vi.stubGlobal(
@@ -28,6 +29,8 @@ function pop(start: MyMessages) {
       asked.push({ method, url, body });
       const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
       if (url === '/api/me/messages') return json(mine);
+      if (url === '/api/push/key') return key ? json({ key }) : json({ error: 'POP sends no alerts here.' }, 404);
+      if (url === '/api/me/push') return new Response(null, { status: method === 'POST' ? 201 : 204 });
       if (url === '/api/me/messages/email' && method === 'PUT') {
         if (body.address === 'taken@example.org') return json({ error: 'POP sent you a link a moment ago.' }, 429);
         mine = { ...mine, email: { address: body.address, confirmed: false } };
@@ -99,5 +102,79 @@ describe('messages about your prints', () => {
     await fireEvent.input(r.getByLabelText('Your email address'), { target: { value: 'taken@example.org' } });
     await fireEvent.submit(r.getByLabelText('Your email address').closest('form')!);
     await waitFor(() => expect(r.getByRole('alert').textContent).toBe('POP sent you a link a moment ago.'));
+  });
+});
+
+/** A phone that allows alerts, or not. */
+function phone(answer: NotificationPermission) {
+  let sub: { endpoint: string; toJSON(): PushSubscriptionJSON; unsubscribe(): Promise<boolean> } | null = null;
+  const reg = {
+    pushManager: {
+      getSubscription: async () => sub,
+      subscribe: async () =>
+        (sub = {
+          endpoint: 'https://fcm.googleapis.com/fcm/send/abc',
+          toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'pk', auth: 'au' } }),
+          unsubscribe: async () => {
+            sub = null;
+            return true;
+          },
+        }),
+    },
+  };
+  let registered = false;
+  return {
+    serviceWorker: {
+      register: async () => {
+        registered = true;
+        return reg;
+      },
+      getRegistration: async () => (registered ? reg : undefined),
+      ready: Promise.resolve(reg),
+    } as unknown as ServiceWorkerContainer,
+    Notification: { permission: 'default' as NotificationPermission, requestPermission: async () => answer },
+    hasPush: true,
+  };
+}
+
+describe('alerts on this phone', () => {
+  const KEY = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8';
+
+  it('turns on, giving POP the subscription, and off, asking POP to forget it', async () => {
+    const asked = pop({ via: 'relay', relay: 'CS:S', email: null, kinds: [] }, KEY);
+    const r = render(Messages, { browser: phone('granted') });
+    const on = await waitFor(() => r.getByRole('button', { name: 'Turn on alerts' }));
+    await fireEvent.click(on);
+    await waitFor(() => expect(r.getByTestId('alerts').dataset.state).toBe('on'));
+    expect(asked.filter((a) => a.url === '/api/me/push')).toEqual([
+      { method: 'POST', url: '/api/me/push', body: { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'pk', auth: 'au' } } },
+    ]);
+    await fireEvent.click(r.getByRole('button', { name: 'Turn off alerts' }));
+    await waitFor(() => expect(r.getByTestId('alerts').dataset.state).toBe('off'));
+    expect(asked.filter((a) => a.url === '/api/me/push').at(-1)).toEqual({
+      method: 'DELETE',
+      url: '/api/me/push',
+      body: { endpoint: 'https://fcm.googleapis.com/fcm/send/abc' },
+    });
+  });
+
+  it('says so when the phone won’t allow them, and asks POP to keep nothing', async () => {
+    const asked = pop({ via: 'email', relay: null, email: null, kinds: KINDS }, KEY);
+    const r = render(Messages, { browser: phone('denied') });
+    await fireEvent.click(await waitFor(() => r.getByRole('button', { name: 'Turn on alerts' })));
+    await waitFor(() => expect(r.getByTestId('alerts').textContent).toContain('This phone blocks POP’s alerts.'));
+    expect(asked.some((a) => a.url === '/api/me/push')).toBe(false);
+  });
+
+  it('offers none where POP sends none, and says what a browser without them needs', async () => {
+    pop({ via: 'relay', relay: 'CS:S', email: null, kinds: [] });
+    const none = render(Messages, { browser: phone('granted') });
+    await waitFor(() => expect(none.getByTestId('messages')).toBeTruthy());
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect(none.queryByTestId('alerts')).toBeNull();
+    cleanup();
+    pop({ via: 'relay', relay: 'CS:S', email: null, kinds: [] }, KEY);
+    const old = render(Messages, { browser: null });
+    await waitFor(() => expect(old.getByTestId('alerts').textContent).toContain('add POP to your Home Screen'));
   });
 });

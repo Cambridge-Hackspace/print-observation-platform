@@ -1169,3 +1169,32 @@ pub struct ConfirmEmail {
 pub struct WantKind {
     pub wanted: bool,
 }
+
+/// `GET /api/push/key`: POP's key, for a phone to subscribe for alerts
+/// with (#70): uncompressed P-256, base64url.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct PushKey {
+    pub key: String,
+}
+
+/// `POST /api/me/push`: a phone's push subscription, as the browser's
+/// `PushSubscription.toJSON()` gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct PushSubscription {
+    pub endpoint: String,
+    pub keys: PushKeys,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct PushKeys {
+    /// The phone's P-256 key, base64url.
+    pub p256dh: String,
+    /// Its 16-byte auth secret, base64url.
+    pub auth: String,
+}
+
+/// `DELETE /api/me/push`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct PushUnsubscribe {
+    pub endpoint: String,
+}
