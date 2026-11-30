@@ -7,8 +7,13 @@ second, the slowest of each twenty frames, the slowest frame, and what drew
 them: WebGL or 2D, and the GPU the browser names (`SwiftShader` or
 `llvmpipe` is software, no GPU).
 
-Options, as a query: `size=600` draws it bigger; `mode=2d` draws it as a
-tower card does; `seconds=30` measures for longer.
+It draws it as the kiosk does: in 3D where the machine can, and in 2D
+where the browser has no GPU it uses or 3D turns too slowly, saying which
+and why.
+
+Options, as a query: `mode=webgl` measures 3D however slow; `mode=2d`
+draws it as a tower card does; `size=600` draws it bigger; `seconds=30`
+measures for longer.
 
 ## On the tower's own machine
 
@@ -27,7 +32,9 @@ With POP running at `POP_URL`:
     cd web
     POP_URL=http://127.0.0.1:8080 npx playwright test -c playwright.bench.config.ts
 
-It prints a `BENCH` line per size, and fails only if nothing was drawn.
+It prints a `BENCH` line for each: as the kiosk draws it, 3D however slow
+at 220 and 600 px, and 2D at 84 px. It fails if nothing was drawn, or if,
+left to choose, it kept 3D below 30 frames a second.
 This measures the machine it runs on, which is not the kiosk's unless it
 runs there.
 

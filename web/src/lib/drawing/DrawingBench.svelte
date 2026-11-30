@@ -17,11 +17,16 @@
   const size = Number(params.get('size') ?? 220);
   /** How long it's measured for, after a few seconds settling. */
   const seconds = Number(params.get('seconds') ?? 15);
-  const mode = params.get('mode') === '2d' ? '2d' : 'auto';
+  /** 'auto', as the kiosk draws it: 3D where the machine can, 2D where it
+   *  can't. 'webgl' measures 3D however slow; '2d', the flat view. */
+  const mode = (['2d', 'webgl'] as const).find((m) => m === params.get('mode')) ?? 'auto';
   const LAYERS = 300;
 
   type BenchResult = {
+    mode: string;
     renderer: string;
+    /** Why it's 2D, when 'auto' tried 3D first. */
+    fellBack: string | null;
     gpu: string | null;
     size: number;
     seconds: number;
@@ -67,7 +72,9 @@
           const total = times.reduce((a, b) => a + b, 0) / 1000;
           const sorted = [...times].sort((a, b) => a - b);
           result = {
+            mode,
             renderer: fig!.dataset.renderer!,
+            fellBack: fig!.dataset.fellBack || null,
             gpu: gpu(),
             size,
             seconds: Math.round(total * 10) / 10,
@@ -103,6 +110,10 @@
       <dd>{result.worstMs} ms</dd>
       <dt>Drawn with</dt>
       <dd>{result.renderer}{result.gpu ? `: ${result.gpu}` : ''}</dd>
+      {#if result.fellBack}
+        <dt>Drawn in 2D because</dt>
+        <dd>{result.fellBack === 'software' ? 'the browser draws WebGL in software: no GPU' : '3D turned too slowly'}</dd>
+      {/if}
       <dt>Measured over</dt>
       <dd>{result.frames} frames, {result.seconds} s</dd>
     </dl>

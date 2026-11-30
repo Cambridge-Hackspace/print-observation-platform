@@ -13,6 +13,7 @@
   import type { DrawingNow } from '../generated/DrawingNow';
   import { decode } from './decode';
   import { described, reached, scene, type Scene } from './scene';
+  import { isSoftware, rendererOf, tooSlow, SAMPLE } from './renderer';
 
   let {
     printer,
@@ -28,8 +29,10 @@
     now: DrawingNow;
     /** Its width and height, in CSS pixels. */
     size?: number;
-    /** 'auto' tries WebGL; '2d' never does (the tower's many small cards). */
-    mode?: 'auto' | '2d';
+    /** 'auto' turns it in WebGL where the machine can, and draws it in 2D
+     *  where it can't (software rendering, or too slow); '2d' never tries
+     *  (the tower's many small cards); 'webgl' never gives up (the bench). */
+    mode?: 'auto' | '2d' | 'webgl';
     /** Slowly turning, as the kiosk does when no one is touching it. */
     turning?: boolean;
     fallback?: Snippet;
@@ -47,6 +50,8 @@
   let canvas = $state<HTMLCanvasElement | null>(null);
   let sc = $state<Scene | null>(null);
   let renderer = $state<'webgl' | '2d' | null>(null);
+  /** Why it's 2D, when it was asked for 'auto' and tried WebGL first. */
+  let fellBack = $state<'software' | 'slow' | null>(null);
   let gl: Gl | null = null;
   let starting = false;
   let loadedFor = '';
@@ -85,18 +90,28 @@
   });
 
   async function start(s: Scene, c: HTMLCanvasElement) {
-    if (mode === 'auto' && typeof WebGLRenderingContext !== 'undefined') {
+    if (mode !== '2d' && typeof WebGLRenderingContext !== 'undefined') {
       try {
         gl = await webgl(s, c);
         renderer = 'webgl';
         draw();
         return;
-      } catch {
+      } catch (e) {
         gl = null;
+        if (e === SOFTWARE) fellBack = 'software';
       }
     }
     renderer = '2d';
     draw();
+  }
+
+  /** Give up turning: 2D from now on, on a fresh canvas (one that has had
+   *  WebGL can't be drawn on in 2D). */
+  function toFlat(why: 'software' | 'slow') {
+    gl?.dispose();
+    gl = null;
+    fellBack = why;
+    renderer = '2d';
   }
 
   function draw() {
@@ -172,12 +187,19 @@
 
   type Gl = { draw(at: DrawingNow): void; dispose(): void };
 
+  /** Thrown when the browser's WebGL is software, in 'auto'. */
+  const SOFTWARE = new Error('software rendering');
+
   /** A fixed three-quarter view, turning slowly when asked and motion is
    *  welcome; the geometry is uploaded once, and only how far along it is
    *  changes. */
   async function webgl(s: Scene, c: HTMLCanvasElement): Promise<Gl> {
     const THREE = await import('three');
     const r = new THREE.WebGLRenderer({ canvas: c, antialias: true, alpha: true });
+    if (mode === 'auto' && isSoftware(rendererOf(r.getContext()))) {
+      r.dispose();
+      throw SOFTWARE;
+    }
     r.setPixelRatio(globalThis.devicePixelRatio ?? 1);
     r.setSize(size, size, false);
     const geometry = new THREE.BufferGeometry();
@@ -257,11 +279,19 @@
     place();
     let frame = 0;
     let last = 0;
+    // The first frames of turning, timed: too slow, and it's drawn in 2D.
+    const timed: number[] = [];
     const spin = (t: number) => {
+      if (last) timed.length < SAMPLE && timed.push(t - last);
       angle += ((t - (last || t)) / 1000) * 0.15;
       last = t;
       place();
       r.render(world, camera);
+      if (mode === 'auto' && timed.length === SAMPLE && tooSlow(timed)) {
+        frame = 0;
+        toFlat('slow');
+        return;
+      }
       frame = requestAnimationFrame(spin);
     };
     if (turning && !reduced) frame = requestAnimationFrame(spin);
@@ -295,11 +325,14 @@
   data-stopped={now.stopped}
   data-approximate={now.approximate}
   data-renderer={renderer ?? 'none'}
+  data-fell-back={fellBack ?? ''}
   class:stopped={now.stopped}
   style:width="{size}px"
 >
   {#if sc}
-    <canvas bind:this={canvas} width={size} height={size} style:width="{size}px" style:height="{size}px" aria-hidden="true"></canvas>
+    {#key fellBack}
+      <canvas bind:this={canvas} width={size} height={size} style:width="{size}px" style:height="{size}px" aria-hidden="true"></canvas>
+    {/key}
   {:else}
     {@render fallback?.()}
   {/if}
