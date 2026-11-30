@@ -21,6 +21,7 @@
     mode = 'auto',
     turning = false,
     fallback,
+    src,
   }: {
     /** Its BAM! id. */
     printer: string;
@@ -32,6 +33,9 @@
     /** Slowly turning, as the kiosk does when no one is touching it. */
     turning?: boolean;
     fallback?: Snippet;
+    /** Where the drawing comes from: the printer's print, unless the bench
+     *  (/bench/drawing) gives its own. */
+    src?: string;
   } = $props();
 
   // Round 6's colors, as numbers for the renderers (design/tokens.css).
@@ -61,7 +65,7 @@
 
   async function load(key: string) {
     try {
-      const res = await fetch(`/api/printers/${encodeURIComponent(printer)}/drawing`);
+      const res = await fetch(src ?? `/api/printers/${encodeURIComponent(printer)}/drawing`);
       // A refusal is no drawing, and decodes as none.
       const d = decode(new Uint8Array(await res.arrayBuffer()));
       if (!d || !alive || key !== loadedFor) return;
