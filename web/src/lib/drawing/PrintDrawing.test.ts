@@ -74,3 +74,12 @@ describe('the print as it builds', () => {
     expect(fig.textContent).not.toContain('About here');
   });
 });
+
+describe('a drawing from elsewhere', () => {
+  it('is fetched from where it is given, not from the printer (the bench)', async () => {
+    const asked = serve();
+    const r = render(PrintDrawing, { printer: 'bench', now: NOW, src: '/bench/cylinder-300.drawing' });
+    await waitFor(() => expect(r.container.querySelector('canvas')).not.toBeNull());
+    expect(asked).toEqual(['/bench/cylinder-300.drawing']);
+  });
+});
