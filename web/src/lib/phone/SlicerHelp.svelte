@@ -2,7 +2,7 @@
   // Adding POP to your slicer, step by step (#42): POP answers as OctoPrint
   // does (#37), so a slicer adds it as a physical printer of that type, with
   // POP's address and one of your keys (#13).
-  import { SLICERS, type Slicer } from './slicers';
+  import { SLICERS, type Shot, type Slicer } from './slicers';
 
   let {
     /** Where a slicer reaches POP: its public address, or this page's. */
@@ -46,14 +46,22 @@
     {/each}
   </fieldset>
 
+  {#snippet shots(list: Shot[])}
+    {#each list as s (s.src)}
+      <img class="shot" src={s.src} alt={s.alt} width={s.width} height={s.height} loading="lazy" />
+    {/each}
+  {/snippet}
   <ol class="steps" data-testid="steps">
     <li>Make a key above, named for this slicer, and copy it.</li>
-    <li>{slicer.open}</li>
-    <li>Set <strong>{slicer.hostTypeField}</strong> to <strong>{slicer.hostType}</strong>.</li>
+    <li>{slicer.open}{@render shots(slicer.shots.open)}</li>
+    <li>
+      Set <strong>{slicer.hostTypeField}</strong> to <strong>{slicer.hostType}</strong>.{#if slicer.hostTypeStarts}{' '}It starts
+        as {slicer.hostTypeStarts}.{/if}
+    </li>
     <li>In <strong>{slicer.addressField}</strong>, enter <code>{address}</code>.</li>
-    <li>In <strong>{slicer.keyField}</strong>, paste your key.</li>
-    <li>Click <strong>Test</strong>. When it says it connected, click <strong>OK</strong>.</li>
-    <li>{slicer.send}</li>
+    <li>In <strong>{slicer.keyField}</strong>, paste your key.{@render shots(slicer.shots.fields)}</li>
+    <li>Click <strong>Test</strong>. When it says it connected, click <strong>OK</strong>.{@render shots(slicer.shots.test)}</li>
+    <li>{slicer.send}{@render shots(slicer.shots.send)}</li>
   </ol>
   <p class="muted">{slicer.note}</p>
 </section>
@@ -126,6 +134,14 @@
   .pick label:focus-within {
     outline: 2px solid var(--pop-butter);
     outline-offset: 2px;
+  }
+  .shot {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin-top: 8px;
+    border: 2px solid var(--pop-line);
+    border-radius: var(--pop-radius);
   }
   .steps {
     margin: 0;
