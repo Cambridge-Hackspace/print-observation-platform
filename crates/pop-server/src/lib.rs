@@ -119,8 +119,11 @@ pub struct AppState {
     pub card_sign_ins: Option<card_sign_in::CardSignIns>,
     /// Where training comes from (#17).
     pub training: config::Training,
-    /// Whose relay sends members their messages (#70), by its name.
+    /// Whose relay sends members their messages (#70), by its name; or
+    /// "email" when POP emails them itself.
     pub messages: Option<String>,
+    /// POP's own email to members (#70), when it runs without CS:S.
+    pub email: Option<messages::Mailer>,
     /// What is on each printer's bed (#36).
     pub beds: bed::Beds,
     /// How to send each running printer a print (#45), kept by the runner.
@@ -167,6 +170,7 @@ impl AppState {
             card_sign_ins: None,
             training: config::Training::default(),
             messages: None,
+            email: None,
         }
     }
 
@@ -194,6 +198,13 @@ impl AppState {
     /// Say messages go through this provider's relay (#70).
     pub fn with_messages(mut self, provider: impl Into<String>) -> Self {
         self.messages = Some(provider.into());
+        self
+    }
+
+    /// Say POP emails members their messages itself (#70).
+    pub fn with_email(mut self, m: messages::Mailer) -> Self {
+        self.messages = Some("email".to_owned());
+        self.email = Some(m);
         self
     }
 
@@ -480,6 +491,49 @@ pub fn routes() -> Vec<Route> {
             need: Need::Account,
             reach: Reach::Anywhere,
             handler: delete(prints::delete),
+        },
+        // ---- a member's personal messages by email (#70): their own ----
+        Route {
+            method: Method::GET,
+            path: "/api/me/messages",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(messages::mine),
+        },
+        Route {
+            method: Method::PUT,
+            path: "/api/me/messages/email",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: put(messages::set_email),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/me/messages/email",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: delete(messages::drop_email),
+        },
+        Route {
+            method: Method::PUT,
+            path: "/api/me/messages/kinds/{kind}",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: put(messages::want),
+        },
+        // The emailed link's token, and the member signed in whose it is:
+        // no public route changes anything but a sign-in.
+        Route {
+            method: Method::POST,
+            path: "/api/messages/confirm",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: post(messages::confirm),
         },
         // "Tell me when it's done" (#62): the owner's own switch.
         Route {

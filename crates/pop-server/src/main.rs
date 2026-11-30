@@ -525,10 +525,30 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let (told, _notices) =
         pop_server::notices::spawn(state.tower.clone(), notifier.clone(), state.events.clone());
     // A free printer goes to the first in its line (#46), and the group hears.
-    // Personal messages (#70), through CS:S's relay when it is set.
+    // Personal messages (#70), through CS:S's relay when it is set, or by
+    // POP's own email without CS:S; never both (config::validate_messages).
     let messages = match (&state.sign_ins, config.messages.provider.as_str()) {
+        (_, "") if !config.messages.email.host.is_empty() => {
+            let mailer = pop_server::messages::Mailer::new(&config.messages.email)
+                .map_err(|e| format!("[messages.email]: {e}"))?;
+            tracing::info!(
+                "personal messages go by email, through {}",
+                config.messages.email.host
+            );
+            state = state.clone().with_email(mailer.clone());
+            Some((
+                pop_server::messages::Messages::email(
+                    state.db.clone(),
+                    mailer,
+                    &config.server.public_url,
+                ),
+                "email".to_owned(),
+            ))
+        }
         (_, "") => {
-            tracing::info!("no personal messages: [messages] provider is not set");
+            tracing::info!(
+                "no personal messages: neither [messages] provider nor [messages.email] host is set"
+            );
             None
         }
         (Some(s), provider) => {

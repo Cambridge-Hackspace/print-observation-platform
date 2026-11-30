@@ -1,5 +1,6 @@
 <script lang="ts">
   import Keys from './Keys.svelte';
+  import Messages from './Messages.svelte';
   import Prints from './Prints.svelte';
   import SlicerHelp from './SlicerHelp.svelte';
   // The phone app's shell (#60): the space's printers, live; the guides; and
@@ -16,7 +17,7 @@
   import { byNeed, card, need, type Need } from '../tower/need';
   import type { User } from '../generated/User';
   import SignIn from '../admin/SignIn.svelte';
-  import { tabFrom, watchHash, watching, type Tab } from './tabs';
+  import { confirming, tabFrom, watchHash, watching, type Tab } from './tabs';
   import Watch from './Watch.svelte';
 
   let connection: Connection = $state('connecting');
@@ -25,7 +26,11 @@
   let me: User | null = $state(null);
   // Back from a provider without a sign-in (#14): the form says why.
   let signingIn = $state(new URLSearchParams(location.search).has('sign_in'));
-  let tab: Tab = $state(tabFrom(location.hash));
+  // An emailed link to confirm an address (#70) opens on the You tab, and
+  // confirms it once the member is signed in.
+  let token = confirming(location.hash);
+  let tab: Tab = $state(token ? 'you' : tabFrom(location.hash));
+  let confirmed: { ok: boolean; words: string } | null = $state(null);
   let watched: string | null = $state(watching(location.hash));
 
   const printers = $derived(byNeed(screen.printers));
@@ -49,14 +54,32 @@
   };
   onMount(async () => {
     window.addEventListener('hashchange', onHash);
+    // Off the address at once, so a reload doesn't send it again.
+    if (token) history.replaceState(null, '', '#you');
     const a = await call<User>('GET', '/api/me');
     if (a.ok) me = a.data;
+    await confirm();
   });
   onDestroy(() => {
     stop();
     clearInterval(tick);
     window.removeEventListener('hashchange', onHash);
   });
+
+  /** Confirm the emailed address the page was opened for, once signed in. */
+  async function confirm() {
+    if (!token) return;
+    if (!me) {
+      confirmed = { ok: false, words: 'Sign in to confirm your email address.' };
+      return;
+    }
+    const t = token;
+    token = null;
+    const c = await call<unknown>('POST', '/api/messages/confirm', { token: t });
+    confirmed = c.ok
+      ? { ok: true, words: 'Your email address is confirmed. POP will email you about your prints.' }
+      : { ok: false, words: c.error };
+  }
 
   async function signOut() {
     await call('DELETE', '/api/session');
@@ -71,6 +94,7 @@
     onsignedin={(u) => {
       me = u;
       signingIn = false;
+      void confirm();
     }}
     oncancel={() => (signingIn = false)}
   />
@@ -134,10 +158,14 @@
         {/if}
       {:else}
         <h1>You</h1>
+        {#if confirmed}
+          <p class:problem={!confirmed.ok} role={confirmed.ok ? 'status' : 'alert'} data-testid="confirmed">{confirmed.words}</p>
+        {/if}
         {#if me}
           <p>Signed in as <strong use:sensitive={'name'}>{me.name}</strong> (<span use:sensitive={'name'}>{me.username}</span>).</p>
           {#if me.role === 'admin'}<p><a href="/admin">Open the admin desk</a></p>{/if}
           <button type="button" class="action" onclick={signOut}>Sign out</button>
+          <Messages />
           <Keys address={screen.status?.public_url ?? location.origin} />
           <SlicerHelp address={screen.status?.public_url ?? location.origin} />
         {:else}
@@ -277,6 +305,9 @@
   }
   .job {
     font-size: 15px;
+  }
+  .problem {
+    color: var(--pop-coral);
   }
   .action {
     align-self: flex-start;

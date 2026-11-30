@@ -1110,3 +1110,62 @@ pub struct ErrorGuide {
 pub struct LinkGuide {
     pub guide: Option<String>,
 }
+
+/// How a member's personal messages reach them (#70).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MessagesVia {
+    /// CS:S's relay: they choose where and which in CS:S, and POP keeps no
+    /// address.
+    Relay,
+    /// POP's own email, to the address they confirm here.
+    Email,
+    /// POP sends none.
+    None,
+}
+
+/// `GET /api/me/messages`: how a member's messages reach them (#70).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct MyMessages {
+    pub via: MessagesVia,
+    /// With the relay, whose: "CS:S".
+    pub relay: Option<String>,
+    /// By email, the address they gave, if any.
+    pub email: Option<MyEmail>,
+    /// By email, each kind and whether they want it. Empty otherwise.
+    pub kinds: Vec<MessageKind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct MyEmail {
+    pub address: String,
+    /// They followed the link POP sent there; until then, nothing is sent.
+    pub confirmed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct MessageKind {
+    /// `print.done`.
+    pub kind: String,
+    /// "Your print is done".
+    pub label: String,
+    pub wanted: bool,
+}
+
+/// `PUT /api/me/messages/email`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct NewEmail {
+    pub address: String,
+}
+
+/// `POST /api/messages/confirm`: the token from the link POP emailed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct ConfirmEmail {
+    pub token: String,
+}
+
+/// `PUT /api/me/messages/kinds/{kind}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+pub struct WantKind {
+    pub wanted: bool,
+}
