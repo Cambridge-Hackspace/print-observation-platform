@@ -55,8 +55,19 @@ print", the phone's watch page and the tower's cards:
   cards, too many for each to have its own WebGL): the part from above, the
   layer under this one, this one up to the nozzle, and the top layer's
   outline as the ghost.
+- **Which, decided on the machine.** Where the browser draws WebGL in
+  software (no GPU it uses: SwiftShader, llvmpipe), the drawing is 2D from
+  the start. Where it has a GPU but the turning part's typical frame over
+  its first 45 takes longer than a thirtieth of a second, it switches to 2D
+  and stays there. On a machine with no GPU, turning 3D managed 7 frames a
+  second and 2D 60 (`tools/drawing-bench`).
 - Until the drawing arrives, or for a print POP has no drawing of, the
   printer's still picture.
 
-Not measured: the kiosk hardware's frame rate on a 300-layer part (#10).
-Nothing here has run on a Raspberry Pi.
+`/bench/drawing` measures it on any machine (`tools/drawing-bench`). Not
+measured yet: the tower's own machine (#241).
+
+To tell whether a machine has a GPU the browser uses: `/bench/drawing`, or
+`chrome://gpu`, names the renderer. In an LXC container, a GPU is there only
+when the host passes `/dev/dri` in (`ls /dev/dri` shows `renderD128`); the
+host's `lspci` shows what GPU it has.
