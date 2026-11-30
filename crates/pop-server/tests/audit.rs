@@ -266,6 +266,16 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
         "tests/messages_email.rs: a_member_confirms_their_address_and_is_emailed_what_they_want (records nothing: a member's own address)",
     ),
     (
+        "POST",
+        "/api/me/push",
+        "tests/push.rs: a_phone_that_allows_alerts_is_sent_each_message_encrypted_for_it (records nothing: a member's own phone)",
+    ),
+    (
+        "DELETE",
+        "/api/me/push",
+        "tests/push.rs: a_phone_that_stops_alerts_or_whose_push_service_says_it_has_gone_is_sent_no_more (records nothing: a member's own phone)",
+    ),
+    (
         "PUT",
         "/api/prints/{id}/tell-me",
         "tests/send.rs: a_member_who_asked_is_told_when_their_print_needs_a_hand_and_when_its_done (records nothing: a member's wish about their own print)",

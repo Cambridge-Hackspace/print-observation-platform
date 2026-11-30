@@ -571,9 +571,39 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }
         (None, _) => unreachable!("a messages provider is a sign-in provider"),
     };
+    // Alerts on members' phones (#70), wherever POP sends messages: a phone
+    // allows them only from a page served over HTTPS.
+    let pusher = match &messages {
+        Some(_) if config.server.public_url.starts_with("https://") => {
+            match pop_server::push::Pusher::load(
+                state.db.clone(),
+                &config.server.public_url,
+                pop_server::push::PUSH_SERVICES,
+            )
+            .await
+            {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    tracing::error!("alerts on members' phones are off: {e}");
+                    None
+                }
+            }
+        }
+        Some(_) => {
+            tracing::info!("no alerts on members' phones: server.public_url isn't https://");
+            None
+        }
+        None => None,
+    };
     let messages = messages.map(|(m, label)| {
         state = state.clone().with_messages(label);
-        m
+        match &pusher {
+            Some(p) => {
+                state = state.clone().with_push(p.clone());
+                m.with_push(p.clone())
+            }
+            None => m,
+        }
     });
     let _messages = messages.clone().map(pop_server::messages::spawn);
     // "Tell me when it's done" (#62).

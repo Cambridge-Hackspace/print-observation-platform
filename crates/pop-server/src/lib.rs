@@ -29,6 +29,7 @@ pub mod notify;
 pub mod pins;
 pub mod printers;
 pub mod prints;
+pub mod push;
 pub mod report;
 pub mod run;
 pub mod secrets;
@@ -124,6 +125,8 @@ pub struct AppState {
     pub messages: Option<String>,
     /// POP's own email to members (#70), when it runs without CS:S.
     pub email: Option<messages::Mailer>,
+    /// Alerts on members' phones (#70), where POP sends messages.
+    pub push: Option<push::Pusher>,
     /// What is on each printer's bed (#36).
     pub beds: bed::Beds,
     /// How to send each running printer a print (#45), kept by the runner.
@@ -171,6 +174,7 @@ impl AppState {
             training: config::Training::default(),
             messages: None,
             email: None,
+            push: None,
         }
     }
 
@@ -198,6 +202,12 @@ impl AppState {
     /// Say messages go through this provider's relay (#70).
     pub fn with_messages(mut self, provider: impl Into<String>) -> Self {
         self.messages = Some(provider.into());
+        self
+    }
+
+    /// Say POP pushes alerts to members' phones (#70).
+    pub fn with_push(mut self, p: push::Pusher) -> Self {
+        self.push = Some(p);
         self
     }
 
@@ -524,6 +534,31 @@ pub fn routes() -> Vec<Route> {
             need: Need::Account,
             reach: Reach::Anywhere,
             handler: put(messages::want),
+        },
+        // ---- alerts on a member's phone (#70) ----
+        Route {
+            method: Method::GET,
+            path: "/api/push/key",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(push::key),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/me/push",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: post(push::subscribe),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/me/push",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: delete(push::unsubscribe),
         },
         // The emailed link's token, and the member signed in whose it is:
         // no public route changes anything but a sign-in.

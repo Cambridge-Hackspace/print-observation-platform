@@ -93,6 +93,9 @@ fn export(dir: &Path) {
     pop_server::api::NewEmail::export_all_to(dir).unwrap();
     pop_server::api::ConfirmEmail::export_all_to(dir).unwrap();
     pop_server::api::WantKind::export_all_to(dir).unwrap();
+    pop_server::api::PushKey::export_all_to(dir).unwrap();
+    pop_server::api::PushSubscription::export_all_to(dir).unwrap();
+    pop_server::api::PushUnsubscribe::export_all_to(dir).unwrap();
     pop_server::api::AdminGuide::export_all_to(dir).unwrap();
     NewCheckMode::export_all_to(dir).unwrap();
     pop_server::send::SendPrint::export_all_to(dir).unwrap();

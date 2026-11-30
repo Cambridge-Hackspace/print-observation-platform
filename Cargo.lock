@@ -2413,6 +2413,7 @@ name = "pop-server"
 version = "0.1.2"
 dependencies = [
  "argon2",
+ "aws-lc-rs",
  "axum",
  "base64 0.22.1",
  "chacha20poly1305",
