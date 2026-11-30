@@ -186,3 +186,20 @@ provider = ""
 # delivers each as the member chose in CS:S, and POP never knows where. It
 # needs a client secret, and the notify:members scope in CS:S. Empty: none.
 provider = ""
+
+[messages.email]
+# Without CS:S: POP emails a member who gave it their address and confirmed
+# it, the kinds they chose. Not beside provider above: with CS:S, CS:S
+# delivers, and POP keeps no address. Needs server.public_url, for the link
+# each member confirms their address by. Empty host: no email.
+host = ""
+port = 587
+# "starttls" (port 587), "tls" (465), or "none", only to a server on this
+# machine.
+security = "starttls"
+# POP's login on the server, if it asks for one. The password is a secret:
+# give it as POP_MESSAGES_EMAIL_PASSWORD, not here.
+username = ""
+password = ""
+# Who the messages are from, as "POP <pop@example.org>".
+from = ""

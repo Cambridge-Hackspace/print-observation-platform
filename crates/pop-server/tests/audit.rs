@@ -243,6 +243,28 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
         "/api/admin/kiosks/{id}/card-reader",
         "tests/card_sign_in.rs: a_card_reader_belongs_to_one_kiosk_and_is_recorded",
     ),
+    // #70: a member's own address and choices, recorded nowhere: who they
+    // want email from is theirs, not the space's.
+    (
+        "PUT",
+        "/api/me/messages/email",
+        "tests/messages_email.rs: a_member_confirms_their_address_and_is_emailed_what_they_want (records nothing: a member's own address)",
+    ),
+    (
+        "DELETE",
+        "/api/me/messages/email",
+        "tests/messages_email.rs: a_member_who_forgets_their_address_is_emailed_nothing_more (records nothing: a member's own address)",
+    ),
+    (
+        "PUT",
+        "/api/me/messages/kinds/{kind}",
+        "tests/messages_email.rs: a_member_confirms_their_address_and_is_emailed_what_they_want (records nothing: a member's own choice)",
+    ),
+    (
+        "POST",
+        "/api/messages/confirm",
+        "tests/messages_email.rs: a_member_confirms_their_address_and_is_emailed_what_they_want (records nothing: a member's own address)",
+    ),
     (
         "PUT",
         "/api/prints/{id}/tell-me",

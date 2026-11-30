@@ -33,3 +33,10 @@ export function watchHash(printer: string): string {
 export function followUrl(publicUrl: string, printer: string): string {
   return new URL(watchHash(printer), publicUrl).toString();
 }
+
+/** The token of an emailed link to confirm an address (#70), if `hash` is
+ *  one: `#confirm-email/<token>`. */
+export function confirming(hash: string): string | null {
+  const m = /^#confirm-email\/([0-9a-f]{64})$/.exec(hash);
+  return m ? m[1]! : null;
+}

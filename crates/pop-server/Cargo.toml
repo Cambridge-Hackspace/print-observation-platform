@@ -24,6 +24,10 @@ clap = { version = "4", features = ["derive", "env"] }
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
+# Email to members when POP runs without CS:S (#70): SMTP over rustls, with
+# aws-lc-rs and the machine's own trusted certificates, as the rest of POP's
+# TLS is. 0.11.24 is under two weeks old.
+lettre = { version = "=0.11.23", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
 ipnet = { version = "2", features = ["serde"] }
 # This machine's MAC address, which CS:S records when POP registers (#18).
 mac_address = "1.1"

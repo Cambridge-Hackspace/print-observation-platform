@@ -39,8 +39,9 @@ pub struct Config {
     pub messages: Messages,
 }
 
-/// Personal messages to a member about their own print (#70), through
-/// CS:S's notification relay. Off while `provider` is empty.
+/// Personal messages to a member about their own print (#70): through
+/// CS:S's notification relay, or, without CS:S, by email from POP itself.
+/// Never both. Off while neither is set.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
 pub struct Messages {
@@ -48,6 +49,67 @@ pub struct Messages {
     /// each message with its own client secret, and CS:S delivers it as the
     /// member chose there.
     pub provider: String,
+    pub email: Email,
+}
+
+/// Email from POP to members who gave it their address and confirmed it
+/// (#70). Off while `host` is empty.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Email {
+    /// The SMTP server POP sends through.
+    pub host: String,
+    pub port: u16,
+    pub security: EmailSecurity,
+    /// POP's login on it, if it asks for one.
+    pub username: String,
+    /// A secret: give it as `POP_MESSAGES_EMAIL_PASSWORD`, not here.
+    pub password: String,
+    /// Who the messages are from: `POP <pop@example.org>`.
+    pub from: String,
+}
+
+impl Default for Email {
+    fn default() -> Self {
+        Self {
+            host: String::new(),
+            port: 587,
+            security: EmailSecurity::default(),
+            username: String::new(),
+            password: String::new(),
+            from: String::new(),
+        }
+    }
+}
+
+impl fmt::Debug for Email {
+    // Never the password.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Email")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("security", &self.security)
+            .field("username", &self.username)
+            .field(
+                "password",
+                &if self.password.is_empty() { "" } else { "****" },
+            )
+            .field("from", &self.from)
+            .finish()
+    }
+}
+
+/// How POP's connection to the SMTP server is kept private.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum EmailSecurity {
+    /// Plain, then upgraded to TLS before anything is sent (port 587).
+    #[default]
+    Starttls,
+    /// TLS from the start (port 465).
+    Tls,
+    /// None: only to a server on this machine.
+    None,
 }
 
 /// Where training comes from (#17): which printers a member may use.
@@ -475,6 +537,41 @@ impl Config {
 
     fn validate_messages(&self) -> Result<(), ConfigError> {
         let m = &self.messages;
+        let e = &m.email;
+        if !e.host.is_empty() {
+            if !m.provider.is_empty() {
+                return Err(err(
+                    "messages.email.host",
+                    "is set beside messages.provider: with CS:S, CS:S delivers members' messages and POP keeps no address, so leave one of them empty".to_owned(),
+                ));
+            }
+            if e.from.parse::<lettre::message::Mailbox>().is_err() {
+                return Err(err(
+                    "messages.email.from",
+                    format!(
+                        "{:?}: expected who POP's email is from, as \"POP <pop@example.org>\"",
+                        e.from
+                    ),
+                ));
+            }
+            if e.security == EmailSecurity::None
+                && !matches!(e.host.as_str(), "localhost" | "127.0.0.1" | "::1")
+            {
+                return Err(err(
+                    "messages.email.security",
+                    format!(
+                        "\"none\" sends members' addresses and messages unencrypted: only to a server on this machine, not {:?}",
+                        e.host
+                    ),
+                ));
+            }
+            if self.server.public_url.is_empty() {
+                return Err(err(
+                    "server.public_url",
+                    "is not set, with email to members: each member confirms their address by a link to POP".to_owned(),
+                ));
+            }
+        }
         if m.provider.is_empty() {
             return Ok(());
         }
@@ -725,6 +822,16 @@ impl Config {
         }
         set("POP_TRAINING_PROVIDER", &mut self.training.provider);
         set("POP_MESSAGES_PROVIDER", &mut self.messages.provider);
+        set("POP_MESSAGES_EMAIL_HOST", &mut self.messages.email.host);
+        set(
+            "POP_MESSAGES_EMAIL_USERNAME",
+            &mut self.messages.email.username,
+        );
+        set(
+            "POP_MESSAGES_EMAIL_PASSWORD",
+            &mut self.messages.email.password,
+        );
+        set("POP_MESSAGES_EMAIL_FROM", &mut self.messages.email.from);
         set("POP_FEEDBACK_APP_ID", &mut self.feedback.app_id);
         for p in &mut self.sign_in.providers {
             let var = p.secret_var();
@@ -1131,6 +1238,53 @@ mod tests {
             toml::from_str::<Config>(&base.replace("\"css\"\nprovider", "\"saml\"\nprovider"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn email_to_members_needs_a_sender_privacy_and_a_link_and_never_beside_the_relay() {
+        let base = "[server]\npublic_url = \"https://pop.example.org\"\n[messages.email]\nhost = \"smtp.example.org\"\nusername = \"pop\"\nfrom = \"POP <pop@example.org>\"\n";
+        let c: Config = toml::from_str(base).unwrap();
+        assert_eq!(c.validate_sign_in(), Ok(()));
+        assert_eq!(
+            (c.messages.email.port, c.messages.email.security),
+            (587, EmailSecurity::Starttls)
+        );
+        let relay = "[[sign_in.providers]]\nid = \"css\"\nlabel = \"CS:S\"\nissuer = \"https://css.example.org\"\nclient_id = \"pop\"\nclient_secret = \"s\"\n[messages]\nprovider = \"css\"\n";
+        for (edit, key) in [
+            (format!("{relay}{base}"), "messages.email.host"),
+            (
+                base.replace("POP <pop@example.org>", "pop"),
+                "messages.email.from",
+            ),
+            (
+                format!("{base}security = \"none\"\n"),
+                "messages.email.security",
+            ),
+            (
+                base.replace(
+                    "public_url = \"https://pop.example.org\"",
+                    "public_url = \"\"",
+                ),
+                "server.public_url",
+            ),
+        ] {
+            let c: Config = toml::from_str(&edit).unwrap_or_else(|e| panic!("{edit}: {e}"));
+            assert_eq!(
+                c.validate_sign_in().map_err(|e| e.key),
+                Err(key.to_owned()),
+                "{edit}"
+            );
+        }
+        // Unencrypted only to this machine.
+        let local: Config = toml::from_str(
+            &format!("{base}security = \"none\"\n").replace("smtp.example.org", "localhost"),
+        )
+        .unwrap();
+        assert_eq!(local.validate_sign_in(), Ok(()));
+        // The password never shows.
+        let mut secret = c.messages.email.clone();
+        secret.password = "hunter2".into();
+        assert!(!format!("{secret:?}").contains("hunter2"));
     }
 
     #[test]

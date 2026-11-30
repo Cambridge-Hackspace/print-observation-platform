@@ -50,7 +50,44 @@ it is, POP gives up and logs an error. A message carries a key, so one CS:S
 took but whose answer was lost is never delivered twice. A member who has
 never signed in with CS:S can't be named to it, and gets none.
 
-## Without CS:S
+## By email, without CS:S
 
-With no provider set, POP sends no personal messages. Email from POP itself,
-and web push to POP's phone app, are later work.
+Without CS:S, POP can email members itself, through an SMTP server:
+
+```toml
+[messages.email]
+host = "smtp.example.org"
+port = 587
+security = "starttls"   # or "tls" (465), or "none" only to this machine
+username = "pop"         # the password: POP_MESSAGES_EMAIL_PASSWORD
+from = "POP <pop@example.org>"
+```
+
+It needs `server.public_url`, for the link each member confirms their
+address by. It can't be set beside `[messages] provider`: with CS:S, CS:S
+delivers members' messages, and POP keeps no address.
+
+- **A member gives POP their address** on the phone, under **You →
+  Messages about your prints**. POP emails a link there, good for a day,
+  and sends that address nothing else until they open it, signed in as
+  themselves. A member can ask
+  for a link once a minute, so POP can't be made to email anyone over and
+  over.
+- **They choose which kinds** they want, from the table above. Each kind is
+  wanted until they say otherwise.
+- **They can forget their address** there too. POP then emails them
+  nothing more.
+- Every email says how to change or stop them.
+
+A message to a member with no confirmed address, or of a kind they don't
+want, is given up at once, and logged. An SMTP server that can't take one
+right now (a 4xx answer, or no answer) is tried again on the same schedule
+as CS:S's relay. One it refuses for good (5xx) is given up and logged.
+
+Neither the address nor the choices go in the audit log: they are each
+member's own.
+
+## Without either
+
+With neither set, POP sends no personal messages. Web push to POP's phone
+app is later work.
