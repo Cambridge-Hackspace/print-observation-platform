@@ -2327,7 +2327,7 @@ dependencies = [
 
 [[package]]
 name = "pop-fakes"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "axum",
  "pop-integrations",
@@ -2338,7 +2338,7 @@ dependencies = [
 
 [[package]]
 name = "pop-gcode"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -2347,7 +2347,7 @@ dependencies = [
 
 [[package]]
 name = "pop-integrations"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -2372,7 +2372,7 @@ dependencies = [
 
 [[package]]
 name = "pop-printers"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "axum",
  "bytes",
@@ -2400,7 +2400,7 @@ dependencies = [
 
 [[package]]
 name = "pop-release"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "ed25519-dalek",
  "ml-dsa",
@@ -2410,7 +2410,7 @@ dependencies = [
 
 [[package]]
 name = "pop-server"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -2457,7 +2457,7 @@ dependencies = [
 
 [[package]]
 name = "pop-updater"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "axum",
  "ed25519-dalek",
