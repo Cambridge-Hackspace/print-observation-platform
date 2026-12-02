@@ -45,6 +45,7 @@ const ONLINE: &str = "203.0.113.9:5000";
 
 struct Pop {
     app: Router,
+    db: sqlx::SqlitePool,
     fake: FakeBam,
     view: tokio::sync::watch::Receiver<pop_integrations::sync::View>,
     member: String,
@@ -82,9 +83,9 @@ async fn pop() -> Pop {
     let source = FilamentSource {
         view: view.clone(),
         fields: FilamentFields::default(),
-        client: None,
+        client: Some(Bam::new(fake.url(), TOKEN).unwrap()),
     };
-    let state = AppState::new(db, Arc::new(Embedded))
+    let state = AppState::new(db.clone(), Arc::new(Embedded))
         .with_access(config::Access {
             local_networks: vec!["192.168.1.0/24".parse().unwrap()],
             trusted_proxies: vec![],
@@ -97,6 +98,7 @@ async fn pop() -> Pop {
         std::time::Instant::now(),
     );
     Pop {
+        db,
         app: router(state),
         fake,
         view,
@@ -176,6 +178,7 @@ async fn the_spools_are_read_from_the_category_and_its_subcategories() {
             brand: Some("Polymaker".into()),
             bought: Some(Bought::Communal),
             swatch: None,
+            tare: None,
             // 800, less the 120 a print used before POP looked.
             grams: 680,
             running_low: false,
@@ -277,6 +280,7 @@ fn a_spool_is_stock_in_grams_and_its_fields_are_as_mapped() {
         brand: "make".into(),
         bought: "paid".into(),
         swatch: "hex".into(),
+        tare: "empty".into(),
     };
     let s = pop_server::filament::spool(
         &asset(
@@ -380,6 +384,7 @@ fn spool(material: &str, color: &str, grams: i64) -> Spool {
         brand: None,
         bought: Some(Bought::Space),
         swatch: None,
+        tare: None,
         grams,
         running_low: false,
     }
@@ -769,4 +774,288 @@ fn weights_read_as_the_shelf_shows_them() {
     assert_eq!(weight(1950), "2 kg");
     assert_eq!(weight(2149), "2.1 kg");
     assert_eq!(weight(12_000), "12 kg");
+}
+
+// ---- weighing a spool back in (#79) ---------------------------------------------
+
+async fn post(
+    app: &Router,
+    uri: &str,
+    from: &str,
+    cookie: Option<&str>,
+    body: Value,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(c) = cookie {
+        req = req.header(header::COOKIE, c);
+    }
+    let mut req = req.body(Body::from(body.to_string())).unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo(from.parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let code = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+impl Pop {
+    async fn weigh(
+        &self,
+        spool: &str,
+        from: &str,
+        cookie: Option<&str>,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let uri = format!("/api/filament/{}/weigh", self.fake.id(spool));
+        post(&self.app, &uri, from, cookie, body).await
+    }
+
+    async fn audit(&self) -> Vec<String> {
+        sqlx::query_scalar("SELECT summary FROM audit WHERE kind = 'spool_weighed' ORDER BY id")
+            .fetch_all(&self.db)
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_spool_weighed_back_in_tells_bam_and_is_recorded() {
+    let pop = pop().await;
+    pop.until("its spools", |f| f.spools.len() == 5).await;
+    let coral = pop.fake.id("coral").to_owned();
+    // On the Voron, as the last print there said (#78).
+    sqlx::query(
+        "INSERT INTO printer_spools (printer, spool, at) VALUES ('voron', ?, 1), ('mk4', 'another', 1)",
+    )
+    .bind(&coral)
+    .execute(&pop.db)
+    .await
+    .unwrap();
+
+    let (code, body) = pop
+        .weigh(
+            "coral",
+            LOCAL,
+            Some(&pop.member),
+            serde_json::json!({ "grams": 655 }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["grams"], 655);
+    assert_eq!(body["id"], coral.as_str());
+    assert_eq!(pop.fake.stock(&coral), Some(655));
+    assert!(
+        pop.fake
+            .requests()
+            .contains(&format!("POST /api/v1/assets/{coral}/quantity")),
+        "{:?}",
+        pop.fake.requests()
+    );
+    assert_eq!(
+        pop.audit().await,
+        ["Grace weighed \"PLA Coral\" back in: 655 g (was 680 g)"]
+    );
+    // Back on the shelf: on no printer, and only it.
+    let on: Vec<(String, String)> = sqlx::query_as("SELECT printer, spool FROM printer_spools")
+        .fetch_all(&pop.db)
+        .await
+        .unwrap();
+    assert_eq!(on, [("mk4".to_owned(), "another".to_owned())]);
+    // And the shelf follows, live.
+    pop.until("Coral at 655 g", |f| {
+        f.spools.iter().any(|s| s.id == coral && s.grams == 655)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_spool_weighed_on_its_reel_has_the_empty_spool_taken_off() {
+    let pop = pop().await;
+    pop.until("its spools", |f| f.spools.len() == 5).await;
+    let coral = pop.fake.id("coral").to_owned();
+    let weigh = |grams: i64| serde_json::json!({ "grams": grams, "with_spool": true });
+
+    // BAM! doesn't say what it weighs empty: POP won't guess.
+    let (code, body) = pop
+        .weigh("coral", LOCAL, Some(&pop.member), weigh(905))
+        .await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("weighs empty"),
+        "{body}"
+    );
+    assert_eq!(pop.fake.stock(&coral), Some(680));
+
+    pop.fake.edit(&coral, "tare", " 250 g ");
+    pop.until("Coral's empty weight", |f| {
+        f.spools
+            .iter()
+            .any(|s| s.id == coral && s.tare == Some(250))
+    })
+    .await;
+    let (code, body) = pop
+        .weigh("coral", LOCAL, Some(&pop.member), weigh(905))
+        .await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(pop.fake.stock(&coral), Some(655));
+    // Exactly the reel: empty.
+    let (code, _) = pop
+        .weigh("coral", LOCAL, Some(&pop.member), weigh(250))
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(pop.fake.stock(&coral), Some(0));
+    // Less than the reel is a misreading.
+    let (code, body) = pop
+        .weigh("coral", LOCAL, Some(&pop.member), weigh(249))
+        .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "That's less than the empty spool weighs (250 g)."
+    );
+    assert_eq!(pop.fake.stock(&coral), Some(0));
+}
+
+#[tokio::test]
+async fn a_weight_no_scale_says_is_refused_and_nothing_changes() {
+    let pop = pop().await;
+    pop.until("its spools", |f| f.spools.len() == 5).await;
+    let coral = pop.fake.id("coral").to_owned();
+    for body in [
+        serde_json::json!({ "grams": -1 }),
+        serde_json::json!({ "grams": 100_001 }),
+        serde_json::json!({ "grams": "655" }),
+        serde_json::json!({}),
+    ] {
+        let (code, said) = pop
+            .weigh("coral", LOCAL, Some(&pop.member), body.clone())
+            .await;
+        assert!(code.is_client_error(), "{body}: {code} {said}");
+    }
+    assert_eq!(pop.fake.stock(&coral), Some(680));
+    // The most a scale is taken to say is taken.
+    let (code, _) = pop
+        .weigh(
+            "coral",
+            LOCAL,
+            Some(&pop.member),
+            serde_json::json!({ "grams": 100_000 }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(pop.fake.stock(&coral), Some(100_000));
+    // Something on the shelf that isn't a spool, or no spool at all.
+    let (code, _) = pop
+        .weigh(
+            "holder",
+            LOCAL,
+            Some(&pop.member),
+            serde_json::json!({ "grams": 5 }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+    let (code, _) = post(
+        &pop.app,
+        "/api/filament/nothing-here/weigh",
+        LOCAL,
+        Some(&pop.member),
+        serde_json::json!({ "grams": 5 }),
+    )
+    .await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+    assert_eq!(pop.audit().await.len(), 1);
+}
+
+#[tokio::test]
+async fn only_a_member_at_the_space_or_an_admin_weighs_a_spool() {
+    let pop = pop().await;
+    pop.until("its spools", |f| f.spools.len() == 5).await;
+    let coral = pop.fake.id("coral").to_owned();
+    let body = serde_json::json!({ "grams": 1 });
+    // At the space, signed out; a member online; a stranger online.
+    for (from, cookie) in [
+        (LOCAL, None),
+        (ONLINE, Some(pop.member.as_str())),
+        (ONLINE, None),
+    ] {
+        let (code, said) = pop.weigh("coral", from, cookie, body.clone()).await;
+        assert!(
+            code == StatusCode::UNAUTHORIZED || code == StatusCode::FORBIDDEN,
+            "{from} {cookie:?}: {code} {said}"
+        );
+    }
+    assert_eq!(pop.fake.stock(&coral), Some(680));
+    assert!(pop.audit().await.is_empty());
+    assert!(
+        !pop.fake.requests().iter().any(|r| r.ends_with("/quantity")),
+        "BAM! was asked: {:?}",
+        pop.fake.requests()
+    );
+}
+
+#[tokio::test]
+async fn a_weight_bam_refuses_is_said_and_not_recorded() {
+    let pop = pop().await;
+    pop.until("its spools", |f| f.spools.len() == 5).await;
+    let coral = pop.fake.id("coral").to_owned();
+    pop.fake.forbid_stock(true);
+    let (code, body) = pop
+        .weigh(
+            "coral",
+            LOCAL,
+            Some(&pop.member),
+            serde_json::json!({ "grams": 655 }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::BAD_GATEWAY, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("stock.record"),
+        "{body}"
+    );
+    assert_eq!(pop.fake.stock(&coral), Some(680));
+    assert!(pop.audit().await.is_empty());
+}
+
+#[test]
+fn an_empty_spools_weight_is_whole_grams_or_nothing() {
+    use pop_integrations::bam::{Asset, AssetCore, Stock};
+    let tare = |v: &str| {
+        let a = Asset {
+            asset: AssetCore {
+                id: "a1".into(),
+                name: "Spool".into(),
+                updated_at: "2026-12-02T00:00:00Z".into(),
+                archived_at: None,
+                stock: Some(Stock {
+                    quantity: 300,
+                    unit: "g".into(),
+                    low_stock_threshold: None,
+                    is_running_low: false,
+                }),
+            },
+            categories: vec![],
+            field_values: [("tare".to_owned(), v.to_owned())].into(),
+            effective_fields: vec![],
+        };
+        pop_server::filament::spool(&a, &FilamentFields::default())
+            .unwrap()
+            .tare
+    };
+    for (v, want) in [
+        ("250", Some(250)),
+        ("250 g", Some(250)),
+        ("250g", Some(250)),
+        (" 0 ", Some(0)),
+        ("10000", Some(10_000)),
+        ("10001", None),
+        ("-5", None),
+        ("250.5", None),
+        ("a quarter kilo", None),
+        ("", None),
+    ] {
+        assert_eq!(tare(v), want, "{v:?}");
+    }
 }

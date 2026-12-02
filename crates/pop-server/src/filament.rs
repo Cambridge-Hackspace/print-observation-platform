@@ -27,9 +27,10 @@ use tokio::sync::watch;
 use crate::{
     AppState,
     api::{
-        ApiError, Bought, Filament, FilamentShort, FilamentStock, PrinterSpool, ServerEvent, Spool,
-        StockColor,
+        ApiError, AuditKind, Bought, Filament, FilamentShort, FilamentStock, PrinterSpool,
+        ServerEvent, Spool, StockColor, User, Weighed,
     },
+    audit::{self, Actor, Event},
     config::FilamentFields,
     events::Events,
     health::{CheckFuture, HealthCheck},
@@ -76,6 +77,14 @@ fn swatch(a: &Asset, key: &str) -> Option<String> {
         .then(|| format!("#{}", hex.to_ascii_lowercase()))
 }
 
+/// What the spool weighs empty, as the field gives it: whole grams, with or
+/// without a "g" after them ("250", "250 g"). Anything else is none.
+fn tare(a: &Asset, key: &str) -> Option<i64> {
+    let v = value(a, key)?;
+    let n = v.strip_suffix('g').unwrap_or(&v).trim();
+    n.parse::<i64>().ok().filter(|g| (0..=10_000).contains(g))
+}
+
 /// The asset as a spool, when it is one: counted by quantity, in grams.
 pub fn spool(a: &Asset, fields: &FilamentFields) -> Option<Spool> {
     let stock = a.asset.stock.as_ref().filter(|s| s.unit == GRAMS)?;
@@ -87,6 +96,7 @@ pub fn spool(a: &Asset, fields: &FilamentFields) -> Option<Spool> {
         brand: value(a, &fields.brand),
         bought: bought(a, &fields.bought),
         swatch: swatch(a, &fields.swatch),
+        tare: tare(a, &fields.tare),
         grams: stock.quantity,
         running_low: stock.is_running_low,
     })
@@ -434,6 +444,125 @@ pub async fn on_printer(
             }),
         )
             .into_response(),
+    }
+}
+
+// ---- weighing a spool back in (#79) --------------------------------------------
+
+/// The most a scale is taken to say: more is a slip of the finger.
+pub const MOST_GRAMS: i64 = 100_000;
+
+fn said(code: StatusCode, words: impl Into<String>) -> Response {
+    (
+        code,
+        Json(ApiError {
+            error: words.into(),
+        }),
+    )
+        .into_response()
+}
+
+/// `POST /api/filament/{spool}/weigh` (#79): a spool going back on the
+/// shelf, weighed. BAM! is told what is on it (`{"set": n}`), correcting the
+/// difference between slicers' estimates and what prints used; it is off
+/// any printer it was on; and it is recorded.
+pub async fn weigh(
+    State(state): State<AppState>,
+    axum::Extension(me): axum::Extension<User>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    body: Result<Json<Weighed>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Json(w) = match body {
+        Ok(b) => b,
+        Err(e) => return said(StatusCode::BAD_REQUEST, e.body_text()),
+    };
+    let Some(source) = &state.filament else {
+        return said(
+            StatusCode::NOT_FOUND,
+            "POP reads no filament: an admin sets [filament] (docs/integrations/bam.md#filament)",
+        );
+    };
+    let shelf = filament(&source.view.borrow(), &source.fields);
+    let Some(spool) = shelf.spools.into_iter().find(|s| s.id == id) else {
+        return said(StatusCode::NOT_FOUND, "There's no such spool on the shelf.");
+    };
+    if !(0..=MOST_GRAMS).contains(&w.grams) {
+        return said(
+            StatusCode::BAD_REQUEST,
+            format!("A spool weighs from 0 to {MOST_GRAMS} g."),
+        );
+    }
+    let grams = if w.with_spool {
+        let Some(tare) = spool.tare else {
+            return said(
+                StatusCode::CONFLICT,
+                "BAM! doesn't say what this spool weighs empty. Weigh the filament alone, or put the empty spool's weight in BAM!.",
+            );
+        };
+        if w.grams < tare {
+            return said(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "That's less than the empty spool weighs ({}).",
+                    crate::checks::weight(tare)
+                ),
+            );
+        }
+        w.grams - tare
+    } else {
+        w.grams
+    };
+    let Some(bam) = &source.client else {
+        return said(StatusCode::SERVICE_UNAVAILABLE, "POP can't reach BAM!.");
+    };
+    let asset = match bam.set_quantity(&spool.id, grams).await {
+        Ok(a) => a,
+        Err(e) => {
+            return said(
+                StatusCode::BAD_GATEWAY,
+                format!("BAM! wasn't told, so weigh it again in a moment: {e}"),
+            );
+        }
+    };
+    let recorded = async {
+        let mut tx = state.db.begin().await?;
+        sqlx::query("DELETE FROM printer_spools WHERE spool = ?")
+            .bind(&spool.id)
+            .execute(&mut *tx)
+            .await?;
+        audit::record(
+            &mut tx,
+            &Actor::user(me.id, &me.name),
+            Event {
+                kind: AuditKind::SpoolWeighed,
+                printer: None,
+                subject: None,
+                summary: format!(
+                    "{} weighed {:?} back in: {} (was {})",
+                    me.name,
+                    spool.name,
+                    crate::checks::weight(grams),
+                    crate::checks::weight(spool.grams)
+                ),
+            },
+        )
+        .await?;
+        tx.commit().await
+    }
+    .await;
+    if let Err(e) = recorded {
+        // BAM! has it: only POP's record of it is missing.
+        tracing::error!(
+            "{:?} was weighed in BAM!, but not recorded: {e}",
+            spool.name
+        );
+    }
+    match self::spool(&asset, &source.fields) {
+        Some(s) => Json(s).into_response(),
+        None => said(
+            StatusCode::BAD_GATEWAY,
+            "BAM! took the weight, but no longer counts this spool in grams.",
+        ),
     }
 }
 

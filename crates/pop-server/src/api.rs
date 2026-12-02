@@ -630,6 +630,8 @@ pub enum AuditKind {
     PrintSent,
     /// An admin set a setting on the desk, or set it back (#89).
     SettingChanged,
+    /// A spool was weighed back in, and BAM! told its weight (#79).
+    SpoolWeighed,
     /// A kind this build does not know, written by a newer POP. Shown, never
     /// hidden.
     Other,
@@ -858,6 +860,9 @@ pub struct Spool {
     pub bought: Option<Bought>,
     /// Its color, `#RRGGBB`, to draw it with (#77).
     pub swatch: Option<String>,
+    /// What the spool weighs empty, in grams (#79).
+    #[ts(type = "number | null")]
+    pub tare: Option<i64>,
     #[ts(type = "number")]
     pub grams: i64,
     /// Whether BAM! says it is running low.
@@ -878,6 +883,18 @@ pub struct FilamentShort {
     /// What BAM! says is left on it.
     #[ts(type = "number")]
     pub left: i64,
+}
+
+/// `POST /api/filament/{spool}/weigh` (#79): what the scale says of a spool
+/// going back on the shelf.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct Weighed {
+    /// Grams, as the scale says them.
+    #[ts(type = "number")]
+    pub grams: i64,
+    /// Weighed on its reel: what the spool weighs empty is taken off.
+    #[serde(default)]
+    pub with_spool: bool,
 }
 
 /// `GET /api/printers/{bam_id}/spool`: the spool on a printer (#78), as

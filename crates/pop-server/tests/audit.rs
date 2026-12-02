@@ -27,6 +27,11 @@ use tower::ServiceExt;
 const WRITE_ROUTES: &[(&str, &str, &str)] = &[
     (
         "POST",
+        "/api/filament/{spool}/weigh",
+        "tests/filament.rs: a_spool_weighed_back_in_tells_bam_and_is_recorded",
+    ),
+    (
+        "POST",
         "/api/printers/{bam_id}/report",
         "tests/report.rs: a_report_tells_the_group_and_is_recorded",
     ),

@@ -16,7 +16,11 @@ material: string | null, color: string | null, brand: string | null, bought: Bou
 /**
  * Its color, `#RRGGBB`, to draw it with (#77).
  */
-swatch: string | null, grams: number, 
+swatch: string | null, 
+/**
+ * What the spool weighs empty, in grams (#79).
+ */
+tare: number | null, grams: number, 
 /**
  * Whether BAM! says it is running low.
  */

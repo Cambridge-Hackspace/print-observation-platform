@@ -44,7 +44,8 @@ test('the tower opens the filament on the shelf, and it changes as BAM! does', a
   await expect(page.getByTestId('shelf')).not.toContainText('Red');
 
   const a11y = await new AxeBuilder({ page }).analyze();
-  expect(a11y.violations.map((v) => v.id)).toEqual([]);
+  // Each by rule and where, so a failure says which element.
+  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
 
   // A print uses some, in BAM!: the shelf says so without a reload.
   await weigh('coral', 512);
@@ -52,6 +53,31 @@ test('the tower opens the filament on the shelf, and it changes as BAM! does', a
 
   await page.getByRole('button', { name: 'Back to the printers' }).click();
   await expect(page.getByTestId('tower')).toBeVisible();
+});
+
+test('a spool weighed back in at the tower tells BAM! what is on it', async ({ page }) => {
+  // #79 end to end: signed in at the kiosk, from the shelf, on the keypad.
+  const signedIn = await page.request.post('/api/session', {
+    data: { username: 'e2e', password: process.env.POP_E2E_ADMIN_PASSWORD },
+  });
+  expect(signedIn.status()).toBe(200);
+  await weigh('black_2', 140);
+  await page.goto('/kiosk');
+  // From the member's own screen: the signed-in bar covers the tower's.
+  await page.getByRole('button', { name: /^Filament/ }).click();
+  await page.getByRole('button', { name: 'Weigh a spool back in' }).click();
+  await page.getByTestId('weigh-spool').filter({ hasText: 'PLA Black 2' }).click();
+  // BAM! doesn't say what it weighs empty: the filament alone.
+  for (const k of '612') await page.getByRole('button', { name: k, exact: true }).click();
+  await expect(page.getByTestId('net')).toContainText('That’s 612 g of filament.');
+  const a11y = await new AxeBuilder({ page }).analyze();
+  // Each by rule and where, so a failure says which element.
+  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
+  await page.getByRole('button', { name: 'Weigh it in' }).click();
+  await expect(page.getByRole('status')).toHaveText('PLA Black 2 is 612 g. BAM! has it.');
+  const grams = (await (await fakes.get('/filament/black_2')).json()) as { grams: number };
+  expect(grams.grams).toBe(612);
+  await page.request.delete('/api/session', { data: {} });
 });
 
 test.describe('on a phone', () => {

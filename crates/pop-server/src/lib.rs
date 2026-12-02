@@ -932,6 +932,16 @@ pub fn routes() -> Vec<Route> {
             reach: Reach::Anywhere,
             handler: get(filament::list),
         },
+        // ---- weighing a spool back in (#79): printer-class, as a member's
+        // hand at the space is ----
+        Route {
+            method: Method::POST,
+            path: "/api/filament/{spool}/weigh",
+            effect: Effect::Stock,
+            need: Need::Class(Class::Printer),
+            reach: Reach::Anywhere,
+            handler: post(filament::weigh),
+        },
         // ---- the spool on a printer (#78): visibility-class, as the
         // printer is; it names no one ----
         Route {

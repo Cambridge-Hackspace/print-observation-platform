@@ -8,16 +8,24 @@
   let {
     stock,
     onback,
+    onweigh,
+    signedIn = false,
   }: {
     stock: FilamentStock;
+    /** Under the signed-in bar (KioskSession), which takes the top. */
+    signedIn?: boolean;
     onback: () => void;
+    /** Weigh a spool going back on the shelf (#79). */
+    onweigh: () => void;
   } = $props();
 </script>
 
-<div class="filament" data-testid="filament">
+<div class="filament" class:under={signedIn} data-testid="filament">
   <header>
     <Button variant="secondary" aria-label="Back to the printers" onclick={onback}><Icon name="back" size={30} /></Button>
     <h1>Filament</h1>
+    <span class="grow"></span>
+    <Button onclick={onweigh}>Weigh a spool back in</Button>
   </header>
   <main class="panel">
     <div class="head">
@@ -41,6 +49,9 @@
     font-family: var(--pop-font);
     overflow: auto;
   }
+  .under {
+    padding-top: 120px;
+  }
   header {
     display: flex;
     align-items: center;
@@ -50,6 +61,9 @@
     margin: 0;
     font-size: 32px;
     font-weight: 600;
+  }
+  .grow {
+    flex: 1;
   }
   .panel {
     display: flex;
