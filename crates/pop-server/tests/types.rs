@@ -23,7 +23,8 @@ use pop_server::api::{
     SessionInfo,
 };
 use pop_server::api::{
-    Bought, Filament, FilamentShort, FilamentStock, PrinterSpool, Spool, StockColor, Weighed,
+    Bought, Filament, FilamentRequest, FilamentShort, FilamentStock, NewFilamentRequest,
+    PrinterSpool, Spool, StockColor, Weighed,
 };
 use pop_server::card_sign_in::{KioskTap, TapView};
 use ts_rs::TS;
@@ -72,6 +73,9 @@ fn export(dir: &Path) {
     PrinterSpool::export_all_to(dir).unwrap();
     // Weighing a spool back in (#79).
     Weighed::export_all_to(dir).unwrap();
+    // Requesting a color (#81).
+    FilamentRequest::export_all_to(dir).unwrap();
+    NewFilamentRequest::export_all_to(dir).unwrap();
     AccessCode::export_all_to(dir).unwrap();
     // Guides (#71).
     Guide::export_all_to(dir).unwrap();

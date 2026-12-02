@@ -27,6 +27,26 @@ use tower::ServiceExt;
 const WRITE_ROUTES: &[(&str, &str, &str)] = &[
     (
         "POST",
+        "/api/requests",
+        "tests/requests.rs: a_member_asks_for_a_color_and_others_back_it (records nothing: the request says who and when)",
+    ),
+    (
+        "POST",
+        "/api/requests/{id}/support",
+        "tests/requests.rs: a_member_asks_for_a_color_and_others_back_it (records nothing: the request lists who backs it)",
+    ),
+    (
+        "DELETE",
+        "/api/requests/{id}/support",
+        "tests/requests.rs: a_member_asks_for_a_color_and_others_back_it (records nothing: the request lists who backs it)",
+    ),
+    (
+        "DELETE",
+        "/api/requests/{id}",
+        "tests/requests.rs: an_admin_withdraws_any_request_and_it_is_recorded (a member's own withdrawal records nothing: it was theirs)",
+    ),
+    (
+        "POST",
         "/api/filament/{spool}/weigh",
         "tests/filament.rs: a_spool_weighed_back_in_tells_bam_and_is_recorded",
     ),

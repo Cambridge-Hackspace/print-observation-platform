@@ -1,0 +1,383 @@
+//! Requesting a color (#81): members ask the space for a material in a
+//! color, and back each other's asking.
+
+use std::{net::SocketAddr, sync::Arc};
+
+use ::tower::ServiceExt as _;
+use axum::{
+    Router,
+    body::Body,
+    extract::ConnectInfo,
+    http::{Method, Request, StatusCode, header},
+};
+use http_body_util::BodyExt;
+use pop_server::{
+    AppState,
+    api::Role,
+    assets::Embedded,
+    audit::Actor,
+    config, db, router,
+    users::{self, NewAccount},
+};
+use serde_json::{Value, json};
+use sqlx::SqlitePool;
+
+/// At the space, while a kiosk vouches for its network.
+const LOCAL: &str = "192.168.1.20:5000";
+const ONLINE: &str = "203.0.113.9:5000";
+
+struct Pop {
+    app: Router,
+    db: SqlitePool,
+    grace: String,
+    alan: String,
+    ada: String,
+    _dir: tempfile::TempDir,
+}
+
+async fn pop() -> Pop {
+    let dir = tempfile::tempdir().unwrap();
+    let db = db::open(&dir.path().join("pop.db")).await.unwrap();
+    let mut cookies = Vec::new();
+    for (username, name, role) in [
+        ("grace", "Grace Hopper", Role::Member),
+        ("alan", "Alan Turing", Role::Member),
+        ("ada", "Ada Lovelace", Role::Admin),
+    ] {
+        let u = users::create(
+            &db,
+            NewAccount {
+                username,
+                name,
+                role,
+                password: "a long enough password",
+            },
+            &Actor::command_line(),
+        )
+        .await
+        .unwrap();
+        cookies.push(format!(
+            "pop_session={}",
+            users::start_session(&db, &u, false).await.unwrap()
+        ));
+    }
+    let state = AppState::new(db.clone(), Arc::new(Embedded)).with_access(config::Access {
+        local_networks: vec!["192.168.1.0/24".parse().unwrap()],
+        trusted_proxies: vec![],
+    });
+    state.kiosks.saw_at(
+        1,
+        "192.168.1.10".parse().unwrap(),
+        std::time::Instant::now(),
+    );
+    let ada = cookies.pop().unwrap();
+    let alan = cookies.pop().unwrap();
+    let grace = cookies.pop().unwrap();
+    Pop {
+        app: router(state),
+        db,
+        grace,
+        alan,
+        ada,
+        _dir: dir,
+    }
+}
+
+impl Pop {
+    async fn send(
+        &self,
+        method: Method,
+        uri: &str,
+        from: &str,
+        cookie: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut req = Request::builder().method(method).uri(uri);
+        if let Some(c) = cookie {
+            req = req.header(header::COOKIE, c);
+        }
+        let mut req = match body {
+            Some(b) => req
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(b.to_string())),
+            None => req.body(Body::empty()),
+        }
+        .unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo(from.parse::<SocketAddr>().unwrap()));
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let code = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    async fn ask(&self, who: &str, body: Value) -> (StatusCode, Value) {
+        self.send(Method::POST, "/api/requests", ONLINE, Some(who), Some(body))
+            .await
+    }
+
+    async fn list(&self, who: Option<&str>) -> Vec<Value> {
+        let (code, body) = self
+            .send(Method::GET, "/api/requests", LOCAL, who, None)
+            .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        body.as_array().unwrap().clone()
+    }
+
+    async fn audit(&self) -> Vec<String> {
+        sqlx::query_scalar("SELECT summary FROM audit WHERE kind = 'request_withdrawn' ORDER BY id")
+            .fetch_all(&self.db)
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_member_asks_for_a_color_and_others_back_it() {
+    let pop = pop().await;
+    let (code, r) = pop
+        .ask(
+            &pop.grace,
+            json!({"material": " PLA ", "color": "Silk   copper", "note": "  For the lamps.  "}),
+        )
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{r}");
+    assert_eq!(
+        (&r["material"], &r["color"], &r["note"], &r["asked_by"]),
+        (
+            &json!("PLA"),
+            &json!("Silk copper"),
+            &json!("For the lamps."),
+            &json!("Grace Hopper")
+        )
+    );
+    assert_eq!(r["supporters"], json!(["Grace Hopper"]));
+    assert_eq!(r["mine"], true);
+    let id = r["id"].as_i64().unwrap();
+
+    // Alan sees it, not his; backs it; then it is his too.
+    let seen = pop.list(Some(&pop.alan)).await;
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0]["mine"], false);
+    let (code, r) = pop
+        .send(
+            Method::POST,
+            &format!("/api/requests/{id}/support"),
+            ONLINE,
+            Some(&pop.alan),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK, "{r}");
+    assert_eq!(r["supporters"], json!(["Grace Hopper", "Alan Turing"]));
+    assert_eq!(r["mine"], true);
+
+    // Asking for the same, however it is written, backs that one: once.
+    let (code, r) = pop
+        .ask(
+            &pop.alan,
+            json!({"material": "pla", "color": "SILK COPPER"}),
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK, "{r}");
+    assert_eq!(r["id"], id);
+    assert_eq!(r["supporters"], json!(["Grace Hopper", "Alan Turing"]));
+    assert_eq!(pop.list(None).await.len(), 1);
+
+    // Stops backing it.
+    let (code, r) = pop
+        .send(
+            Method::DELETE,
+            &format!("/api/requests/{id}/support"),
+            ONLINE,
+            Some(&pop.alan),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK, "{r}");
+    assert_eq!(r["supporters"], json!(["Grace Hopper"]));
+    assert_eq!(r["mine"], false);
+    // The asker can't: she withdraws it instead.
+    let (code, r) = pop
+        .send(
+            Method::DELETE,
+            &format!("/api/requests/{id}/support"),
+            ONLINE,
+            Some(&pop.grace),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::CONFLICT, "{r}");
+
+    // Newest first; and seen at the space signed out, as no one's.
+    pop.ask(&pop.alan, json!({"material": "PETG", "color": "Mint"}))
+        .await;
+    let all = pop.list(None).await;
+    let colors: Vec<&str> = all.iter().map(|r| r["color"].as_str().unwrap()).collect();
+    assert_eq!(colors, ["Mint", "Silk copper"]);
+    assert!(all.iter().all(|r| r["mine"] == false));
+    // A stranger online sees nothing.
+    let (code, _) = pop
+        .send(Method::GET, "/api/requests", ONLINE, None, None)
+        .await;
+    assert_eq!(code, StatusCode::UNAUTHORIZED);
+    // Nor backs or asks.
+    let (code, _) = pop
+        .send(
+            Method::POST,
+            &format!("/api/requests/{id}/support"),
+            ONLINE,
+            None,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::UNAUTHORIZED);
+    let (code, _) = pop
+        .send(
+            Method::POST,
+            "/api/requests",
+            LOCAL,
+            None,
+            Some(json!({"material": "PLA", "color": "Red"})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::UNAUTHORIZED);
+    assert_eq!(pop.list(None).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_request_says_what_it_is_or_is_refused() {
+    let pop = pop().await;
+    let long = |n: usize| "x".repeat(n);
+    for body in [
+        json!({"material": "", "color": "Red"}),
+        json!({"material": "PLA", "color": "   "}),
+        json!({"material": long(41), "color": "Red"}),
+        json!({"material": "PLA", "color": long(61)}),
+        json!({"material": "PLA", "color": "Red", "note": long(281)}),
+        json!({"color": "Red"}),
+        json!({"material": 5, "color": "Red"}),
+    ] {
+        let (code, said) = pop.ask(&pop.grace, body.clone()).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}: {said}");
+    }
+    assert!(pop.list(None).await.is_empty());
+    // At the limits, it is taken.
+    let (code, said) = pop
+        .ask(
+            &pop.grace,
+            json!({"material": long(40), "color": long(60), "note": long(280)}),
+        )
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{said}");
+    // Backing what isn't there.
+    let (code, _) = pop
+        .send(
+            Method::POST,
+            "/api/requests/999/support",
+            ONLINE,
+            Some(&pop.alan),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_member_withdraws_their_own_request_while_no_one_else_backs_it() {
+    let pop = pop().await;
+    let (_, r) = pop
+        .ask(&pop.grace, json!({"material": "PLA", "color": "Coral"}))
+        .await;
+    let id = r["id"].as_i64().unwrap();
+    let withdraw = |who: String| {
+        let pop = &pop;
+        async move {
+            pop.send(
+                Method::DELETE,
+                &format!("/api/requests/{id}"),
+                ONLINE,
+                Some(&who),
+                Some(json!({})),
+            )
+            .await
+            .0
+        }
+    };
+    // Not Alan's to withdraw.
+    assert_eq!(withdraw(pop.alan.clone()).await, StatusCode::FORBIDDEN);
+    // Backed by Alan, it's no longer Grace's alone.
+    pop.send(
+        Method::POST,
+        &format!("/api/requests/{id}/support"),
+        ONLINE,
+        Some(&pop.alan),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(withdraw(pop.grace.clone()).await, StatusCode::CONFLICT);
+    pop.send(
+        Method::DELETE,
+        &format!("/api/requests/{id}/support"),
+        ONLINE,
+        Some(&pop.alan),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(withdraw(pop.grace.clone()).await, StatusCode::NO_CONTENT);
+    assert!(pop.list(None).await.is_empty());
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM filament_request_supporters")
+        .fetch_one(&pop.db)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "its backing goes with it");
+    assert!(pop.audit().await.is_empty(), "hers to withdraw");
+    assert_eq!(withdraw(pop.grace.clone()).await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_admin_withdraws_any_request_and_it_is_recorded() {
+    let pop = pop().await;
+    let (_, r) = pop
+        .ask(&pop.grace, json!({"material": "PLA", "color": "Coral"}))
+        .await;
+    let id = r["id"].as_i64().unwrap();
+    pop.send(
+        Method::POST,
+        &format!("/api/requests/{id}/support"),
+        ONLINE,
+        Some(&pop.alan),
+        Some(json!({})),
+    )
+    .await;
+    let (code, said) = pop
+        .send(
+            Method::DELETE,
+            &format!("/api/requests/{id}"),
+            ONLINE,
+            Some(&pop.ada),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::NO_CONTENT, "{said}");
+    assert!(pop.list(None).await.is_empty());
+    assert_eq!(
+        pop.audit().await,
+        ["Ada Lovelace withdrew Grace Hopper's request for Coral PLA"]
+    );
+    // Her own, she withdraws as anyone does: nothing to record.
+    let (_, r) = pop
+        .ask(&pop.ada, json!({"material": "ASA", "color": "Black"}))
+        .await;
+    let (code, _) = pop
+        .send(
+            Method::DELETE,
+            &format!("/api/requests/{}", r["id"]),
+            ONLINE,
+            Some(&pop.ada),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::NO_CONTENT);
+    assert_eq!(pop.audit().await.len(), 1);
+}

@@ -143,6 +143,8 @@ and told when it changes. That stock names no spool, so it goes out on the
 public stream as the printers do; the spools themselves stay with
 `GET /api/filament`.
 
+Colors the shelf doesn't have, members ask for in POP (docs/requests.md).
+
 ## Using filament when a print is sent
 
 Where POP reads the filament, sending a print at the kiosk asks which spool
