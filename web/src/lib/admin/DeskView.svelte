@@ -14,6 +14,7 @@
   import Numbers from './Numbers.svelte';
   import Settings from './Settings.svelte';
   import Guides from './Guides.svelte';
+  import Wishlist from './Wishlist.svelte';
   import SecretForm, { type Secret } from './SecretForm.svelte';
   import type { UpdaterStatus } from '../generated/UpdaterStatus';
   import { connectsBy, fieldsSay, needsAccessCode, needsYou, now, offered, training, updaterSays, whatItNeeds, type Now } from './desk';
@@ -235,6 +236,8 @@
   <Checks printers={printers ?? []} />
 
   <Settings />
+
+  <Wishlist />
 
   <Guides />
 

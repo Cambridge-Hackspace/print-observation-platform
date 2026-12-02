@@ -89,6 +89,8 @@ function pop(start: { me: User | null; printers: AdminPrinter[]; refuse?: string
       if (url === '/api/admin/users' && method === 'GET') return json([]);
       if (url === '/api/admin/kiosks' && method === 'GET') return json([]);
       if (url === '/api/admin/models' && method === 'GET') return json({ aliases: [], printers: [], unmatched: [] });
+      // Requests and the wishlist (#82).
+      if (url === '/api/requests' && method === 'GET') return json([]);
       if (url.startsWith('/api/admin/numbers') && method === 'GET') {
         const n = { started: 9, needed_hand: 1, grams: 1400 };
         return json({ today: n, week: n });

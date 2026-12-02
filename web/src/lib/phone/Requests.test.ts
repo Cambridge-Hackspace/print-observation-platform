@@ -14,6 +14,8 @@ const req = (id: number, color: string, supporters: string[], mine: boolean, not
   asked_at: 1764633600,
   supporters,
   mine,
+  throne_item: null as string | null,
+  goal_cents: null as number | null,
 });
 
 function pop(list: unknown[]) {
@@ -56,6 +58,18 @@ describe('members are asking for', () => {
     // Theirs alone: they withdraw it.
     await fireEvent.click(within(items[1]!).getByRole('button', { name: 'Withdraw' }));
     await waitFor(() => expect(asked.some((a) => a.method === 'DELETE' && a.url === '/api/requests/1')).toBe(true));
+  });
+
+  it('says which requests are on the space’s wishlist (#82)', async () => {
+    pop([{ ...req(4, 'Coral', ['Grace Hopper'], false), throne_item: 'Polymaker Coral PLA 1 kg', goal_cents: 2200 }, req(5, 'Mint', ['Alan Turing'], false)]);
+    const r = render(Requests, { signedIn: false, onsignin: vi.fn() });
+    const items = await waitFor(() => {
+      const i = r.getAllByTestId('request');
+      expect(i).toHaveLength(2);
+      return i;
+    });
+    expect(within(items[0]!).getByTestId('on-wishlist').textContent).toBe('On the space’s wishlist');
+    expect(within(items[1]!).queryByTestId('on-wishlist')).toBeNull();
   });
 
   it('lets a member stop backing one they didn’t ask for', async () => {

@@ -26,6 +26,11 @@ use tower::ServiceExt;
 /// asserts its entry.
 const WRITE_ROUTES: &[(&str, &str, &str)] = &[
     (
+        "PUT",
+        "/api/admin/requests/{id}/throne",
+        "tests/requests.rs: an_admin_links_a_request_to_its_throne_item_and_it_is_recorded",
+    ),
+    (
         "POST",
         "/api/requests",
         "tests/requests.rs: a_member_asks_for_a_color_and_others_back_it (records nothing: the request says who and when)",
