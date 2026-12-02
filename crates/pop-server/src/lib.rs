@@ -32,6 +32,7 @@ pub mod printers;
 pub mod prints;
 pub mod push;
 pub mod report;
+pub mod requests;
 pub mod run;
 pub mod secrets;
 pub mod send;
@@ -931,6 +932,48 @@ pub fn routes() -> Vec<Route> {
             need: Need::Class(Class::Visibility),
             reach: Reach::Anywhere,
             handler: get(filament::list),
+        },
+        // ---- requesting a color (#81): seen as the shelf is; asked for and
+        // backed by any member, from anywhere ----
+        Route {
+            method: Method::GET,
+            path: "/api/requests",
+            effect: Effect::Read,
+            need: Need::Class(Class::Visibility),
+            reach: Reach::Anywhere,
+            handler: get(requests::get_all),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/requests",
+            effect: Effect::Content,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: post(requests::ask),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/requests/{id}",
+            effect: Effect::Content,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: delete(requests::withdraw),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/requests/{id}/support",
+            effect: Effect::Content,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: post(requests::back),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/requests/{id}/support",
+            effect: Effect::Content,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: delete(requests::unback),
         },
         // ---- weighing a spool back in (#79): printer-class, as a member's
         // hand at the space is ----

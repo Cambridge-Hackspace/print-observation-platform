@@ -1,0 +1,333 @@
+//! Requesting a color (#81): a member asks the space for a material in a
+//! color, with a note, and other members back it. Funding comes through the
+//! space's Throne wishlist (#82, #83); everyone backing a request is told
+//! when it arrives (#85).
+//!
+//! One open request per material and color: asking for one already asked
+//! for backs it instead, so support gathers in one place.
+
+use axum::{
+    Extension, Json,
+    extract::{Path, State, rejection::JsonRejection},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use sqlx::SqlitePool;
+
+use crate::{
+    AppState,
+    api::{ApiError, FilamentRequest, NewFilamentRequest, Role, User},
+    audit::{self, Actor, Event},
+    users::now,
+};
+
+/// The longest a material, a color and a note may be.
+pub const MATERIAL_MAX: usize = 40;
+pub const COLOR_MAX: usize = 60;
+pub const NOTE_MAX: usize = 280;
+
+fn said(code: StatusCode, words: impl Into<String>) -> Response {
+    (
+        code,
+        Json(ApiError {
+            error: words.into(),
+        }),
+    )
+        .into_response()
+}
+
+fn unavailable(e: sqlx::Error) -> Response {
+    said(StatusCode::SERVICE_UNAVAILABLE, e.to_string())
+}
+
+/// Every request, newest first, as `me` sees it.
+pub async fn list(db: &SqlitePool, me: Option<i64>) -> Result<Vec<FilamentRequest>, sqlx::Error> {
+    let rows: Vec<(i64, String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT id, material, color, note, asked_by, asked_at FROM filament_requests \
+         ORDER BY asked_at DESC, id DESC",
+    )
+    .fetch_all(db)
+    .await?;
+    let backing: Vec<(i64, i64, String)> = sqlx::query_as(
+        "SELECT s.request_id, s.user_id, u.name FROM filament_request_supporters s \
+         JOIN users u ON u.id = s.user_id ORDER BY s.at, s.rowid",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, material, color, note, asked_by, asked_at)| {
+            let theirs: Vec<&(i64, i64, String)> =
+                backing.iter().filter(|(r, _, _)| *r == id).collect();
+            FilamentRequest {
+                id,
+                material,
+                color,
+                note,
+                asked_by,
+                asked_at,
+                supporters: theirs.iter().map(|(_, _, n)| n.clone()).collect(),
+                mine: me.is_some_and(|me| theirs.iter().any(|(_, u, _)| *u == me)),
+            }
+        })
+        .collect())
+}
+
+/// `GET /api/requests`: every color asked for (#81).
+pub async fn get_all(State(state): State<AppState>, me: Option<Extension<User>>) -> Response {
+    match list(&state.db, me.map(|Extension(u)| u.id)).await {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => unavailable(e),
+    }
+}
+
+/// Text from a form: trimmed, its inner runs of space made one.
+fn tidy(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `POST /api/requests`: ask for a color, or back it if it's asked for.
+pub async fn ask(
+    State(state): State<AppState>,
+    Extension(me): Extension<User>,
+    body: Result<Json<NewFilamentRequest>, JsonRejection>,
+) -> Response {
+    let Json(body) = match body {
+        Ok(b) => b,
+        Err(e) => return said(StatusCode::BAD_REQUEST, e.body_text()),
+    };
+    let (material, color, note) = (
+        tidy(&body.material),
+        tidy(&body.color),
+        body.note.trim().to_owned(),
+    );
+    for (what, v, max) in [
+        ("material", &material, MATERIAL_MAX),
+        ("color", &color, COLOR_MAX),
+    ] {
+        if v.is_empty() {
+            return said(StatusCode::BAD_REQUEST, format!("Say which {what}."));
+        }
+        if v.chars().count() > max {
+            return said(
+                StatusCode::BAD_REQUEST,
+                format!("A {what} is at most {max} characters."),
+            );
+        }
+    }
+    if note.chars().count() > NOTE_MAX {
+        return said(
+            StatusCode::BAD_REQUEST,
+            format!("A note is at most {NOTE_MAX} characters."),
+        );
+    }
+    let at = now();
+    let made = async {
+        let mut tx = state.db.begin().await?;
+        let already: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM filament_requests WHERE lower(material) = lower(?) \
+             AND lower(color) = lower(?)",
+        )
+        .bind(&material)
+        .bind(&color)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (id, new) = match already {
+            Some(id) => (id, false),
+            None => {
+                let id = sqlx::query(
+                    "INSERT INTO filament_requests (material, color, note, user_id, asked_by, \
+                     asked_at) VALUES (?, ?, ?, ?, ?, ?)",
+                )
+                .bind(&material)
+                .bind(&color)
+                .bind(&note)
+                .bind(me.id)
+                .bind(&me.name)
+                .bind(at)
+                .execute(&mut *tx)
+                .await?
+                .last_insert_rowid();
+                (id, true)
+            }
+        };
+        sqlx::query(
+            "INSERT INTO filament_request_supporters (request_id, user_id, at) VALUES (?, ?, ?) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(id)
+        .bind(me.id)
+        .bind(at)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>((id, new))
+    }
+    .await;
+    let (id, new) = match made {
+        Ok(m) => m,
+        Err(e) => return unavailable(e),
+    };
+    match list(&state.db, Some(me.id)).await {
+        Ok(all) => match all.into_iter().find(|r| r.id == id) {
+            Some(r) => (
+                if new {
+                    StatusCode::CREATED
+                } else {
+                    StatusCode::OK
+                },
+                Json(r),
+            )
+                .into_response(),
+            None => said(StatusCode::NOT_FOUND, "That request was just withdrawn."),
+        },
+        Err(e) => unavailable(e),
+    }
+}
+
+/// `POST /api/requests/{id}/support`: back a request.
+pub async fn back(
+    State(state): State<AppState>,
+    Extension(me): Extension<User>,
+    Path(id): Path<i64>,
+) -> Response {
+    let r = sqlx::query(
+        "INSERT INTO filament_request_supporters (request_id, user_id, at) \
+         SELECT id, ?, ? FROM filament_requests WHERE id = ? ON CONFLICT DO NOTHING",
+    )
+    .bind(me.id)
+    .bind(now())
+    .bind(id)
+    .execute(&state.db)
+    .await;
+    match r {
+        Err(e) => unavailable(e),
+        Ok(_) => answer(&state.db, &me, id).await,
+    }
+}
+
+/// `DELETE /api/requests/{id}/support`: stop backing a request. The asker's
+/// own backing is its asking: they withdraw it instead.
+pub async fn unback(
+    State(state): State<AppState>,
+    Extension(me): Extension<User>,
+    Path(id): Path<i64>,
+) -> Response {
+    let asker: Option<Option<i64>> =
+        match sqlx::query_scalar("SELECT user_id FROM filament_requests WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+        {
+            Ok(a) => a,
+            Err(e) => return unavailable(e),
+        };
+    match asker {
+        None => return said(StatusCode::NOT_FOUND, "There's no such request."),
+        Some(Some(a)) if a == me.id => {
+            return said(
+                StatusCode::CONFLICT,
+                "You asked for this one: withdraw it instead.",
+            );
+        }
+        Some(_) => {}
+    }
+    if let Err(e) =
+        sqlx::query("DELETE FROM filament_request_supporters WHERE request_id = ? AND user_id = ?")
+            .bind(id)
+            .bind(me.id)
+            .execute(&state.db)
+            .await
+    {
+        return unavailable(e);
+    }
+    answer(&state.db, &me, id).await
+}
+
+async fn answer(db: &SqlitePool, me: &User, id: i64) -> Response {
+    match list(db, Some(me.id)).await {
+        Ok(all) => match all.into_iter().find(|r| r.id == id) {
+            Some(r) => Json(r).into_response(),
+            None => said(StatusCode::NOT_FOUND, "There's no such request."),
+        },
+        Err(e) => unavailable(e),
+    }
+}
+
+/// `DELETE /api/requests/{id}`: withdraw a request, as the member who asked
+/// for it while no one else backs it, or as an admin. An admin's is
+/// recorded.
+pub async fn withdraw(
+    State(state): State<AppState>,
+    Extension(me): Extension<User>,
+    Path(id): Path<i64>,
+) -> Response {
+    let row: Option<(Option<i64>, String, String, String)> = match sqlx::query_as(
+        "SELECT user_id, material, color, asked_by FROM filament_requests WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return unavailable(e),
+    };
+    let Some((asker, material, color, asked_by)) = row else {
+        return said(StatusCode::NOT_FOUND, "There's no such request.");
+    };
+    let admin = me.role == Role::Admin;
+    if !admin {
+        if asker != Some(me.id) {
+            return said(
+                StatusCode::FORBIDDEN,
+                "Only the member who asked, or an admin, can withdraw a request.",
+            );
+        }
+        let others: i64 = match sqlx::query_scalar(
+            "SELECT count(*) FROM filament_request_supporters WHERE request_id = ? AND user_id != ?",
+        )
+        .bind(id)
+        .bind(me.id)
+        .fetch_one(&state.db)
+        .await
+        {
+            Ok(n) => n,
+            Err(e) => return unavailable(e),
+        };
+        if others > 0 {
+            return said(
+                StatusCode::CONFLICT,
+                "Others back this request now, so an admin withdraws it.",
+            );
+        }
+    }
+    let gone = async {
+        let mut tx = state.db.begin().await?;
+        sqlx::query("DELETE FROM filament_requests WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        if admin && asker != Some(me.id) {
+            audit::record(
+                &mut tx,
+                &Actor::user(me.id, &me.name),
+                Event {
+                    kind: crate::api::AuditKind::RequestWithdrawn,
+                    printer: None,
+                    subject: None,
+                    summary: format!(
+                        "{} withdrew {asked_by}'s request for {color} {material}",
+                        me.name
+                    ),
+                },
+            )
+            .await?;
+        }
+        tx.commit().await
+    }
+    .await;
+    match gone {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => unavailable(e),
+    }
+}

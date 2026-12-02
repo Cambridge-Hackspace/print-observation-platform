@@ -632,6 +632,8 @@ pub enum AuditKind {
     SettingChanged,
     /// A spool was weighed back in, and BAM! told its weight (#79).
     SpoolWeighed,
+    /// An admin withdrew a member's request for a color (#81).
+    RequestWithdrawn,
     /// A kind this build does not know, written by a newer POP. Shown, never
     /// hidden.
     Other,
@@ -895,6 +897,35 @@ pub struct Weighed {
     /// Weighed on its reel: what the spool weighs empty is taken off.
     #[serde(default)]
     pub with_spool: bool,
+}
+
+/// A color members have asked the space for (#81), as `GET /api/requests`
+/// lists it: newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilamentRequest {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub material: String,
+    pub color: String,
+    pub note: String,
+    /// Who asked: their name then.
+    pub asked_by: String,
+    /// When, in seconds since 1970.
+    #[ts(type = "number")]
+    pub asked_at: i64,
+    /// Everyone backing it, the asker first, then in the order they joined.
+    pub supporters: Vec<String>,
+    /// Whether the member looking backs it; false for no one signed in.
+    pub mine: bool,
+}
+
+/// `POST /api/requests`: ask for a color (#81).
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct NewFilamentRequest {
+    pub material: String,
+    pub color: String,
+    #[serde(default)]
+    pub note: String,
 }
 
 /// `GET /api/printers/{bam_id}/spool`: the spool on a printer (#78), as

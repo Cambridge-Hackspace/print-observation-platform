@@ -92,4 +92,29 @@ test.describe('on a phone', () => {
     const width = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(width).toBeLessThanOrEqual(390);
   });
+
+  test('a member asks for a color, and sees it listed as theirs', async ({ page }) => {
+    // #81 end to end, signed in on the phone.
+    const signedIn = await page.request.post('/api/session', {
+      data: { username: 'e2e', password: process.env.POP_E2E_ADMIN_PASSWORD },
+    });
+    expect(signedIn.status()).toBe(200);
+    await page.goto('/');
+    const requests = page.getByTestId('requests');
+    await requests.getByRole('button', { name: 'Ask for a color' }).click();
+    await requests.getByLabel('Material').selectOption('PETG');
+    await requests.getByLabel('Color').fill('Glow green');
+    await requests.getByLabel(/Note/).fill('For the night-light');
+    await requests.getByRole('button', { name: 'Ask', exact: true }).click();
+    const mine = requests.getByTestId('request').filter({ hasText: 'Glow green PETG' });
+    await expect(mine).toContainText('For the night-light');
+    await expect(mine).toContainText('E2E');
+    const a11y = await new AxeBuilder({ page }).analyze();
+    // Each by rule and where, so a failure says which element.
+    expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
+    // Theirs alone: withdrawn, it's gone.
+    await mine.getByRole('button', { name: 'Withdraw' }).click();
+    await expect(mine).toHaveCount(0);
+    await page.request.delete('/api/session', { data: {} });
+  });
 });

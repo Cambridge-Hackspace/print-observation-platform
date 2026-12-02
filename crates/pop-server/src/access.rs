@@ -57,7 +57,8 @@ pub enum Effect {
     Account,
     /// Changes a tower-wide setting, such as where group notices go (#68).
     Settings,
-    /// Writes guides (#71): nothing that reaches a printer.
+    /// Writes guides (#71), or asks for a color (#81): nothing that reaches
+    /// a printer.
     Content,
     /// Records what is on the shelf in BAM!: weighing a spool back in
     /// (#79). As much a member's hand at the space as a printer is.

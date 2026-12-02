@@ -21,6 +21,7 @@
   import { confirming, tabFrom, watchHash, watching, type Tab } from './tabs';
   import Watch from './Watch.svelte';
   import Shelf from '../filament/Shelf.svelte';
+  import Requests from './Requests.svelte';
 
   let connection: Connection = $state('connecting');
   let screen = $state(empty());
@@ -155,6 +156,11 @@
             <h2 id="filament">Filament on the shelf</h2>
             <Shelf stock={screen.filament} compact />
           </section>
+          <Requests
+            signedIn={me !== null}
+            materials={[...new Set(screen.filament.colors.map((c) => c.material).filter((m): m is string => m !== null))]}
+            onsignin={() => (signingIn = true)}
+          />
         {/if}
       {:else if tab === 'prints'}
         <h1>Your prints</h1>
