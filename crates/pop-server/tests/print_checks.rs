@@ -97,7 +97,7 @@ async fn pop() -> Pop {
     let alan = account(Role::Member, "alan").await;
     let ada = account(Role::Admin, "ada").await;
     let view = View {
-        printers: vec![
+        assets: vec![
             // The print's own printer, needing Prusa training.
             asset(
                 "mk4s",

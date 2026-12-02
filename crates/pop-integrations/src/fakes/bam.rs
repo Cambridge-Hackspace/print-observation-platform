@@ -2,9 +2,10 @@
 //! (tests/recordings, made by tools/bam/record.py), over real HTTP and a real
 //! WebSocket on a real port.
 //!
-//! The printer category's assets are state, seeded from the recording: a
-//! test can edit, archive, restore or add one, and the fake answers the
-//! category's reads from that state and tells live subscribers, with frames
+//! The assets of every category the recording lists are state, seeded from
+//! it: a test can edit, archive, restore or add one, or change a spool's
+//! weight, and the fake answers those categories' reads from that state, by
+//! the categories each asset is in, and tells live subscribers, with frames
 //! made from the recorded ones. Every other request is answered as recorded,
 //! matched by method, path and query (in any order); one the recording lacks
 //! is a 404 naming it. The token is checked as BAM! checks it, with BAM!'s
@@ -15,7 +16,7 @@
 //! its event (the backstop's case).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     net::SocketAddr,
     sync::{
         Arc, Mutex,
@@ -56,8 +57,9 @@ struct Shared {
     answers: BTreeMap<String, Answer>,
     unauthorized: Answer,
     anonymous: Answer,
-    category: String,
-    /// The category's assets, in use and archived, by id.
+    /// The categories whose reads are answered from state.
+    listed: BTreeSet<String>,
+    /// Their assets, in use and archived, by id.
     assets: Mutex<BTreeMap<String, Value>>,
     /// Recorded frames, by event kind, to make new ones from; and hello.
     templates: BTreeMap<String, Value>,
@@ -125,10 +127,18 @@ impl FakeBam {
             // Not answers by request: the WebSocket's frames are templates
             // (the plain request is BAM!'s 426, recorded on its own), and the
             // two refusals are served by the token check, whatever is asked.
-            if ["live", "bad_token", "no_token"].contains(&name.as_str()) {
+            // Nor is an answer to another token's request: the fake has one.
+            if ["live", "bad_token", "no_token", "use_without_permission"].contains(&name.as_str())
+            {
                 continue;
             }
             let k = key(r["method"].as_str().unwrap(), r["path"].as_str().unwrap());
+            // A request with a body is told apart by it: a use and a weigh
+            // go to the same path.
+            let k = match r.get("request") {
+                Some(body) => with_body(&k, body),
+                None => k,
+            };
             let a = Answer {
                 status: r["status"].as_u64().expect("a status") as u16,
                 body: r["body"].clone(),
@@ -145,10 +155,22 @@ impl FakeBam {
                 body: r["body"].clone(),
             }
         };
-        // The category's assets, in use and archived, as state.
+        // Every category the recording lists, its assets in use and
+        // archived as state. (The two refusals ask for a list too, but are
+        // not answers by request.)
         let mut assets = BTreeMap::new();
-        for n in ["printers", "printers_archived"] {
-            for a in recorded[n]["body"]["assets"].as_array().expect("assets") {
+        let mut listed = BTreeSet::new();
+        for (name, r) in recorded {
+            if ["bad_token", "no_token"].contains(&name.as_str()) || r["method"] != "GET" {
+                continue;
+            }
+            let k = key("GET", r["path"].as_str().unwrap());
+            let Some(category) = listing_of(&k) else {
+                continue;
+            };
+            listed.insert(category.1);
+            // `null` for none, as BAM! sends it.
+            for a in r["body"]["assets"].as_array().into_iter().flatten() {
                 assets.insert(a["asset"]["id"].as_str().unwrap().to_owned(), a.clone());
             }
         }
@@ -176,7 +198,7 @@ impl FakeBam {
             answers,
             unauthorized: named("bad_token"),
             anonymous: named("no_token"),
-            category: ids["printers"].clone(),
+            listed,
             assets: Mutex::new(assets),
             templates,
             hello,
@@ -230,7 +252,7 @@ impl FakeBam {
         self.shared.requests.lock().unwrap().clone()
     }
 
-    /// How many times the printer category's assets have been read.
+    /// How many times a listed category's assets have been read.
     pub fn category_reads(&self) -> u32 {
         self.shared.category_reads.load(Ordering::SeqCst)
     }
@@ -266,6 +288,10 @@ impl FakeBam {
     }
 
     fn notify(&self, kind: &str, id: &str, name: Value) {
+        self.notify_with(kind, id, name, |_| {});
+    }
+
+    fn notify_with(&self, kind: &str, id: &str, name: Value, payload: impl FnOnce(&mut Value)) {
         let mut frame = self
             .shared
             .templates
@@ -278,6 +304,7 @@ impl FakeBam {
         e["asset_id"] = json!(id);
         e["created_at"] = json!(now());
         e["payload"]["asset"] = json!({ "id": id, "name": name });
+        payload(&mut e["payload"]);
         let _ = self.shared.pushes.send(Push::Frame(frame));
     }
 
@@ -322,6 +349,42 @@ impl FakeBam {
         });
     }
 
+    /// Set a spool's weight, as a use or a restock in BAM! does: its
+    /// quantity changes, with BAM!'s event for it. Its running-low flag is
+    /// left as it is, since BAM! sets that by thresholds and pools the fake
+    /// does not keep: [`FakeBam::flag`] sets it.
+    pub fn set_stock(&self, id: &str, quantity: i64) {
+        let mut change = 0;
+        self.change(id, "asset.quantity_changed", false, |a| {
+            let was = a["asset"]["stock"]["quantity"]
+                .as_i64()
+                .expect("an asset counted by quantity");
+            change = quantity - was;
+            a["asset"]["stock"]["quantity"] = json!(quantity);
+        });
+        let name = self.shared.assets.lock().unwrap()[id]["asset"]["name"].clone();
+        self.notify_with("asset.quantity_changed", id, name, |p| {
+            p["change"] = json!(change);
+            p["quantity"] = json!(quantity);
+        });
+    }
+
+    /// Flag a spool running low, or restocked, with BAM!'s event for it.
+    pub fn flag(&self, id: &str, low: bool) {
+        let kind = if low {
+            "asset.running_low"
+        } else {
+            "asset.restocked"
+        };
+        let mut quantity = json!(null);
+        self.change(id, kind, false, |a| {
+            a["asset"]["stock"]["is_running_low"] = json!(low);
+            quantity = a["asset"]["stock"]["quantity"].clone();
+        });
+        let name = self.shared.assets.lock().unwrap()[id]["asset"]["name"].clone();
+        self.notify_with(kind, id, name, |p| p["quantity"] = quantity);
+    }
+
     /// A new printer in the category: a copy of `like`, with its own id, name
     /// and fields. Returns its id.
     pub fn add(&self, like: &str, name: &str, fields: Value) -> String {
@@ -339,6 +402,23 @@ impl FakeBam {
         self.notify("asset.created", &id, json!(name));
         id
     }
+}
+
+/// A request's key with its JSON body: serde_json orders an object's keys,
+/// so the same body is the same key however it was written.
+fn with_body(k: &str, body: &Value) -> String {
+    format!("{k} {body}")
+}
+
+/// A request for a category's assets, as (archived, category id).
+fn listing_of(k: &str) -> Option<(bool, String)> {
+    let q = k.strip_prefix("GET /api/v1/assets?")?;
+    let (archived, rest) = match q.strip_prefix("archived=true&") {
+        Some(rest) => (true, rest),
+        None => (false, q),
+    };
+    let category = rest.strip_prefix("category_id=")?;
+    (!category.contains('&')).then(|| (archived, category.to_owned()))
 }
 
 fn respond(a: &Answer) -> Response {
@@ -373,8 +453,9 @@ async fn answer(State(s): State<Arc<Shared>>, req: Request) -> Response {
     let auth = req
         .headers()
         .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok());
-    if let Some(r) = refused(&s, auth) {
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    if let Some(r) = refused(&s, auth.as_deref()) {
         return r;
     }
     if let Some(body) = s.garbage.lock().unwrap().clone() {
@@ -384,9 +465,9 @@ async fn answer(State(s): State<Arc<Shared>>, req: Request) -> Response {
             .body(Body::from(body))
             .expect("a response");
     }
-    // The category's assets, from state, as BAM! orders them: newest first.
-    let category = format!("category_id={}", s.category);
-    let listing = |archived: bool| {
+    // A listed category's assets, from state, as BAM! orders them: newest
+    // first. Only the category's own: BAM!'s list leaves out subcategories'.
+    let listing = |category: &str, archived: bool| {
         s.category_reads.fetch_add(1, Ordering::SeqCst);
         let mut list: Vec<Value> = s
             .assets
@@ -394,6 +475,11 @@ async fn answer(State(s): State<Arc<Shared>>, req: Request) -> Response {
             .unwrap()
             .values()
             .filter(|a| a["asset"].get("archived_at").is_some() == archived)
+            .filter(|a| {
+                a["categories"]
+                    .as_array()
+                    .is_some_and(|cs| cs.iter().any(|c| c["id"] == category))
+            })
             .cloned()
             .collect();
         list.sort_by(|a, b| {
@@ -411,17 +497,28 @@ async fn answer(State(s): State<Arc<Shared>>, req: Request) -> Response {
         };
         json_response(200, &json!({ "assets": list }))
     };
-    if k == format!("GET /api/v1/assets?{category}") {
-        return listing(false);
-    }
-    if k == format!("GET /api/v1/assets?archived=true&{category}") {
-        return listing(true);
+    if let Some((archived, category)) = listing_of(&k)
+        && s.listed.contains(&category)
+    {
+        return listing(&category, archived);
     }
     if let Some(id) = k.strip_prefix("GET /api/v1/assets/")
         && let Some(a) = s.assets.lock().unwrap().get(id)
     {
         return json_response(200, &json!({ "asset": a }));
     }
+    // A request with a body is answered by its body, as recorded.
+    let k = if req.method() == axum::http::Method::GET {
+        k
+    } else {
+        let bytes = axum::body::to_bytes(req.into_body(), 1 << 20)
+            .await
+            .unwrap_or_default();
+        match serde_json::from_slice::<Value>(&bytes) {
+            Ok(body) => with_body(&k, &body),
+            Err(_) => k,
+        }
+    };
     match s.answers.get(&k) {
         Some(a) => respond(a),
         None => json_response(
@@ -464,11 +561,21 @@ async fn live(
         return json_response(503, &json!({"error": "BAM! cannot be reached"}));
     }
     s.live_opened.fetch_add(1, Ordering::SeqCst);
-    ws.on_upgrade(move |socket| serve_live(socket, s))
+    // The kinds it asked for, as BAM! filters by them (internal/api/live.go):
+    // none named is every kind.
+    let kinds: Option<Vec<String>> = pq
+        .split_once('?')
+        .map(|(_, q)| q)
+        .unwrap_or("")
+        .split('&')
+        .find_map(|p| p.strip_prefix("kinds="))
+        .filter(|k| !k.is_empty())
+        .map(|k| k.split(',').map(str::to_owned).collect());
+    ws.on_upgrade(move |socket| serve_live(socket, s, kinds))
         .into_response()
 }
 
-async fn serve_live(mut socket: WebSocket, s: Arc<Shared>) {
+async fn serve_live(mut socket: WebSocket, s: Arc<Shared>, kinds: Option<Vec<String>>) {
     let mut pushes = s.pushes.subscribe();
     if socket
         .send(Message::Text(s.hello.to_string().into()))
@@ -486,6 +593,10 @@ async fn serve_live(mut socket: WebSocket, s: Arc<Shared>) {
             }
             p = pushes.recv() => match p {
                 Ok(Push::Frame(f)) => {
+                    let kind = f["event"]["kind"].as_str().unwrap_or("");
+                    if kinds.as_ref().is_some_and(|ks| !ks.iter().any(|k| k == kind)) {
+                        continue;
+                    }
                     if socket.send(Message::Text(f.to_string().into())).await.is_err() {
                         return;
                     }

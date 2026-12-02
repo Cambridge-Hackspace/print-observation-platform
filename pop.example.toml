@@ -70,6 +70,21 @@ training = "training"
 serial = "serial"
 css_tool = "css_tool"
 
+[filament]
+# The id of the BAM! category the spools of filament are in, directly or in
+# its subcategories (docs/integrations/bam.md#filament). Read through [bam]'s
+# address and token. Empty: no filament.
+category = ""
+
+[filament.fields]
+# Which field of the filament category, by its key, gives each spool's
+# material (as slicers name it: PLA, PETG), color, brand, and whether the
+# space bought it or it was bought together (space or communal).
+material = "material"
+color = "color"
+brand = "brand"
+bought = "bought"
+
 [go2rtc]
 # The go2rtc that serves the printers' cameras, as its own service
 # (docs/integrations/go2rtc.md): its API address, http://127.0.0.1:1984.

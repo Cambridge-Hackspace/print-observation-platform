@@ -1,0 +1,3107 @@
+{
+ "bam": "v0.20.1",
+ "ids": {
+  "black_1": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+  "black_2": "50b85463-977e-4598-9d0b-1e8339b7f245",
+  "blue": "fd582ef9-11fb-4a1f-a417-da36d9d6c66a",
+  "coral": "3ca282b6-f399-4686-921e-724222ec9ec1",
+  "empty": "e79f69c1-3080-4c52-8719-6fb8628063da",
+  "filament": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+  "gold": "e306aa22-113f-40c0-a6d4-7cf111d06867",
+  "holder": "b204ac6a-ed73-4826-8c82-d4ed374aed5b",
+  "metres": "3fd1b345-f674-48d5-b8c3-9e72140340da",
+  "petg": "ae475b6f-b868-485a-919c-b010ca82c53d",
+  "pla": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+  "silk": "ea49a3ea-9f89-45d2-be65-8e088739649e"
+ },
+ "recorded": {
+  "bad_token": {
+   "body": {
+    "error": "Invalid, expired or revoked API token"
+   },
+   "method": "GET",
+   "path": "/api/v1/assets?category_id=98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+   "status": 401
+  },
+  "categories": {
+   "body": {
+    "categories": [
+     {
+      "color_hex": "#3b82f6",
+      "created_at": "2026-12-02T14:41:24.784547232Z",
+      "effective_review": {
+       "enabled": false,
+       "months": 0,
+       "on_edit": "draft",
+       "self_verify": false
+      },
+      "id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+      "implies": [],
+      "included_by": [],
+      "is_consumable": true,
+      "is_lendable": false,
+      "is_running_low": false,
+      "label_template_id": null,
+      "label_template_ids": [],
+      "low_stock_threshold": null,
+      "name": "Filament",
+      "review": {
+       "enabled": null,
+       "months": null,
+       "on_edit": null,
+       "self_verify": null
+      },
+      "scan_template_id": null,
+      "unit": "g",
+      "updated_at": "2026-12-02T14:41:24.784547232Z",
+      "vendor_ids": []
+     },
+     {
+      "color_hex": "#3b82f6",
+      "created_at": "2026-12-02T14:41:24.795488369Z",
+      "effective_review": {
+       "enabled": false,
+       "months": 0,
+       "on_edit": "draft",
+       "self_verify": false
+      },
+      "id": "ae475b6f-b868-485a-919c-b010ca82c53d",
+      "implies": [],
+      "included_by": [],
+      "is_consumable": true,
+      "is_lendable": false,
+      "is_running_low": false,
+      "label_template_id": null,
+      "label_template_ids": [],
+      "low_stock_threshold": null,
+      "name": "PETG",
+      "parent_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+      "review": {
+       "enabled": null,
+       "months": null,
+       "on_edit": null,
+       "self_verify": null
+      },
+      "scan_template_id": null,
+      "unit": "g",
+      "updated_at": "2026-12-02T14:41:24.795488369Z",
+      "vendor_ids": []
+     },
+     {
+      "color_hex": "#3b82f6",
+      "created_at": "2026-12-02T14:41:24.789291205Z",
+      "effective_review": {
+       "enabled": false,
+       "months": 0,
+       "on_edit": "draft",
+       "self_verify": false
+      },
+      "id": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+      "implies": [],
+      "included_by": [],
+      "is_consumable": true,
+      "is_lendable": false,
+      "is_running_low": false,
+      "label_template_id": null,
+      "label_template_ids": [],
+      "low_stock_threshold": 2000,
+      "name": "PLA",
+      "parent_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+      "review": {
+       "enabled": null,
+       "months": null,
+       "on_edit": null,
+       "self_verify": null
+      },
+      "scan_template_id": null,
+      "unit": "g",
+      "updated_at": "2026-12-02T14:41:24.858825819Z",
+      "vendor_ids": []
+     },
+     {
+      "color_hex": "#3b82f6",
+      "created_at": "2026-12-02T14:41:24.799840972Z",
+      "effective_review": {
+       "enabled": false,
+       "months": 0,
+       "on_edit": "draft",
+       "self_verify": false
+      },
+      "id": "ea49a3ea-9f89-45d2-be65-8e088739649e",
+      "implies": [],
+      "included_by": [],
+      "is_consumable": true,
+      "is_lendable": false,
+      "is_running_low": false,
+      "label_template_id": null,
+      "label_template_ids": [],
+      "low_stock_threshold": null,
+      "name": "Silk",
+      "parent_id": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+      "review": {
+       "enabled": null,
+       "months": null,
+       "on_edit": null,
+       "self_verify": null
+      },
+      "scan_template_id": null,
+      "unit": "g",
+      "updated_at": "2026-12-02T14:41:24.799840972Z",
+      "vendor_ids": []
+     }
+    ]
+   },
+   "method": "GET",
+   "path": "/api/v1/categories",
+   "status": 200
+  },
+  "coral": {
+   "body": {
+    "asset": {
+     "asset": {
+      "condition": "ok",
+      "condition_note": "",
+      "created_at": "2026-12-02T14:41:24.856945655Z",
+      "icon_name": null,
+      "id": "3ca282b6-f399-4686-921e-724222ec9ec1",
+      "label_icon_name": null,
+      "name": "PLA Coral",
+      "stock": {
+       "is_running_low": false,
+       "low_stock_threshold": null,
+       "quantity": 680,
+       "unit": "g"
+      },
+      "updated_at": "2026-12-02T14:41:24.944625047Z"
+     },
+     "categories": [
+      {
+       "color_hex": "#3b82f6",
+       "created_at": "2026-12-02T14:41:24.789291205Z",
+       "effective_review": {
+        "enabled": false,
+        "months": 0,
+        "on_edit": "",
+        "self_verify": false
+       },
+       "id": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+       "implies": [],
+       "included_by": [],
+       "is_consumable": true,
+       "is_lendable": false,
+       "is_running_low": false,
+       "label_template_id": null,
+       "label_template_ids": [],
+       "low_stock_threshold": 2000,
+       "name": "PLA",
+       "parent_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+       "review": {
+        "enabled": null,
+        "months": null,
+        "on_edit": null,
+        "self_verify": null
+       },
+       "scan_template_id": null,
+       "unit": "g",
+       "updated_at": "2026-12-02T14:41:24.858825819Z",
+       "vendor_ids": []
+      }
+     ],
+     "contracts": [],
+     "counts_in": [],
+     "effective_fields": [
+      {
+       "field": {
+        "created_at": "2026-12-02T14:41:24.781213336Z",
+        "id": "29d4ee2f-f547-4f59-bcc9-7ce609a97067",
+        "key": "bought",
+        "label": "Bought",
+        "options": {
+         "choices": [
+          {
+           "label": "By the space",
+           "value": "space"
+          },
+          {
+           "label": "Communal",
+           "value": "communal"
+          }
+         ]
+        },
+        "updated_at": "2026-12-02T14:41:24.781213336Z",
+        "validation_type": "select"
+       },
+       "is_required": false,
+       "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-02T14:41:24.777552957Z",
+        "id": "add18fda-7853-4c14-9326-3fe7add11a72",
+        "key": "brand",
+        "label": "Brand",
+        "updated_at": "2026-12-02T14:41:24.777552957Z",
+        "validation_type": "text"
+       },
+       "is_required": false,
+       "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-02T14:41:24.774029273Z",
+        "id": "ea90509a-ed4f-4ef1-80b5-24ffb3989d7a",
+        "key": "color",
+        "label": "Color",
+        "updated_at": "2026-12-02T14:41:24.774029273Z",
+        "validation_type": "text"
+       },
+       "is_required": false,
+       "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-02T14:41:24.768711177Z",
+        "id": "07277a92-e610-42ec-854f-16eb75dcfba1",
+        "key": "material",
+        "label": "Material",
+        "options": {
+         "choices": [
+          {
+           "label": "PLA",
+           "value": "PLA"
+          },
+          {
+           "label": "PETG",
+           "value": "PETG"
+          },
+          {
+           "label": "ABS",
+           "value": "ABS"
+          },
+          {
+           "label": "ASA",
+           "value": "ASA"
+          },
+          {
+           "label": "TPU",
+           "value": "TPU"
+          }
+         ]
+        },
+        "updated_at": "2026-12-02T14:41:24.768711177Z",
+        "validation_type": "select"
+       },
+       "is_required": false,
+       "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+      }
+     ],
+     "field_values": {
+      "bought": "communal",
+      "brand": "Polymaker",
+      "color": "Coral",
+      "material": "PLA"
+     },
+     "generator_keys": [],
+     "holds": 0,
+     "hooks": [],
+     "label_template": {
+      "template_id": ""
+     },
+     "lendable": false,
+     "links": [],
+     "loan": null,
+     "location": [],
+     "photos": [],
+     "pools": [
+      {
+       "category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+       "low_stock_threshold": null,
+       "name": "Filament",
+       "places": [
+        {
+         "asset_id": "3ca282b6-f399-4686-921e-724222ec9ec1",
+         "location": [],
+         "name": "PLA Coral",
+         "quantity": 680
+        },
+        {
+         "asset_id": "fd582ef9-11fb-4a1f-a417-da36d9d6c66a",
+         "location": [],
+         "name": "PETG Blue",
+         "quantity": 1000
+        },
+        {
+         "asset_id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+         "location": [],
+         "name": "PLA Black 1",
+         "quantity": 1000
+        },
+        {
+         "asset_id": "e306aa22-113f-40c0-a6d4-7cf111d06867",
+         "location": [],
+         "name": "PLA Silk Gold",
+         "quantity": 500
+        },
+        {
+         "asset_id": "50b85463-977e-4598-9d0b-1e8339b7f245",
+         "location": [],
+         "name": "PLA Black 2",
+         "quantity": 140
+        }
+       ],
+       "total": 3320,
+       "unit": "g"
+      },
+      {
+       "category_id": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+       "low_stock_threshold": 2000,
+       "name": "PLA",
+       "places": [
+        {
+         "asset_id": "3ca282b6-f399-4686-921e-724222ec9ec1",
+         "location": [],
+         "name": "PLA Coral",
+         "quantity": 680
+        },
+        {
+         "asset_id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+         "location": [],
+         "name": "PLA Black 1",
+         "quantity": 1000
+        },
+        {
+         "asset_id": "e306aa22-113f-40c0-a6d4-7cf111d06867",
+         "location": [],
+         "name": "PLA Silk Gold",
+         "quantity": 500
+        },
+        {
+         "asset_id": "50b85463-977e-4598-9d0b-1e8339b7f245",
+         "location": [],
+         "name": "PLA Black 2",
+         "quantity": 140
+        }
+       ],
+       "total": 2320,
+       "unit": "g"
+      }
+     ],
+     "purchase": {
+      "order_date": "",
+      "prices_hidden": true,
+      "received_date": "",
+      "vendor_id": "",
+      "vendor_name": "",
+      "warranty_end": ""
+     },
+     "resolved_icon": null,
+     "resolved_icons": {},
+     "review": null,
+     "scan_template": {
+      "template_id": "bc4e2a6d-8f0b-4d5c-9e9a-d15c7d9f1a22"
+     },
+     "scopes": [
+      "default"
+     ],
+     "suggested_relation_type_ids": [],
+     "weighed": true
+    }
+   },
+   "method": "GET",
+   "path": "/api/v1/assets/3ca282b6-f399-4686-921e-724222ec9ec1",
+   "status": 200
+  },
+  "events": {
+   "body": {
+    "events": [
+     {
+      "asset_id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+      "created_at": "2026-12-02T14:41:24.825307Z",
+      "id": "901f4ac8-2726-4fdc-94e3-b7232140bc56",
+      "kind": "asset.created",
+      "payload": {
+       "asset": {
+        "id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+        "name": "PLA Black 1"
+       },
+       "changes": [
+        {
+         "to": "PLA Black 1",
+         "what": "name"
+        },
+        {
+         "key": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+         "to": "PLA",
+         "what": "category"
+        },
+        {
+         "key": "bought",
+         "label": "Bought",
+         "to": "space",
+         "what": "field"
+        },
+        {
+         "key": "brand",
+         "label": "Brand",
+         "to": "Prusament",
+         "what": "field"
+        },
+        {
+         "key": "color",
+         "label": "Color",
+         "to": "Black",
+         "what": "field"
+        },
+        {
+         "key": "material",
+         "label": "Material",
+         "to": "PLA",
+         "what": "field"
+        },
+        {
+         "to": "counted",
+         "what": "stock"
+        },
+        {
+         "to": "g",
+         "what": "unit"
+        },
+        {
+         "to": "200",
+         "what": "threshold"
+        }
+       ],
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+      "created_at": "2026-12-02T14:41:24.825727Z",
+      "id": "dd5e8e80-140d-4c0b-80ac-628441f4453f",
+      "kind": "asset.quantity_changed",
+      "payload": {
+       "asset": {
+        "id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+        "name": "PLA Black 1"
+       },
+       "quantity": 1000,
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "50b85463-977e-4598-9d0b-1e8339b7f245",
+      "created_at": "2026-12-02T14:41:24.836629Z",
+      "id": "0cbc5e50-f6ee-4b85-acd2-b7bdaaf69ef4",
+      "kind": "asset.created",
+      "payload": {
+       "asset": {
+        "id": "50b85463-977e-4598-9d0b-1e8339b7f245",
+        "name": "PLA Black 2"
+       },
+       "changes": [
+        {
+         "to": "PLA Black 2",
+         "what": "name"
+        },
+        {
+         "key": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+         "to": "PLA",
+         "what": "category"
+        },
+        {
+         "key": "bought",
+         "label": "Bought",
+         "to": "space",
+         "what": "field"
+        },
+        {
+         "key": "brand",
+         "label": "Brand",
+         "to": "Prusament",
+         "what": "field"
+        },
+        {
+         "key": "color",
+         "label": "Color",
+         "to": "Black",
+         "what": "field"
+        },
+        {
+         "key": "material",
+         "label": "Material",
+         "to": "PLA",
+         "what": "field"
+        },
+        {
+         "to": "counted",
+         "what": "stock"
+        },
+        {
+         "to": "g",
+         "what": "unit"
+        },
+        {
+         "to": "200",
+         "what": "threshold"
+        }
+       ],
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "50b85463-977e-4598-9d0b-1e8339b7f245",
+      "created_at": "2026-12-02T14:41:24.836992Z",
+      "id": "5154b6f3-c88d-42e3-8bb6-88d3a68f813b",
+      "kind": "asset.quantity_changed",
+      "payload": {
+       "asset": {
+        "id": "50b85463-977e-4598-9d0b-1e8339b7f245",
+        "name": "PLA Black 2"
+       },
+       "quantity": 240,
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "e306aa22-113f-40c0-a6d4-7cf111d06867",
+      "created_at": "2026-12-02T14:41:24.8475Z",
+      "id": "08fded38-43dc-40e6-af15-dbdae09ba568",
+      "kind": "asset.created",
+      "payload": {
+       "asset": {
+        "id": "e306aa22-113f-40c0-a6d4-7cf111d06867",
+        "name": "PLA Silk Gold"
+       },
+       "changes": [
+        {
+         "to": "PLA Silk Gold",
+         "what": "name"
+        },
+        {
+         "key": "ea49a3ea-9f89-45d2-be65-8e088739649e",
+         "to": "Silk",
+         "what": "category"
+        },
+        {
+         "key": "bought",
+         "label": "Bought",
+         "to": "communal",
+         "what": "field"
+        },
+        {
+         "key": "brand",
+         "label": "Brand",
+         "to": "Eryone",
+         "what": "field"
+        },
+        {
+         "key": "color",
+         "label": "Color",
+         "to": "Gold",
+         "what": "field"
+        },
+        {
+         "key": "material",
+         "label": "Material",
+         "to": "PLA",
+         "what": "field"
+        },
+        {
+         "to": "counted",
+         "what": "stock"
+        },
+        {
+         "to": "g",
+         "what": "unit"
+        }
+       ],
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "e306aa22-113f-40c0-a6d4-7cf111d06867",
+      "created_at": "2026-12-02T14:41:24.847853Z",
+      "id": "6c4415b0-ac3b-4b68-bf30-10223857bb63",
+      "kind": "asset.quantity_changed",
+      "payload": {
+       "asset": {
+        "id": "e306aa22-113f-40c0-a6d4-7cf111d06867",
+        "name": "PLA Silk Gold"
+       },
+       "quantity": 500,
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "3ca282b6-f399-4686-921e-724222ec9ec1",
+      "created_at": "2026-12-02T14:41:24.858079Z",
+      "id": "c57f98fc-d826-47ce-8422-633d4caf10d4",
+      "kind": "asset.created",
+      "payload": {
+       "asset": {
+        "id": "3ca282b6-f399-4686-921e-724222ec9ec1",
+        "name": "PLA Coral"
+       },
+       "changes": [
+        {
+         "to": "PLA Coral",
+         "what": "name"
+        },
+        {
+         "key": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+         "to": "PLA",
+         "what": "category"
+        },
+        {
+         "key": "bought",
+         "label": "Bought",
+         "to": "communal",
+         "what": "field"
+        },
+        {
+         "key": "brand",
+         "label": "Brand",
+         "to": "Polymaker",
+         "what": "field"
+        },
+        {
+         "key": "color",
+         "label": "Color",
+         "to": "Coral",
+         "what": "field"
+        },
+        {
+         "key": "material",
+         "label": "Material",
+         "to": "PLA",
+         "what": "field"
+        },
+        {
+         "to": "counted",
+         "what": "stock"
+        },
+        {
+         "to": "g",
+         "what": "unit"
+        }
+       ],
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "3ca282b6-f399-4686-921e-724222ec9ec1",
+      "created_at": "2026-12-02T14:41:24.858486Z",
+      "id": "f35bc4ec-0574-4638-99ae-94769aa5061b",
+      "kind": "asset.quantity_changed",
+      "payload": {
+       "asset": {
+        "id": "3ca282b6-f399-4686-921e-724222ec9ec1",
+        "name": "PLA Coral"
+       },
+       "quantity": 800,
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "fd582ef9-11fb-4a1f-a417-da36d9d6c66a",
+      "created_at": "2026-12-02T14:41:24.868309Z",
+      "id": "96fb85a1-5201-4ce1-8b93-b7928e420a4a",
+      "kind": "asset.created",
+      "payload": {
+       "asset": {
+        "id": "fd582ef9-11fb-4a1f-a417-da36d9d6c66a",
+        "name": "PETG Blue"
+       },
+       "changes": [
+        {
+         "to": "PETG Blue",
+         "what": "name"
+        },
+        {
+         "key": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+         "to": "Filament",
+         "what": "category"
+        },
+        {
+         "key": "color",
+         "label": "Color",
+         "to": "Navy",
+         "what": "field"
+        },
+        {
+         "key": "material",
+         "label": "Material",
+         "to": "PETG",
+         "what": "field"
+        },
+        {
+         "to": "counted",
+         "what": "stock"
+        },
+        {
+         "to": "g",
+         "what": "unit"
+        }
+       ],
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "fd582ef9-11fb-4a1f-a417-da36d9d6c66a",
+      "created_at": "2026-12-02T14:41:24.868689Z",
+      "id": "799881e2-3160-4e3d-8578-3437d921a97a",
+      "kind": "asset.quantity_changed",
+      "payload": {
+       "asset": {
+        "id": "fd582ef9-11fb-4a1f-a417-da36d9d6c66a",
+        "name": "PETG Blue"
+       },
+       "quantity": 1000,
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "3fd1b345-f674-48d5-b8c3-9e72140340da",
+      "created_at": "2026-12-02T14:41:24.87818Z",
+      "id": "553bec14-df85-434a-ba18-ccc7dbcc9d53",
+      "kind": "asset.created",
+      "payload": {
+       "asset": {
+        "id": "3fd1b345-f674-48d5-b8c3-9e72140340da",
+        "name": "TPU Red"
+       },
+       "changes": [
+        {
+         "to": "TPU Red",
+         "what": "name"
+        },
+        {
+         "key": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+         "to": "Filament",
+         "what": "category"
+        },
+        {
+         "key": "color",
+         "label": "Color",
+         "to": "Red",
+         "what": "field"
+        },
+        {
+         "key": "material",
+         "label": "Material",
+         "to": "TPU",
+         "what": "field"
+        },
+        {
+         "to": "counted",
+         "what": "stock"
+        },
+        {
+         "to": "m",
+         "what": "unit"
+        }
+       ],
+       "trigger": "manual",
+       "unit": "m"
+      }
+     },
+     {
+      "asset_id": "3fd1b345-f674-48d5-b8c3-9e72140340da",
+      "created_at": "2026-12-02T14:41:24.878538Z",
+      "id": "436d6f84-cb85-424b-ad0d-5960d0376b6b",
+      "kind": "asset.quantity_changed",
+      "payload": {
+       "asset": {
+        "id": "3fd1b345-f674-48d5-b8c3-9e72140340da",
+        "name": "TPU Red"
+       },
+       "quantity": 50,
+       "trigger": "manual",
+       "unit": "m"
+      }
+     },
+     {
+      "asset_id": "b204ac6a-ed73-4826-8c82-d4ed374aed5b",
+      "created_at": "2026-12-02T14:41:24.887005Z",
+      "id": "95c143b6-7cd8-4dd1-a9af-b05d97c3bc6e",
+      "kind": "asset.created",
+      "payload": {
+       "asset": {
+        "id": "b204ac6a-ed73-4826-8c82-d4ed374aed5b",
+        "name": "Spool holder"
+       },
+       "changes": [
+        {
+         "to": "Spool holder",
+         "what": "name"
+        },
+        {
+         "key": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+         "to": "Filament",
+         "what": "category"
+        }
+       ],
+       "trigger": "manual"
+      }
+     },
+     {
+      "asset_id": "e79f69c1-3080-4c52-8719-6fb8628063da",
+      "created_at": "2026-12-02T14:41:24.896941Z",
+      "id": "d2decc95-eeed-4518-a7b8-5f1591005c4e",
+      "kind": "asset.created",
+      "payload": {
+       "asset": {
+        "id": "e79f69c1-3080-4c52-8719-6fb8628063da",
+        "name": "PETG White"
+       },
+       "changes": [
+        {
+         "to": "PETG White",
+         "what": "name"
+        },
+        {
+         "key": "ae475b6f-b868-485a-919c-b010ca82c53d",
+         "to": "PETG",
+         "what": "category"
+        },
+        {
+         "key": "bought",
+         "label": "Bought",
+         "to": "space",
+         "what": "field"
+        },
+        {
+         "key": "color",
+         "label": "Color",
+         "to": "White",
+         "what": "field"
+        },
+        {
+         "key": "material",
+         "label": "Material",
+         "to": "PETG",
+         "what": "field"
+        },
+        {
+         "to": "counted",
+         "what": "stock"
+        },
+        {
+         "to": "g",
+         "what": "unit"
+        }
+       ],
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "e79f69c1-3080-4c52-8719-6fb8628063da",
+      "created_at": "2026-12-02T14:41:24.897279Z",
+      "id": "8b138463-e75a-4319-83fd-2ff73b94ef92",
+      "kind": "asset.quantity_changed",
+      "payload": {
+       "asset": {
+        "id": "e79f69c1-3080-4c52-8719-6fb8628063da",
+        "name": "PETG White"
+       },
+       "quantity": 0,
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "e79f69c1-3080-4c52-8719-6fb8628063da",
+      "created_at": "2026-12-02T14:41:24.909232Z",
+      "id": "4e0874f0-9e68-4152-820a-b66839242af7",
+      "kind": "asset.archived",
+      "payload": {
+       "asset": {
+        "id": "e79f69c1-3080-4c52-8719-6fb8628063da",
+        "name": "PETG White"
+       },
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "fd582ef9-11fb-4a1f-a417-da36d9d6c66a",
+      "created_at": "2026-12-02T14:41:24.935433Z",
+      "id": "d9dfdf61-b2ff-4d46-9429-eab08df4d675",
+      "kind": "asset.edited",
+      "payload": {
+       "asset": {
+        "id": "fd582ef9-11fb-4a1f-a417-da36d9d6c66a",
+        "name": "PETG Blue"
+       },
+       "changes": [
+        {
+         "from": "Navy",
+         "key": "color",
+         "label": "Color",
+         "to": "Blue",
+         "what": "field"
+        }
+       ],
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "3ca282b6-f399-4686-921e-724222ec9ec1",
+      "created_at": "2026-12-02T14:41:24.944776Z",
+      "id": "95e5b08d-1118-43fb-8fc5-1773622b3082",
+      "kind": "asset.quantity_changed",
+      "payload": {
+       "asset": {
+        "id": "3ca282b6-f399-4686-921e-724222ec9ec1",
+        "name": "PLA Coral"
+       },
+       "change": -120,
+       "quantity": 680,
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "50b85463-977e-4598-9d0b-1e8339b7f245",
+      "created_at": "2026-12-02T14:41:24.953853Z",
+      "id": "5266e442-5239-4aff-ba8f-0aeaad1f1e08",
+      "kind": "asset.quantity_changed",
+      "payload": {
+       "asset": {
+        "id": "50b85463-977e-4598-9d0b-1e8339b7f245",
+        "name": "PLA Black 2"
+       },
+       "change": -100,
+       "quantity": 140,
+       "trigger": "manual",
+       "unit": "g"
+      }
+     }
+    ],
+    "more": false
+   },
+   "method": "GET",
+   "path": "/api/v1/events?kinds=asset.created,asset.edited,asset.archived,asset.restored,asset.quantity_changed,asset.running_low,asset.restocked&categories=98bbf800-a3d6-4c46-bf28-dc4018d375ba&limit=500",
+   "status": 200
+  },
+  "filament_assets": {
+   "body": {
+    "assets": [
+     {
+      "asset": {
+       "condition": "ok",
+       "condition_note": "",
+       "created_at": "2026-12-02T14:41:24.886452764Z",
+       "icon_name": null,
+       "id": "b204ac6a-ed73-4826-8c82-d4ed374aed5b",
+       "label_icon_name": null,
+       "name": "Spool holder",
+       "stock": null,
+       "updated_at": "2026-12-02T14:41:24.886452764Z"
+      },
+      "categories": [
+       {
+        "color_hex": "#3b82f6",
+        "created_at": "2026-12-02T14:41:24.784547232Z",
+        "effective_review": {
+         "enabled": false,
+         "months": 0,
+         "on_edit": "",
+         "self_verify": false
+        },
+        "id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+        "implies": [],
+        "included_by": [],
+        "is_consumable": true,
+        "is_lendable": false,
+        "is_running_low": false,
+        "label_template_id": null,
+        "label_template_ids": [],
+        "low_stock_threshold": null,
+        "name": "Filament",
+        "review": {
+         "enabled": null,
+         "months": null,
+         "on_edit": null,
+         "self_verify": null
+        },
+        "scan_template_id": null,
+        "unit": "g",
+        "updated_at": "2026-12-02T14:41:24.784547232Z",
+        "vendor_ids": []
+       }
+      ],
+      "contracts": [],
+      "counts_in": [],
+      "effective_fields": [
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.781213336Z",
+         "id": "29d4ee2f-f547-4f59-bcc9-7ce609a97067",
+         "key": "bought",
+         "label": "Bought",
+         "options": {
+          "choices": [
+           {
+            "label": "By the space",
+            "value": "space"
+           },
+           {
+            "label": "Communal",
+            "value": "communal"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.781213336Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.777552957Z",
+         "id": "add18fda-7853-4c14-9326-3fe7add11a72",
+         "key": "brand",
+         "label": "Brand",
+         "updated_at": "2026-12-02T14:41:24.777552957Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.774029273Z",
+         "id": "ea90509a-ed4f-4ef1-80b5-24ffb3989d7a",
+         "key": "color",
+         "label": "Color",
+         "updated_at": "2026-12-02T14:41:24.774029273Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.768711177Z",
+         "id": "07277a92-e610-42ec-854f-16eb75dcfba1",
+         "key": "material",
+         "label": "Material",
+         "options": {
+          "choices": [
+           {
+            "label": "PLA",
+            "value": "PLA"
+           },
+           {
+            "label": "PETG",
+            "value": "PETG"
+           },
+           {
+            "label": "ABS",
+            "value": "ABS"
+           },
+           {
+            "label": "ASA",
+            "value": "ASA"
+           },
+           {
+            "label": "TPU",
+            "value": "TPU"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.768711177Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       }
+      ],
+      "field_values": {},
+      "generator_keys": [],
+      "holds": 0,
+      "hooks": [],
+      "label_template": {
+       "template_id": ""
+      },
+      "lendable": false,
+      "links": [],
+      "loan": null,
+      "location": [],
+      "photos": [],
+      "purchase": {
+       "order_date": "",
+       "prices_hidden": true,
+       "received_date": "",
+       "vendor_id": "",
+       "vendor_name": "",
+       "warranty_end": ""
+      },
+      "resolved_icon": null,
+      "resolved_icons": {},
+      "review": null,
+      "scan_template": {
+       "template_id": "bc4e2a6d-8f0b-4d5c-9e9a-d15c7d9f1a22"
+      },
+      "scopes": [
+       "default"
+      ],
+      "suggested_relation_type_ids": [],
+      "weighed": false
+     },
+     {
+      "asset": {
+       "condition": "ok",
+       "condition_note": "",
+       "created_at": "2026-12-02T14:41:24.877366606Z",
+       "icon_name": null,
+       "id": "3fd1b345-f674-48d5-b8c3-9e72140340da",
+       "label_icon_name": null,
+       "name": "TPU Red",
+       "stock": {
+        "is_running_low": false,
+        "low_stock_threshold": null,
+        "quantity": 50,
+        "unit": "m"
+       },
+       "updated_at": "2026-12-02T14:41:24.877366606Z"
+      },
+      "categories": [
+       {
+        "color_hex": "#3b82f6",
+        "created_at": "2026-12-02T14:41:24.784547232Z",
+        "effective_review": {
+         "enabled": false,
+         "months": 0,
+         "on_edit": "",
+         "self_verify": false
+        },
+        "id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+        "implies": [],
+        "included_by": [],
+        "is_consumable": true,
+        "is_lendable": false,
+        "is_running_low": false,
+        "label_template_id": null,
+        "label_template_ids": [],
+        "low_stock_threshold": null,
+        "name": "Filament",
+        "review": {
+         "enabled": null,
+         "months": null,
+         "on_edit": null,
+         "self_verify": null
+        },
+        "scan_template_id": null,
+        "unit": "g",
+        "updated_at": "2026-12-02T14:41:24.784547232Z",
+        "vendor_ids": []
+       }
+      ],
+      "contracts": [],
+      "counts_in": [],
+      "effective_fields": [
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.781213336Z",
+         "id": "29d4ee2f-f547-4f59-bcc9-7ce609a97067",
+         "key": "bought",
+         "label": "Bought",
+         "options": {
+          "choices": [
+           {
+            "label": "By the space",
+            "value": "space"
+           },
+           {
+            "label": "Communal",
+            "value": "communal"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.781213336Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.777552957Z",
+         "id": "add18fda-7853-4c14-9326-3fe7add11a72",
+         "key": "brand",
+         "label": "Brand",
+         "updated_at": "2026-12-02T14:41:24.777552957Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.774029273Z",
+         "id": "ea90509a-ed4f-4ef1-80b5-24ffb3989d7a",
+         "key": "color",
+         "label": "Color",
+         "updated_at": "2026-12-02T14:41:24.774029273Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.768711177Z",
+         "id": "07277a92-e610-42ec-854f-16eb75dcfba1",
+         "key": "material",
+         "label": "Material",
+         "options": {
+          "choices": [
+           {
+            "label": "PLA",
+            "value": "PLA"
+           },
+           {
+            "label": "PETG",
+            "value": "PETG"
+           },
+           {
+            "label": "ABS",
+            "value": "ABS"
+           },
+           {
+            "label": "ASA",
+            "value": "ASA"
+           },
+           {
+            "label": "TPU",
+            "value": "TPU"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.768711177Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       }
+      ],
+      "field_values": {
+       "color": "Red",
+       "material": "TPU"
+      },
+      "generator_keys": [],
+      "holds": 0,
+      "hooks": [],
+      "label_template": {
+       "template_id": ""
+      },
+      "lendable": false,
+      "links": [],
+      "loan": null,
+      "location": [],
+      "photos": [],
+      "purchase": {
+       "order_date": "",
+       "prices_hidden": true,
+       "received_date": "",
+       "vendor_id": "",
+       "vendor_name": "",
+       "warranty_end": ""
+      },
+      "resolved_icon": null,
+      "resolved_icons": {},
+      "review": null,
+      "scan_template": {
+       "template_id": "bc4e2a6d-8f0b-4d5c-9e9a-d15c7d9f1a22"
+      },
+      "scopes": [
+       "default"
+      ],
+      "suggested_relation_type_ids": [],
+      "weighed": false
+     },
+     {
+      "asset": {
+       "condition": "ok",
+       "condition_note": "",
+       "created_at": "2026-12-02T14:41:24.867458683Z",
+       "icon_name": null,
+       "id": "fd582ef9-11fb-4a1f-a417-da36d9d6c66a",
+       "label_icon_name": null,
+       "name": "PETG Blue",
+       "stock": {
+        "is_running_low": false,
+        "low_stock_threshold": null,
+        "quantity": 1000,
+        "unit": "g"
+       },
+       "updated_at": "2026-12-02T14:41:24.933750109Z"
+      },
+      "categories": [
+       {
+        "color_hex": "#3b82f6",
+        "created_at": "2026-12-02T14:41:24.784547232Z",
+        "effective_review": {
+         "enabled": false,
+         "months": 0,
+         "on_edit": "",
+         "self_verify": false
+        },
+        "id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+        "implies": [],
+        "included_by": [],
+        "is_consumable": true,
+        "is_lendable": false,
+        "is_running_low": false,
+        "label_template_id": null,
+        "label_template_ids": [],
+        "low_stock_threshold": null,
+        "name": "Filament",
+        "review": {
+         "enabled": null,
+         "months": null,
+         "on_edit": null,
+         "self_verify": null
+        },
+        "scan_template_id": null,
+        "unit": "g",
+        "updated_at": "2026-12-02T14:41:24.784547232Z",
+        "vendor_ids": []
+       }
+      ],
+      "contracts": [],
+      "counts_in": [],
+      "effective_fields": [
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.781213336Z",
+         "id": "29d4ee2f-f547-4f59-bcc9-7ce609a97067",
+         "key": "bought",
+         "label": "Bought",
+         "options": {
+          "choices": [
+           {
+            "label": "By the space",
+            "value": "space"
+           },
+           {
+            "label": "Communal",
+            "value": "communal"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.781213336Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.777552957Z",
+         "id": "add18fda-7853-4c14-9326-3fe7add11a72",
+         "key": "brand",
+         "label": "Brand",
+         "updated_at": "2026-12-02T14:41:24.777552957Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.774029273Z",
+         "id": "ea90509a-ed4f-4ef1-80b5-24ffb3989d7a",
+         "key": "color",
+         "label": "Color",
+         "updated_at": "2026-12-02T14:41:24.774029273Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.768711177Z",
+         "id": "07277a92-e610-42ec-854f-16eb75dcfba1",
+         "key": "material",
+         "label": "Material",
+         "options": {
+          "choices": [
+           {
+            "label": "PLA",
+            "value": "PLA"
+           },
+           {
+            "label": "PETG",
+            "value": "PETG"
+           },
+           {
+            "label": "ABS",
+            "value": "ABS"
+           },
+           {
+            "label": "ASA",
+            "value": "ASA"
+           },
+           {
+            "label": "TPU",
+            "value": "TPU"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.768711177Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       }
+      ],
+      "field_values": {
+       "color": "Blue",
+       "material": "PETG"
+      },
+      "generator_keys": [],
+      "holds": 0,
+      "hooks": [],
+      "label_template": {
+       "template_id": ""
+      },
+      "lendable": false,
+      "links": [],
+      "loan": null,
+      "location": [],
+      "photos": [],
+      "purchase": {
+       "order_date": "",
+       "prices_hidden": true,
+       "received_date": "",
+       "vendor_id": "",
+       "vendor_name": "",
+       "warranty_end": ""
+      },
+      "resolved_icon": null,
+      "resolved_icons": {},
+      "review": null,
+      "scan_template": {
+       "template_id": "bc4e2a6d-8f0b-4d5c-9e9a-d15c7d9f1a22"
+      },
+      "scopes": [
+       "default"
+      ],
+      "suggested_relation_type_ids": [],
+      "weighed": true
+     }
+    ]
+   },
+   "method": "GET",
+   "path": "/api/v1/assets?category_id=98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+   "status": 200
+  },
+  "filament_assets_archived": {
+   "body": {
+    "assets": null
+   },
+   "method": "GET",
+   "path": "/api/v1/assets?archived=true&category_id=98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+   "status": 200
+  },
+  "filament_fields": {
+   "body": {
+    "category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+    "fields": [
+     {
+      "field": {
+       "created_at": "2026-12-02T14:41:24.781213336Z",
+       "id": "29d4ee2f-f547-4f59-bcc9-7ce609a97067",
+       "key": "bought",
+       "label": "Bought",
+       "options": {
+        "choices": [
+         {
+          "label": "By the space",
+          "value": "space"
+         },
+         {
+          "label": "Communal",
+          "value": "communal"
+         }
+        ]
+       },
+       "updated_at": "2026-12-02T14:41:24.781213336Z",
+       "validation_type": "select"
+      },
+      "is_required": false,
+      "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+     },
+     {
+      "field": {
+       "created_at": "2026-12-02T14:41:24.777552957Z",
+       "id": "add18fda-7853-4c14-9326-3fe7add11a72",
+       "key": "brand",
+       "label": "Brand",
+       "updated_at": "2026-12-02T14:41:24.777552957Z",
+       "validation_type": "text"
+      },
+      "is_required": false,
+      "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+     },
+     {
+      "field": {
+       "created_at": "2026-12-02T14:41:24.774029273Z",
+       "id": "ea90509a-ed4f-4ef1-80b5-24ffb3989d7a",
+       "key": "color",
+       "label": "Color",
+       "updated_at": "2026-12-02T14:41:24.774029273Z",
+       "validation_type": "text"
+      },
+      "is_required": false,
+      "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+     },
+     {
+      "field": {
+       "created_at": "2026-12-02T14:41:24.768711177Z",
+       "id": "07277a92-e610-42ec-854f-16eb75dcfba1",
+       "key": "material",
+       "label": "Material",
+       "options": {
+        "choices": [
+         {
+          "label": "PLA",
+          "value": "PLA"
+         },
+         {
+          "label": "PETG",
+          "value": "PETG"
+         },
+         {
+          "label": "ABS",
+          "value": "ABS"
+         },
+         {
+          "label": "ASA",
+          "value": "ASA"
+         },
+         {
+          "label": "TPU",
+          "value": "TPU"
+         }
+        ]
+       },
+       "updated_at": "2026-12-02T14:41:24.768711177Z",
+       "validation_type": "select"
+      },
+      "is_required": false,
+      "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+     }
+    ]
+   },
+   "method": "GET",
+   "path": "/api/v1/categories/98bbf800-a3d6-4c46-bf28-dc4018d375ba/fields",
+   "status": 200
+  },
+  "live": {
+   "body": {
+    "frames": [
+     {
+      "connection_id": "56df7c8f-97bd-4ce5-ac4f-bf7c258902fd",
+      "filter": {
+       "categories": [
+        "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       ],
+       "hooks": null,
+       "kinds": [
+        "asset.created",
+        "asset.edited",
+        "asset.archived",
+        "asset.restored",
+        "asset.quantity_changed",
+        "asset.running_low",
+        "asset.restocked"
+       ]
+      },
+      "type": "hello"
+     },
+     {
+      "event": {
+       "asset_id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+       "created_at": "2026-12-02T14:41:25.043263Z",
+       "id": "b3a42e46-e730-4e64-8525-f25e1fab1724",
+       "kind": "asset.quantity_changed",
+       "payload": {
+        "asset": {
+         "id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+         "name": "PLA Black 1"
+        },
+        "change": -800,
+        "quantity": 150,
+        "trigger": "manual",
+        "unit": "g"
+       }
+      },
+      "type": "event"
+     },
+     {
+      "event": {
+       "asset_id": "50b85463-977e-4598-9d0b-1e8339b7f245",
+       "created_at": "2026-12-02T14:41:25.044051Z",
+       "id": "ae750fc9-8136-4aa9-a433-997b736d937c",
+       "kind": "asset.running_low",
+       "payload": {
+        "asset": {
+         "id": "50b85463-977e-4598-9d0b-1e8339b7f245",
+         "name": "PLA Black 2"
+        },
+        "quantity": 140,
+        "threshold": 200,
+        "trigger": "threshold",
+        "unit": "g"
+       }
+      },
+      "type": "event"
+     },
+     {
+      "event": {
+       "asset_id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+       "created_at": "2026-12-02T14:41:25.044297Z",
+       "id": "1d06dea1-c5f7-40ee-a344-115e1482f9f6",
+       "kind": "asset.running_low",
+       "payload": {
+        "asset": {
+         "id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+         "name": "PLA Black 1"
+        },
+        "quantity": 150,
+        "threshold": 200,
+        "trigger": "threshold",
+        "unit": "g"
+       }
+      },
+      "type": "event"
+     },
+     {
+      "event": {
+       "asset_id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+       "created_at": "2026-12-02T14:41:26.563191Z",
+       "id": "b2495301-3019-4843-8957-045522cdb783",
+       "kind": "asset.quantity_changed",
+       "payload": {
+        "asset": {
+         "id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+         "name": "PLA Black 1"
+        },
+        "change": 750,
+        "quantity": 900,
+        "trigger": "manual",
+        "unit": "g"
+       }
+      },
+      "type": "event"
+     },
+     {
+      "event": {
+       "asset_id": "50b85463-977e-4598-9d0b-1e8339b7f245",
+       "created_at": "2026-12-02T14:41:26.564122Z",
+       "id": "be6ea1fc-46ca-4bd4-9c74-33c275c354f2",
+       "kind": "asset.restocked",
+       "payload": {
+        "asset": {
+         "id": "50b85463-977e-4598-9d0b-1e8339b7f245",
+         "name": "PLA Black 2"
+        },
+        "quantity": 140,
+        "threshold": 200,
+        "trigger": "threshold",
+        "unit": "g"
+       }
+      },
+      "type": "event"
+     },
+     {
+      "event": {
+       "asset_id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+       "created_at": "2026-12-02T14:41:26.564376Z",
+       "id": "389b6b1d-16cd-4fe8-a567-3056341d0052",
+       "kind": "asset.restocked",
+       "payload": {
+        "asset": {
+         "id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+         "name": "PLA Black 1"
+        },
+        "quantity": 900,
+        "threshold": 200,
+        "trigger": "threshold",
+        "unit": "g"
+       }
+      },
+      "type": "event"
+     }
+    ]
+   },
+   "method": "GET",
+   "path": "/api/v1/events/live?kinds=asset.created,asset.edited,asset.archived,asset.restored,asset.quantity_changed,asset.running_low,asset.restocked&categories=98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+   "status": 101
+  },
+  "neither": {
+   "body": {
+    "error": "Give either adjust or set, as a whole number"
+   },
+   "method": "POST",
+   "path": "/api/v1/assets/3ca282b6-f399-4686-921e-724222ec9ec1/quantity",
+   "request": {},
+   "status": 400
+  },
+  "no_token": {
+   "body": {
+    "error": "Authentication required"
+   },
+   "method": "GET",
+   "path": "/api/v1/assets?category_id=98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+   "status": 401
+  },
+  "not_counted": {
+   "body": {
+    "error": "the asset's stock is not counted by quantity"
+   },
+   "method": "POST",
+   "path": "/api/v1/assets/b204ac6a-ed73-4826-8c82-d4ed374aed5b/quantity",
+   "request": {
+    "adjust": -1
+   },
+   "status": 400
+  },
+  "petg_assets": {
+   "body": {
+    "assets": null
+   },
+   "method": "GET",
+   "path": "/api/v1/assets?category_id=ae475b6f-b868-485a-919c-b010ca82c53d",
+   "status": 200
+  },
+  "petg_assets_archived": {
+   "body": {
+    "assets": [
+     {
+      "asset": {
+       "archived_at": "2026-12-02T14:41:24.909017516Z",
+       "condition": "ok",
+       "condition_note": "",
+       "created_at": "2026-12-02T14:41:24.896001628Z",
+       "icon_name": null,
+       "id": "e79f69c1-3080-4c52-8719-6fb8628063da",
+       "label_icon_name": null,
+       "name": "PETG White",
+       "stock": {
+        "is_running_low": false,
+        "low_stock_threshold": null,
+        "quantity": 0,
+        "unit": "g"
+       },
+       "updated_at": "2026-12-02T14:41:24.909017516Z"
+      },
+      "categories": [
+       {
+        "color_hex": "#3b82f6",
+        "created_at": "2026-12-02T14:41:24.795488369Z",
+        "effective_review": {
+         "enabled": false,
+         "months": 0,
+         "on_edit": "",
+         "self_verify": false
+        },
+        "id": "ae475b6f-b868-485a-919c-b010ca82c53d",
+        "implies": [],
+        "included_by": [],
+        "is_consumable": true,
+        "is_lendable": false,
+        "is_running_low": false,
+        "label_template_id": null,
+        "label_template_ids": [],
+        "low_stock_threshold": null,
+        "name": "PETG",
+        "parent_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+        "review": {
+         "enabled": null,
+         "months": null,
+         "on_edit": null,
+         "self_verify": null
+        },
+        "scan_template_id": null,
+        "unit": "g",
+        "updated_at": "2026-12-02T14:41:24.795488369Z",
+        "vendor_ids": []
+       }
+      ],
+      "contracts": [],
+      "counts_in": [],
+      "effective_fields": [
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.781213336Z",
+         "id": "29d4ee2f-f547-4f59-bcc9-7ce609a97067",
+         "key": "bought",
+         "label": "Bought",
+         "options": {
+          "choices": [
+           {
+            "label": "By the space",
+            "value": "space"
+           },
+           {
+            "label": "Communal",
+            "value": "communal"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.781213336Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.777552957Z",
+         "id": "add18fda-7853-4c14-9326-3fe7add11a72",
+         "key": "brand",
+         "label": "Brand",
+         "updated_at": "2026-12-02T14:41:24.777552957Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.774029273Z",
+         "id": "ea90509a-ed4f-4ef1-80b5-24ffb3989d7a",
+         "key": "color",
+         "label": "Color",
+         "updated_at": "2026-12-02T14:41:24.774029273Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.768711177Z",
+         "id": "07277a92-e610-42ec-854f-16eb75dcfba1",
+         "key": "material",
+         "label": "Material",
+         "options": {
+          "choices": [
+           {
+            "label": "PLA",
+            "value": "PLA"
+           },
+           {
+            "label": "PETG",
+            "value": "PETG"
+           },
+           {
+            "label": "ABS",
+            "value": "ABS"
+           },
+           {
+            "label": "ASA",
+            "value": "ASA"
+           },
+           {
+            "label": "TPU",
+            "value": "TPU"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.768711177Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       }
+      ],
+      "field_values": {
+       "bought": "space",
+       "color": "White",
+       "material": "PETG"
+      },
+      "generator_keys": [],
+      "holds": 0,
+      "hooks": [],
+      "label_template": {
+       "template_id": ""
+      },
+      "lendable": false,
+      "links": [],
+      "loan": null,
+      "location": [],
+      "photos": [],
+      "purchase": {
+       "order_date": "",
+       "prices_hidden": true,
+       "received_date": "",
+       "vendor_id": "",
+       "vendor_name": "",
+       "warranty_end": ""
+      },
+      "resolved_icon": null,
+      "resolved_icons": {},
+      "review": null,
+      "scan_template": {
+       "template_id": "bc4e2a6d-8f0b-4d5c-9e9a-d15c7d9f1a22"
+      },
+      "scopes": [
+       "default"
+      ],
+      "suggested_relation_type_ids": [],
+      "weighed": true
+     }
+    ]
+   },
+   "method": "GET",
+   "path": "/api/v1/assets?archived=true&category_id=ae475b6f-b868-485a-919c-b010ca82c53d",
+   "status": 200
+  },
+  "pla_assets": {
+   "body": {
+    "assets": [
+     {
+      "asset": {
+       "condition": "ok",
+       "condition_note": "",
+       "created_at": "2026-12-02T14:41:24.856945655Z",
+       "icon_name": null,
+       "id": "3ca282b6-f399-4686-921e-724222ec9ec1",
+       "label_icon_name": null,
+       "name": "PLA Coral",
+       "stock": {
+        "is_running_low": false,
+        "low_stock_threshold": null,
+        "quantity": 680,
+        "unit": "g"
+       },
+       "updated_at": "2026-12-02T14:41:24.944625047Z"
+      },
+      "categories": [
+       {
+        "color_hex": "#3b82f6",
+        "created_at": "2026-12-02T14:41:24.789291205Z",
+        "effective_review": {
+         "enabled": false,
+         "months": 0,
+         "on_edit": "",
+         "self_verify": false
+        },
+        "id": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+        "implies": [],
+        "included_by": [],
+        "is_consumable": true,
+        "is_lendable": false,
+        "is_running_low": false,
+        "label_template_id": null,
+        "label_template_ids": [],
+        "low_stock_threshold": 2000,
+        "name": "PLA",
+        "parent_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+        "review": {
+         "enabled": null,
+         "months": null,
+         "on_edit": null,
+         "self_verify": null
+        },
+        "scan_template_id": null,
+        "unit": "g",
+        "updated_at": "2026-12-02T14:41:24.858825819Z",
+        "vendor_ids": []
+       }
+      ],
+      "contracts": [],
+      "counts_in": [],
+      "effective_fields": [
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.781213336Z",
+         "id": "29d4ee2f-f547-4f59-bcc9-7ce609a97067",
+         "key": "bought",
+         "label": "Bought",
+         "options": {
+          "choices": [
+           {
+            "label": "By the space",
+            "value": "space"
+           },
+           {
+            "label": "Communal",
+            "value": "communal"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.781213336Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.777552957Z",
+         "id": "add18fda-7853-4c14-9326-3fe7add11a72",
+         "key": "brand",
+         "label": "Brand",
+         "updated_at": "2026-12-02T14:41:24.777552957Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.774029273Z",
+         "id": "ea90509a-ed4f-4ef1-80b5-24ffb3989d7a",
+         "key": "color",
+         "label": "Color",
+         "updated_at": "2026-12-02T14:41:24.774029273Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.768711177Z",
+         "id": "07277a92-e610-42ec-854f-16eb75dcfba1",
+         "key": "material",
+         "label": "Material",
+         "options": {
+          "choices": [
+           {
+            "label": "PLA",
+            "value": "PLA"
+           },
+           {
+            "label": "PETG",
+            "value": "PETG"
+           },
+           {
+            "label": "ABS",
+            "value": "ABS"
+           },
+           {
+            "label": "ASA",
+            "value": "ASA"
+           },
+           {
+            "label": "TPU",
+            "value": "TPU"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.768711177Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       }
+      ],
+      "field_values": {
+       "bought": "communal",
+       "brand": "Polymaker",
+       "color": "Coral",
+       "material": "PLA"
+      },
+      "generator_keys": [],
+      "holds": 0,
+      "hooks": [],
+      "label_template": {
+       "template_id": ""
+      },
+      "lendable": false,
+      "links": [],
+      "loan": null,
+      "location": [],
+      "photos": [],
+      "purchase": {
+       "order_date": "",
+       "prices_hidden": true,
+       "received_date": "",
+       "vendor_id": "",
+       "vendor_name": "",
+       "warranty_end": ""
+      },
+      "resolved_icon": null,
+      "resolved_icons": {},
+      "review": null,
+      "scan_template": {
+       "template_id": "bc4e2a6d-8f0b-4d5c-9e9a-d15c7d9f1a22"
+      },
+      "scopes": [
+       "default"
+      ],
+      "suggested_relation_type_ids": [],
+      "weighed": true
+     },
+     {
+      "asset": {
+       "condition": "ok",
+       "condition_note": "",
+       "created_at": "2026-12-02T14:41:24.835452291Z",
+       "icon_name": null,
+       "id": "50b85463-977e-4598-9d0b-1e8339b7f245",
+       "label_icon_name": null,
+       "name": "PLA Black 2",
+       "stock": {
+        "is_running_low": false,
+        "low_stock_threshold": 200,
+        "quantity": 140,
+        "unit": "g"
+       },
+       "updated_at": "2026-12-02T14:41:24.953690636Z"
+      },
+      "categories": [
+       {
+        "color_hex": "#3b82f6",
+        "created_at": "2026-12-02T14:41:24.789291205Z",
+        "effective_review": {
+         "enabled": false,
+         "months": 0,
+         "on_edit": "",
+         "self_verify": false
+        },
+        "id": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+        "implies": [],
+        "included_by": [],
+        "is_consumable": true,
+        "is_lendable": false,
+        "is_running_low": false,
+        "label_template_id": null,
+        "label_template_ids": [],
+        "low_stock_threshold": 2000,
+        "name": "PLA",
+        "parent_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+        "review": {
+         "enabled": null,
+         "months": null,
+         "on_edit": null,
+         "self_verify": null
+        },
+        "scan_template_id": null,
+        "unit": "g",
+        "updated_at": "2026-12-02T14:41:24.858825819Z",
+        "vendor_ids": []
+       }
+      ],
+      "contracts": [],
+      "counts_in": [],
+      "effective_fields": [
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.781213336Z",
+         "id": "29d4ee2f-f547-4f59-bcc9-7ce609a97067",
+         "key": "bought",
+         "label": "Bought",
+         "options": {
+          "choices": [
+           {
+            "label": "By the space",
+            "value": "space"
+           },
+           {
+            "label": "Communal",
+            "value": "communal"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.781213336Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.777552957Z",
+         "id": "add18fda-7853-4c14-9326-3fe7add11a72",
+         "key": "brand",
+         "label": "Brand",
+         "updated_at": "2026-12-02T14:41:24.777552957Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.774029273Z",
+         "id": "ea90509a-ed4f-4ef1-80b5-24ffb3989d7a",
+         "key": "color",
+         "label": "Color",
+         "updated_at": "2026-12-02T14:41:24.774029273Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.768711177Z",
+         "id": "07277a92-e610-42ec-854f-16eb75dcfba1",
+         "key": "material",
+         "label": "Material",
+         "options": {
+          "choices": [
+           {
+            "label": "PLA",
+            "value": "PLA"
+           },
+           {
+            "label": "PETG",
+            "value": "PETG"
+           },
+           {
+            "label": "ABS",
+            "value": "ABS"
+           },
+           {
+            "label": "ASA",
+            "value": "ASA"
+           },
+           {
+            "label": "TPU",
+            "value": "TPU"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.768711177Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       }
+      ],
+      "field_values": {
+       "bought": "space",
+       "brand": "Prusament",
+       "color": "Black",
+       "material": "PLA"
+      },
+      "generator_keys": [],
+      "holds": 0,
+      "hooks": [],
+      "label_template": {
+       "template_id": ""
+      },
+      "lendable": false,
+      "links": [],
+      "loan": null,
+      "location": [],
+      "photos": [],
+      "purchase": {
+       "order_date": "",
+       "prices_hidden": true,
+       "received_date": "",
+       "vendor_id": "",
+       "vendor_name": "",
+       "warranty_end": ""
+      },
+      "resolved_icon": null,
+      "resolved_icons": {},
+      "review": null,
+      "scan_template": {
+       "template_id": "bc4e2a6d-8f0b-4d5c-9e9a-d15c7d9f1a22"
+      },
+      "scopes": [
+       "default"
+      ],
+      "suggested_relation_type_ids": [],
+      "weighed": true
+     },
+     {
+      "asset": {
+       "condition": "ok",
+       "condition_note": "",
+       "created_at": "2026-12-02T14:41:24.823837601Z",
+       "icon_name": null,
+       "id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+       "label_icon_name": null,
+       "name": "PLA Black 1",
+       "stock": {
+        "is_running_low": false,
+        "low_stock_threshold": 200,
+        "quantity": 1000,
+        "unit": "g"
+       },
+       "updated_at": "2026-12-02T14:41:24.823837601Z"
+      },
+      "categories": [
+       {
+        "color_hex": "#3b82f6",
+        "created_at": "2026-12-02T14:41:24.789291205Z",
+        "effective_review": {
+         "enabled": false,
+         "months": 0,
+         "on_edit": "",
+         "self_verify": false
+        },
+        "id": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+        "implies": [],
+        "included_by": [],
+        "is_consumable": true,
+        "is_lendable": false,
+        "is_running_low": false,
+        "label_template_id": null,
+        "label_template_ids": [],
+        "low_stock_threshold": 2000,
+        "name": "PLA",
+        "parent_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+        "review": {
+         "enabled": null,
+         "months": null,
+         "on_edit": null,
+         "self_verify": null
+        },
+        "scan_template_id": null,
+        "unit": "g",
+        "updated_at": "2026-12-02T14:41:24.858825819Z",
+        "vendor_ids": []
+       }
+      ],
+      "contracts": [],
+      "counts_in": [],
+      "effective_fields": [
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.781213336Z",
+         "id": "29d4ee2f-f547-4f59-bcc9-7ce609a97067",
+         "key": "bought",
+         "label": "Bought",
+         "options": {
+          "choices": [
+           {
+            "label": "By the space",
+            "value": "space"
+           },
+           {
+            "label": "Communal",
+            "value": "communal"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.781213336Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.777552957Z",
+         "id": "add18fda-7853-4c14-9326-3fe7add11a72",
+         "key": "brand",
+         "label": "Brand",
+         "updated_at": "2026-12-02T14:41:24.777552957Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.774029273Z",
+         "id": "ea90509a-ed4f-4ef1-80b5-24ffb3989d7a",
+         "key": "color",
+         "label": "Color",
+         "updated_at": "2026-12-02T14:41:24.774029273Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.768711177Z",
+         "id": "07277a92-e610-42ec-854f-16eb75dcfba1",
+         "key": "material",
+         "label": "Material",
+         "options": {
+          "choices": [
+           {
+            "label": "PLA",
+            "value": "PLA"
+           },
+           {
+            "label": "PETG",
+            "value": "PETG"
+           },
+           {
+            "label": "ABS",
+            "value": "ABS"
+           },
+           {
+            "label": "ASA",
+            "value": "ASA"
+           },
+           {
+            "label": "TPU",
+            "value": "TPU"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.768711177Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       }
+      ],
+      "field_values": {
+       "bought": "space",
+       "brand": "Prusament",
+       "color": "Black",
+       "material": "PLA"
+      },
+      "generator_keys": [],
+      "holds": 0,
+      "hooks": [],
+      "label_template": {
+       "template_id": ""
+      },
+      "lendable": false,
+      "links": [],
+      "loan": null,
+      "location": [],
+      "photos": [],
+      "purchase": {
+       "order_date": "",
+       "prices_hidden": true,
+       "received_date": "",
+       "vendor_id": "",
+       "vendor_name": "",
+       "warranty_end": ""
+      },
+      "resolved_icon": null,
+      "resolved_icons": {},
+      "review": null,
+      "scan_template": {
+       "template_id": "bc4e2a6d-8f0b-4d5c-9e9a-d15c7d9f1a22"
+      },
+      "scopes": [
+       "default"
+      ],
+      "suggested_relation_type_ids": [],
+      "weighed": true
+     }
+    ]
+   },
+   "method": "GET",
+   "path": "/api/v1/assets?category_id=e56af13f-4ac3-40d1-938c-4f4a462088bc",
+   "status": 200
+  },
+  "pla_assets_archived": {
+   "body": {
+    "assets": null
+   },
+   "method": "GET",
+   "path": "/api/v1/assets?archived=true&category_id=e56af13f-4ac3-40d1-938c-4f4a462088bc",
+   "status": 200
+  },
+  "silk_assets": {
+   "body": {
+    "assets": [
+     {
+      "asset": {
+       "condition": "ok",
+       "condition_note": "",
+       "created_at": "2026-12-02T14:41:24.846365175Z",
+       "icon_name": null,
+       "id": "e306aa22-113f-40c0-a6d4-7cf111d06867",
+       "label_icon_name": null,
+       "name": "PLA Silk Gold",
+       "stock": {
+        "is_running_low": false,
+        "low_stock_threshold": null,
+        "quantity": 500,
+        "unit": "g"
+       },
+       "updated_at": "2026-12-02T14:41:24.846365175Z"
+      },
+      "categories": [
+       {
+        "color_hex": "#3b82f6",
+        "created_at": "2026-12-02T14:41:24.799840972Z",
+        "effective_review": {
+         "enabled": false,
+         "months": 0,
+         "on_edit": "",
+         "self_verify": false
+        },
+        "id": "ea49a3ea-9f89-45d2-be65-8e088739649e",
+        "implies": [],
+        "included_by": [],
+        "is_consumable": true,
+        "is_lendable": false,
+        "is_running_low": false,
+        "label_template_id": null,
+        "label_template_ids": [],
+        "low_stock_threshold": null,
+        "name": "Silk",
+        "parent_id": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+        "review": {
+         "enabled": null,
+         "months": null,
+         "on_edit": null,
+         "self_verify": null
+        },
+        "scan_template_id": null,
+        "unit": "g",
+        "updated_at": "2026-12-02T14:41:24.799840972Z",
+        "vendor_ids": []
+       }
+      ],
+      "contracts": [],
+      "counts_in": [],
+      "effective_fields": [
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.781213336Z",
+         "id": "29d4ee2f-f547-4f59-bcc9-7ce609a97067",
+         "key": "bought",
+         "label": "Bought",
+         "options": {
+          "choices": [
+           {
+            "label": "By the space",
+            "value": "space"
+           },
+           {
+            "label": "Communal",
+            "value": "communal"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.781213336Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.777552957Z",
+         "id": "add18fda-7853-4c14-9326-3fe7add11a72",
+         "key": "brand",
+         "label": "Brand",
+         "updated_at": "2026-12-02T14:41:24.777552957Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.774029273Z",
+         "id": "ea90509a-ed4f-4ef1-80b5-24ffb3989d7a",
+         "key": "color",
+         "label": "Color",
+         "updated_at": "2026-12-02T14:41:24.774029273Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-02T14:41:24.768711177Z",
+         "id": "07277a92-e610-42ec-854f-16eb75dcfba1",
+         "key": "material",
+         "label": "Material",
+         "options": {
+          "choices": [
+           {
+            "label": "PLA",
+            "value": "PLA"
+           },
+           {
+            "label": "PETG",
+            "value": "PETG"
+           },
+           {
+            "label": "ABS",
+            "value": "ABS"
+           },
+           {
+            "label": "ASA",
+            "value": "ASA"
+           },
+           {
+            "label": "TPU",
+            "value": "TPU"
+           }
+          ]
+         },
+         "updated_at": "2026-12-02T14:41:24.768711177Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+       }
+      ],
+      "field_values": {
+       "bought": "communal",
+       "brand": "Eryone",
+       "color": "Gold",
+       "material": "PLA"
+      },
+      "generator_keys": [],
+      "holds": 0,
+      "hooks": [],
+      "label_template": {
+       "template_id": ""
+      },
+      "lendable": false,
+      "links": [],
+      "loan": null,
+      "location": [],
+      "photos": [],
+      "purchase": {
+       "order_date": "",
+       "prices_hidden": true,
+       "received_date": "",
+       "vendor_id": "",
+       "vendor_name": "",
+       "warranty_end": ""
+      },
+      "resolved_icon": null,
+      "resolved_icons": {},
+      "review": null,
+      "scan_template": {
+       "template_id": "bc4e2a6d-8f0b-4d5c-9e9a-d15c7d9f1a22"
+      },
+      "scopes": [
+       "default"
+      ],
+      "suggested_relation_type_ids": [],
+      "weighed": true
+     }
+    ]
+   },
+   "method": "GET",
+   "path": "/api/v1/assets?category_id=ea49a3ea-9f89-45d2-be65-8e088739649e",
+   "status": 200
+  },
+  "silk_assets_archived": {
+   "body": {
+    "assets": null
+   },
+   "method": "GET",
+   "path": "/api/v1/assets?archived=true&category_id=ea49a3ea-9f89-45d2-be65-8e088739649e",
+   "status": 200
+  },
+  "use": {
+   "body": {
+    "asset": {
+     "asset": {
+      "condition": "ok",
+      "condition_note": "",
+      "created_at": "2026-12-02T14:41:24.823837601Z",
+      "icon_name": null,
+      "id": "87217946-4cd5-4b31-bfae-2c6e887ed864",
+      "label_icon_name": null,
+      "name": "PLA Black 1",
+      "stock": {
+       "is_running_low": false,
+       "low_stock_threshold": 200,
+       "quantity": 950,
+       "unit": "g"
+      },
+      "updated_at": "2026-12-02T14:41:25.004237885Z"
+     },
+     "categories": [
+      {
+       "color_hex": "#3b82f6",
+       "created_at": "2026-12-02T14:41:24.789291205Z",
+       "effective_review": {
+        "enabled": false,
+        "months": 0,
+        "on_edit": "",
+        "self_verify": false
+       },
+       "id": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+       "implies": [],
+       "included_by": [],
+       "is_consumable": true,
+       "is_lendable": false,
+       "is_running_low": false,
+       "label_template_id": null,
+       "label_template_ids": [],
+       "low_stock_threshold": 2000,
+       "name": "PLA",
+       "parent_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+       "review": {
+        "enabled": null,
+        "months": null,
+        "on_edit": null,
+        "self_verify": null
+       },
+       "scan_template_id": null,
+       "unit": "g",
+       "updated_at": "2026-12-02T14:41:24.858825819Z",
+       "vendor_ids": []
+      }
+     ],
+     "contracts": [],
+     "counts_in": [],
+     "effective_fields": [
+      {
+       "field": {
+        "created_at": "2026-12-02T14:41:24.781213336Z",
+        "id": "29d4ee2f-f547-4f59-bcc9-7ce609a97067",
+        "key": "bought",
+        "label": "Bought",
+        "options": {
+         "choices": [
+          {
+           "label": "By the space",
+           "value": "space"
+          },
+          {
+           "label": "Communal",
+           "value": "communal"
+          }
+         ]
+        },
+        "updated_at": "2026-12-02T14:41:24.781213336Z",
+        "validation_type": "select"
+       },
+       "is_required": false,
+       "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-02T14:41:24.777552957Z",
+        "id": "add18fda-7853-4c14-9326-3fe7add11a72",
+        "key": "brand",
+        "label": "Brand",
+        "updated_at": "2026-12-02T14:41:24.777552957Z",
+        "validation_type": "text"
+       },
+       "is_required": false,
+       "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-02T14:41:24.774029273Z",
+        "id": "ea90509a-ed4f-4ef1-80b5-24ffb3989d7a",
+        "key": "color",
+        "label": "Color",
+        "updated_at": "2026-12-02T14:41:24.774029273Z",
+        "validation_type": "text"
+       },
+       "is_required": false,
+       "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-02T14:41:24.768711177Z",
+        "id": "07277a92-e610-42ec-854f-16eb75dcfba1",
+        "key": "material",
+        "label": "Material",
+        "options": {
+         "choices": [
+          {
+           "label": "PLA",
+           "value": "PLA"
+          },
+          {
+           "label": "PETG",
+           "value": "PETG"
+          },
+          {
+           "label": "ABS",
+           "value": "ABS"
+          },
+          {
+           "label": "ASA",
+           "value": "ASA"
+          },
+          {
+           "label": "TPU",
+           "value": "TPU"
+          }
+         ]
+        },
+        "updated_at": "2026-12-02T14:41:24.768711177Z",
+        "validation_type": "select"
+       },
+       "is_required": false,
+       "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+      }
+     ],
+     "field_values": {
+      "bought": "space",
+      "brand": "Prusament",
+      "color": "Black",
+      "material": "PLA"
+     },
+     "generator_keys": [],
+     "holds": 0,
+     "hooks": [],
+     "label_template": {
+      "template_id": ""
+     },
+     "lendable": false,
+     "links": [],
+     "loan": null,
+     "location": [],
+     "photos": [],
+     "purchase": {
+      "order_date": "",
+      "prices_hidden": true,
+      "received_date": "",
+      "vendor_id": "",
+      "vendor_name": "",
+      "warranty_end": ""
+     },
+     "resolved_icon": null,
+     "resolved_icons": {},
+     "review": null,
+     "scan_template": {
+      "template_id": "bc4e2a6d-8f0b-4d5c-9e9a-d15c7d9f1a22"
+     },
+     "scopes": [
+      "default"
+     ],
+     "suggested_relation_type_ids": [],
+     "weighed": true
+    }
+   },
+   "method": "POST",
+   "path": "/api/v1/assets/87217946-4cd5-4b31-bfae-2c6e887ed864/quantity",
+   "request": {
+    "adjust": -50
+   },
+   "status": 200
+  },
+  "use_too_much": {
+   "body": {
+    "error": "not enough stock: 680 left"
+   },
+   "method": "POST",
+   "path": "/api/v1/assets/3ca282b6-f399-4686-921e-724222ec9ec1/quantity",
+   "request": {
+    "adjust": -5000
+   },
+   "status": 409
+  },
+  "use_without_permission": {
+   "body": {
+    "error": "Forbidden: insufficient permissions"
+   },
+   "method": "POST",
+   "path": "/api/v1/assets/87217946-4cd5-4b31-bfae-2c6e887ed864/quantity",
+   "request": {
+    "adjust": -1
+   },
+   "status": 403
+  },
+  "weigh": {
+   "body": {
+    "asset": {
+     "asset": {
+      "condition": "ok",
+      "condition_note": "",
+      "created_at": "2026-12-02T14:41:24.856945655Z",
+      "icon_name": null,
+      "id": "3ca282b6-f399-4686-921e-724222ec9ec1",
+      "label_icon_name": null,
+      "name": "PLA Coral",
+      "stock": {
+       "is_running_low": false,
+       "low_stock_threshold": null,
+       "quantity": 655,
+       "unit": "g"
+      },
+      "updated_at": "2026-12-02T14:41:25.018177218Z"
+     },
+     "categories": [
+      {
+       "color_hex": "#3b82f6",
+       "created_at": "2026-12-02T14:41:24.789291205Z",
+       "effective_review": {
+        "enabled": false,
+        "months": 0,
+        "on_edit": "",
+        "self_verify": false
+       },
+       "id": "e56af13f-4ac3-40d1-938c-4f4a462088bc",
+       "implies": [],
+       "included_by": [],
+       "is_consumable": true,
+       "is_lendable": false,
+       "is_running_low": false,
+       "label_template_id": null,
+       "label_template_ids": [],
+       "low_stock_threshold": 2000,
+       "name": "PLA",
+       "parent_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba",
+       "review": {
+        "enabled": null,
+        "months": null,
+        "on_edit": null,
+        "self_verify": null
+       },
+       "scan_template_id": null,
+       "unit": "g",
+       "updated_at": "2026-12-02T14:41:24.858825819Z",
+       "vendor_ids": []
+      }
+     ],
+     "contracts": [],
+     "counts_in": [],
+     "effective_fields": [
+      {
+       "field": {
+        "created_at": "2026-12-02T14:41:24.781213336Z",
+        "id": "29d4ee2f-f547-4f59-bcc9-7ce609a97067",
+        "key": "bought",
+        "label": "Bought",
+        "options": {
+         "choices": [
+          {
+           "label": "By the space",
+           "value": "space"
+          },
+          {
+           "label": "Communal",
+           "value": "communal"
+          }
+         ]
+        },
+        "updated_at": "2026-12-02T14:41:24.781213336Z",
+        "validation_type": "select"
+       },
+       "is_required": false,
+       "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-02T14:41:24.777552957Z",
+        "id": "add18fda-7853-4c14-9326-3fe7add11a72",
+        "key": "brand",
+        "label": "Brand",
+        "updated_at": "2026-12-02T14:41:24.777552957Z",
+        "validation_type": "text"
+       },
+       "is_required": false,
+       "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-02T14:41:24.774029273Z",
+        "id": "ea90509a-ed4f-4ef1-80b5-24ffb3989d7a",
+        "key": "color",
+        "label": "Color",
+        "updated_at": "2026-12-02T14:41:24.774029273Z",
+        "validation_type": "text"
+       },
+       "is_required": false,
+       "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-02T14:41:24.768711177Z",
+        "id": "07277a92-e610-42ec-854f-16eb75dcfba1",
+        "key": "material",
+        "label": "Material",
+        "options": {
+         "choices": [
+          {
+           "label": "PLA",
+           "value": "PLA"
+          },
+          {
+           "label": "PETG",
+           "value": "PETG"
+          },
+          {
+           "label": "ABS",
+           "value": "ABS"
+          },
+          {
+           "label": "ASA",
+           "value": "ASA"
+          },
+          {
+           "label": "TPU",
+           "value": "TPU"
+          }
+         ]
+        },
+        "updated_at": "2026-12-02T14:41:24.768711177Z",
+        "validation_type": "select"
+       },
+       "is_required": false,
+       "source_category_id": "98bbf800-a3d6-4c46-bf28-dc4018d375ba"
+      }
+     ],
+     "field_values": {
+      "bought": "communal",
+      "brand": "Polymaker",
+      "color": "Coral",
+      "material": "PLA"
+     },
+     "generator_keys": [],
+     "holds": 0,
+     "hooks": [],
+     "label_template": {
+      "template_id": ""
+     },
+     "lendable": false,
+     "links": [],
+     "loan": null,
+     "location": [],
+     "photos": [],
+     "purchase": {
+      "order_date": "",
+      "prices_hidden": true,
+      "received_date": "",
+      "vendor_id": "",
+      "vendor_name": "",
+      "warranty_end": ""
+     },
+     "resolved_icon": null,
+     "resolved_icons": {},
+     "review": null,
+     "scan_template": {
+      "template_id": "bc4e2a6d-8f0b-4d5c-9e9a-d15c7d9f1a22"
+     },
+     "scopes": [
+      "default"
+     ],
+     "suggested_relation_type_ids": [],
+     "weighed": true
+    }
+   },
+   "method": "POST",
+   "path": "/api/v1/assets/3ca282b6-f399-4686-921e-724222ec9ec1/quantity",
+   "request": {
+    "set": 655
+   },
+   "status": 200
+  }
+ }
+}

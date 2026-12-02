@@ -33,6 +33,37 @@ The fake keeps the printer category's assets as state, seeded from the
 recording, so a test can change a printer and see POP follow. Each request is
 recorded once: the fake refuses a recording that answers one request twice.
 
+## The filament
+
+`v0.20.1/filament.json` holds a real BAM! v0.20.1's answers to what POP asks
+about filament (#76), recorded by `tools/bam/record_filament.py` on
+2026-12-02 from BAM! v0.20.1's release binary (`bam-freebsd-amd64`, SHA-256
+`ae652ab99798d05d6def7ac74f7469714e89891bd551dce797ff264c1c067f91`) on a
+fresh database. It seeds a Filament category weighed in grams, with PLA and
+PETG subcategories and a Silk subcategory under PLA; spools in each and in the category itself; one archived;
+one weighed in metres; and a spool holder with no stock; then an edit and
+two uses, so the event history has them. POP's token is a role with
+`assets.read`, `events.read` and `stock.record`.
+
+What it shows about BAM!, and what POP relies on:
+
+- An asset counted by quantity has `stock` (`quantity`, `unit`,
+  `low_stock_threshold`, `is_running_low`); anything else has `null`.
+- A category's list holds only its own spools, so POP reads the tree.
+- Using some (`{"adjust": -50}`), using more than there is (`409`, "not
+  enough stock: 680 left"), setting a weight (`{"set": 655}`), asking for
+  neither (`400`), and a token without `stock.record` (`403`).
+- The live WebSocket, filtered to the filament kinds, while a spool is used
+  below its threshold and weighed back in. One change sends several frames:
+  the weight's, then each running-low or restocked flag it moved. And BAM!
+  holds a spool's flag off while its pool, the PLA category, holds enough
+  ("quiet bins"): PLA Black 2 went below its threshold before the
+  connection opened, but ran low only when PLA Black 1's use took PLA's
+  total under PLA's threshold, in the same change.
+
+The fake keeps every listed category's assets as state, and lists each
+category's own, as BAM! does.
+
 ## Recording again
 
 For a new BAM! version, on a fresh, empty BAM! listening on 127.0.0.1:18090:
@@ -47,3 +78,5 @@ BAM_VERSION=v0.21.0 python3 tools/bam/record.py http://127.0.0.1:18090 ada@examp
 ```
 
 Then point the tests at the new version's recording and see what changed.
+The filament is recorded the same way, on another fresh BAM!, with
+`tools/bam/record_filament.py`.
