@@ -17,6 +17,7 @@
   import MemberHome from './MemberHome.svelte';
   import WaitingView from './WaitingView.svelte';
   import ChooseView from './ChooseView.svelte';
+  import FilamentView from './FilamentView.svelte';
   import type { Print } from '../generated/Print';
   import CardTap from './CardTap.svelte';
   import { watchTaps } from './taps';
@@ -31,6 +32,8 @@
   let bed: string | null = $state(null);
   /** The printer whose camera is open, full screen (#58), by id. */
   let watching: string | null = $state(null);
+  /** Whether the filament on the shelf is open (#77). */
+  let shelf = $state(false);
   /** Who is signed in here (#12), and whether the sign-in screen is up. */
   let session: SessionInfo | null = $state(null);
   let signingIn = $state(false);
@@ -116,8 +119,18 @@
     onback={() => (bed = null)}
     onsignin={() => (signingIn = true)}
   />
+{:else if open === null && shelf && screen.filament !== null}
+  <FilamentView stock={screen.filament} onback={() => (shelf = false)} />
 {:else if open === null}
-  <TowerView {screen} {connection} {now} onopen={(id) => (open = id)} onbed={(id) => (bed = id)} oncamera={(id) => (watching = id)} />
+  <TowerView
+    {screen}
+    {connection}
+    {now}
+    onopen={(id) => (open = id)}
+    onbed={(id) => (bed = id)}
+    oncamera={(id) => (watching = id)}
+    onfilament={() => (shelf = true)}
+  />
 {:else}
   <HandView
     printer={screen.printers.find((p) => p.id === open)}

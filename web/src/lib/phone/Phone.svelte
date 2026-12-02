@@ -7,7 +7,8 @@
   // who you are signed in as. Installable as a web app (index.html's
   // manifest). Watching a print (#61), being told when it is done (#62) and
   // reporting a problem (#63) arrive as screens inside this shell. Your prints
-  // (#41): send one, and see those waiting for you at the tower.
+  // (#41): send one, and see those waiting for you at the tower. The
+  // filament on the shelf (#77) is under the printers.
   import { sensitive } from '../feedback/sensitive';
   import { onDestroy, onMount } from 'svelte';
   import { Logo, ProgressBar, StatusSquare, Version } from '../design';
@@ -19,6 +20,7 @@
   import SignIn from '../admin/SignIn.svelte';
   import { confirming, tabFrom, watchHash, watching, type Tab } from './tabs';
   import Watch from './Watch.svelte';
+  import Shelf from '../filament/Shelf.svelte';
 
   let connection: Connection = $state('connecting');
   let screen = $state(empty());
@@ -148,6 +150,12 @@
             <li class="muted">No printers yet: an admin adds them from BAM!.</li>
           {/each}
         </ul>
+        {#if screen.filament !== null}
+          <section class="filament" aria-labelledby="filament" data-testid="phone-filament">
+            <h2 id="filament">Filament on the shelf</h2>
+            <Shelf stock={screen.filament} compact />
+          </section>
+        {/if}
       {:else if tab === 'prints'}
         <h1>Your prints</h1>
         {#if me}
@@ -321,6 +329,9 @@
     border: 2px solid var(--pop-line);
     border-radius: var(--pop-radius);
     cursor: pointer;
+  }
+  .filament {
+    margin-top: 20px;
   }
   .about {
     margin-top: 12px;

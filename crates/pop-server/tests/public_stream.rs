@@ -17,8 +17,8 @@ use pop_printers::{Job, Layer, PrinterError, PrinterState, PrinterStatus};
 use pop_server::{
     AppState,
     api::{
-        DrawingNow, GroupNotice, Line, OnBed, Role, ServerEvent, Snapshot, Status, TowerPrinter,
-        Turn,
+        Bought, DrawingNow, FilamentStock, GroupNotice, Line, OnBed, Role, ServerEvent, Snapshot,
+        Status, StockColor, TowerPrinter, Turn,
     },
     assets::Embedded,
     audit::Actor,
@@ -188,7 +188,35 @@ const REVIEWED: &[&str] = &[
     "data.told[].printer",
     "data.told[].text",
     "data.told[].at",
+    // The filament on the shelf (#77): each material in each color, added
+    // up. No spool and no one is named; the spools themselves are the
+    // visibility class's (GET /api/filament).
+    "data.filament",
+    "data.filament.colors",
+    "data.filament.colors[].material",
+    "data.filament.colors[].color",
+    "data.filament.colors[].swatch",
+    "data.filament.colors[].grams",
+    "data.filament.colors[].spools",
+    "data.filament.colors[].running_low",
+    "data.filament.colors[].bought",
+    "data.filament.live",
 ];
+
+fn stock() -> FilamentStock {
+    FilamentStock {
+        colors: vec![StockColor {
+            material: Some("PLA".into()),
+            color: Some("Coral".into()),
+            swatch: Some("#ff7f50".into()),
+            grams: 680,
+            spools: 1,
+            running_low: false,
+            bought: Some(Bought::Communal),
+        }],
+        live: true,
+    }
+}
 
 #[test]
 fn the_public_stream_carries_only_reviewed_fields() {
@@ -202,10 +230,12 @@ fn the_public_stream_carries_only_reviewed_fields() {
             status: status.clone(),
             printers: vec![printer("Sam Lee")],
             told: vec![notice()],
+            filament: Some(stock()),
         }),
         ServerEvent::Status(status),
         ServerEvent::Printers(vec![printer("Sam Lee")]),
         ServerEvent::Told(vec![notice()]),
+        ServerEvent::Filament(stock()),
     ];
     let mut seen = BTreeSet::new();
     for e in &events {
@@ -218,7 +248,9 @@ fn the_public_stream_carries_only_reviewed_fields() {
                 .replace("data[]", "data.printers[]")
                 .replace("data.version", "data.status.version")
                 .replace("data.schema_version", "data.status.schema_version")
-                .replace("data.public_url", "data.status.public_url");
+                .replace("data.public_url", "data.status.public_url")
+                .replace("data.colors", "data.filament.colors")
+                .replace("data.live", "data.filament.live");
             seen.insert(path);
         }
     }

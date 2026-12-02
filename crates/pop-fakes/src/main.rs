@@ -17,9 +17,15 @@
 //! - `POST /printers/{name}`  Moonraker objects to merge in, as Klipper would
 //!   report them, for example
 //!   `{"print_stats": {"state": "printing", "filename": "a.gcode"}}`.
+//! - `POST /filament/{name}`  `{"grams": n}`: set a spool's weight in BAM!,
+//!   as a use or a restock does, by the filament recording's name for it
+//!   (`coral`, `black_1`) (#77).
 //! - `GET  /github/issues`    every issue the fake GitHub was asked to file
 //!   (#96): `[{number, title, body, labels}]`.
 //! - `GET  /github/files`     every file on its feedback-attachments branch.
+//!
+//! BAM! holds the filament too (#76): a real BAM! v0.20.1's, its category in
+//! the ready line as `filament`.
 //!
 //! The fake GitHub's App key is written to `POP_FAKES_GITHUB_KEY` (a path),
 //! for POP's `[feedback] private_key_file`; its address is in the ready line.
@@ -40,6 +46,8 @@ use serde_json::{Value, json};
 
 const RECORDING: &str =
     include_str!("../../pop-integrations/tests/recordings/v0.20.0/recordings.json");
+const FILAMENT: &str =
+    include_str!("../../pop-integrations/tests/recordings/v0.20.1/filament.json");
 
 struct Fakes {
     bam: FakeBam,
@@ -58,7 +66,7 @@ async fn main() {
         Err(_) => 0,
     };
 
-    let bam = FakeBam::start(RECORDING).await;
+    let bam = FakeBam::start_all(&[("", RECORDING), ("filament.", FILAMENT)]).await;
     let voron = bam.id("voron").to_owned();
     // The Voron's fields as recorded, for the printers made like it.
     let rec: Value = serde_json::from_str(RECORDING).expect("the recording is JSON");
@@ -91,6 +99,7 @@ async fn main() {
     let github_url = github.url();
 
     let category = bam.id("printers").to_owned();
+    let filament = bam.id("filament.filament").to_owned();
     let url = bam.url();
     let fakes = Arc::new(Fakes {
         bam,
@@ -101,6 +110,7 @@ async fn main() {
         .route("/bam", get(bam_info))
         .route("/printers", get(list))
         .route("/printers/{name}", axum::routing::post(set))
+        .route("/filament/{name}", axum::routing::post(weigh))
         .route("/github/issues", get(issues))
         .route("/github/files", get(files))
         .with_state(fakes);
@@ -110,7 +120,7 @@ async fn main() {
     // One line a script can wait for and read.
     println!(
         "{}",
-        json!({"ready": true, "control": format!("http://{listen}"), "bam": url, "token": TOKEN, "category": category, "github": github_url})
+        json!({"ready": true, "control": format!("http://{listen}"), "bam": url, "token": TOKEN, "category": category, "filament": filament, "github": github_url})
     );
     axum::serve(listener, app).await.expect("the control API");
 }
@@ -140,6 +150,23 @@ async fn set(
         }
         Some(_) => StatusCode::BAD_REQUEST,
         None => StatusCode::NOT_FOUND,
+    }
+}
+
+async fn weigh(
+    State(f): State<Arc<Fakes>>,
+    Path(name): Path<String>,
+    Json(update): Json<Value>,
+) -> StatusCode {
+    let Some(id) = f.bam.ids.get(&format!("filament.{name}")).cloned() else {
+        return StatusCode::NOT_FOUND;
+    };
+    match update["grams"].as_i64() {
+        Some(grams) if grams >= 0 => {
+            f.bam.set_stock(&id, grams);
+            StatusCode::NO_CONTENT
+        }
+        _ => StatusCode::BAD_REQUEST,
     }
 }
 

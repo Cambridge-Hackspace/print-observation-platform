@@ -108,7 +108,9 @@ describes:
    - `color`: `Black`, `Coral`;
    - `brand`;
    - `bought`: `space` for bought by the space, `communal` for bought
-     together.
+     together;
+   - `swatch`: its color as `#RRGGBB`, which the tower and phones draw its
+     spool in. Anything else in it is ignored, and the spool is drawn plain.
 
    Each is optional on a spool. Different keys are set in POP's
    `[filament.fields]`.
@@ -128,6 +130,13 @@ weigh, and archived spools are left out.
 
 `GET /api/filament` gives the spools, to anyone at the space and to members
 online, as the tower's printers are.
+
+The tower's **Filament** button and the phone's Printers tab show the shelf
+(#77): each material in each color, its spools added up, with BAM!'s
+running-low flag and who paid. Every screen is sent it on the live stream,
+and told when it changes. That stock names no spool, so it goes out on the
+public stream as the printers do; the spools themselves stay with
+`GET /api/filament`.
 
 ## What POP was tested against
 

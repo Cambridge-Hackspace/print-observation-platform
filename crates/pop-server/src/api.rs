@@ -32,6 +32,8 @@ pub struct Snapshot {
     /// What the group chat was told about each printer that needs a hand
     /// (#55).
     pub told: Vec<GroupNotice>,
+    /// The filament on the shelf (#77), when POP reads it from BAM!.
+    pub filament: Option<FilamentStock>,
 }
 
 /// A notice Discord has from POP about a printer that needs a hand (#55), so
@@ -344,6 +346,8 @@ pub enum ServerEvent {
     /// What the group chat has been told changed: every notice still standing,
     /// by printer (#55).
     Told(Vec<GroupNotice>),
+    /// The filament on the shelf changed (#77): all of it.
+    Filament(FilamentStock),
 }
 
 /// `GET /healthz`: whether each part POP depends on is working.
@@ -850,10 +854,42 @@ pub struct Spool {
     pub color: Option<String>,
     pub brand: Option<String>,
     pub bought: Option<Bought>,
+    /// Its color, `#RRGGBB`, to draw it with (#77).
+    pub swatch: Option<String>,
     #[ts(type = "number")]
     pub grams: i64,
     /// Whether BAM! says it is running low.
     pub running_low: bool,
+}
+
+/// The filament on the shelf (#77), as every screen is sent it: by material
+/// and color, with no spool named. Which spools there are is
+/// `GET /api/filament`'s.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilamentStock {
+    /// By material, then color.
+    pub colors: Vec<StockColor>,
+    /// Whether POP follows BAM! live now; when not, this is as BAM! last
+    /// said.
+    pub live: bool,
+}
+
+/// One material in one color, all its spools together (#77).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StockColor {
+    pub material: Option<String>,
+    pub color: Option<String>,
+    /// `#RRGGBB`, the first of its spools that has one.
+    pub swatch: Option<String>,
+    /// Every spool's grams, added up.
+    #[ts(type = "number")]
+    pub grams: i64,
+    /// How many spools.
+    pub spools: u32,
+    /// Whether BAM! says any of its spools is running low.
+    pub running_low: bool,
+    /// Who paid, when every spool says the same.
+    pub bought: Option<Bought>,
 }
 
 /// Who paid for a spool (#80).

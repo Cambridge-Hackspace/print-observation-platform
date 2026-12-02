@@ -12,7 +12,11 @@ id: string, name: string,
 /**
  * "PLA", "PETG": as BAM!'s field says it, as slicers name it.
  */
-material: string | null, color: string | null, brand: string | null, bought: Bought | null, grams: number, 
+material: string | null, color: string | null, brand: string | null, bought: Bought | null, 
+/**
+ * Its color, `#RRGGBB`, to draw it with (#77).
+ */
+swatch: string | null, grams: number, 
 /**
  * Whether BAM! says it is running low.
  */
