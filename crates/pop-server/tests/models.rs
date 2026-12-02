@@ -97,7 +97,7 @@ async fn pop() -> Pop {
     let alan = account(Role::Member, "alan").await;
     let ada = account(Role::Admin, "ada").await;
     let view = View {
-        printers: vec![
+        assets: vec![
             asset("birch", "Birch", Some("Ender-3 V2")),
             asset("alder", "Alder", Some("Ender-3")),
             asset("cedar", "Cedar", Some("Prusa MK4")),

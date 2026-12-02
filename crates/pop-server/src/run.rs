@@ -254,7 +254,7 @@ async fn reconcile(r: &Runner, fleet: &mut Fleet, running: &mut BTreeMap<String,
     let held = Secrets::with_access_codes(&r.db).await.unwrap_or_default();
     let has_code = |id: &str| held.iter().any(|h| h == id);
     let mut wanted = BTreeMap::new();
-    for a in &view.printers {
+    for a in &view.assets {
         if decided.get(&a.asset.id) != Some(&TowerState::Added) {
             continue;
         }

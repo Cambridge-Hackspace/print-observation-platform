@@ -1,4 +1,5 @@
-//! A client for BAM!'s REST API (#20), as of BAM! v0.20.0.
+//! A client for BAM!'s REST API (#20), as of BAM! v0.20.0, and its stock (#76)
+//! as of v0.20.1.
 //!
 //! POP reads printers from a BAM! category, never writes them, and never
 //! keeps an inventory of its own (ADR 0001). It holds an API token whose role
@@ -13,6 +14,8 @@
 //!   which gives only them.
 //! - Field values are strings, keyed by the field's key.
 //! - An asset the token may not read is a 404, and is left out of lists.
+//! - An asset counted by quantity has `stock`, `null` otherwise. A spool of
+//!   filament is one, in grams (#76).
 //! - An empty list can come as `null` rather than `[]`: the asset list does,
 //!   for a category with nothing in it and for one with nothing archived
 //!   (BAM!'s internal/api/assets.go). Every list and map POP reads takes
@@ -85,6 +88,27 @@ pub struct AssetCore {
     /// When it was archived; absent when it is not.
     #[serde(default)]
     pub archived_at: Option<String>,
+    /// Its stock, when BAM! counts it by quantity: a spool's grams (#76).
+    #[serde(default)]
+    pub stock: Option<Stock>,
+}
+
+/// An asset's stock, counted by quantity (BAM!'s docs/stock-and-lending.md).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Stock {
+    /// A whole number, 0 or more: grams, for a spool.
+    pub quantity: i64,
+    /// Its unit, "g" for a spool; may be empty.
+    #[serde(default)]
+    pub unit: String,
+    /// Below this it runs low; absent for no threshold.
+    #[serde(default)]
+    pub low_stock_threshold: Option<i64>,
+    /// Whether BAM! says it is running low. BAM! holds the flag off while a
+    /// pool the asset counts in still holds enough (its "quiet bins"), so
+    /// this is BAM!'s word, not quantity below threshold.
+    #[serde(default)]
+    pub is_running_low: bool,
 }
 
 /// An asset, as much of it as POP reads.
@@ -312,7 +336,7 @@ impl Bam {
 }
 
 /// An id or name, made safe for a URL path or query.
-fn enc(s: &str) -> String {
+pub(crate) fn enc(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {

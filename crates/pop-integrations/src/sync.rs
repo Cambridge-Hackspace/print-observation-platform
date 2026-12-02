@@ -1,15 +1,23 @@
-//! Keeping printers in sync with BAM! (#22).
+//! Keeping what POP reads from BAM! in sync: the printers (#22) and the
+//! filament (#76).
 //!
 //! POP opens BAM!'s live connection (`GET /api/v1/events/live`, a
-//! WebSocket), filtered to the printer category and the kinds that change a
-//! printer: created, edited, archived, restored. BAM! does not replay what a
-//! connection missed, so POP re-reads the whole category every time it
+//! WebSocket), filtered to a category and the kinds of event that change
+//! what POP shows: for printers, created, edited, archived, restored; for
+//! filament, those and a spool's weight changing. BAM! does not replay what
+//! a connection missed, so POP re-reads the whole category every time it
 //! connects, and every so often as a backstop. It subscribes first and reads
 //! second, so a change made between the two is seen.
 //!
 //! An event is only a cue to read again: BAM!'s category filter takes in
 //! subcategories, so an event's category does not make its asset a printer.
 //! What is a printer is what the category read says.
+//!
+//! The printers are the category's own assets. The filament is the
+//! category's and every subcategory's, since a space sorts spools by
+//! material: BAM!'s asset list holds only a category's own, so POP reads
+//! the tree. A subcategory made later is read by the next read, whatever
+//! prompts it.
 
 use std::{sync::Arc, time::Duration};
 
@@ -31,11 +39,54 @@ pub const KINDS: &[&str] = &[
     "asset.restored",
 ];
 
-/// What POP knows of the printer category.
+/// The kinds of event that change filament: a spool added, edited, used up
+/// or brought back, and its weight or running-low flag changing.
+pub const FILAMENT_KINDS: &[&str] = &[
+    "asset.created",
+    "asset.edited",
+    "asset.archived",
+    "asset.restored",
+    "asset.quantity_changed",
+    "asset.running_low",
+    "asset.restocked",
+];
+
+/// What to follow in BAM!.
+#[derive(Debug, Clone)]
+pub struct Watch {
+    /// The category's id.
+    pub category: String,
+    /// The kinds of event that prompt a read.
+    pub kinds: &'static [&'static str],
+    /// Whether its subcategories' assets are read too.
+    pub tree: bool,
+}
+
+impl Watch {
+    /// The printer category's own assets (#22).
+    pub fn printers(category: impl Into<String>) -> Self {
+        Self {
+            category: category.into(),
+            kinds: KINDS,
+            tree: false,
+        }
+    }
+
+    /// The filament category and its subcategories (#76).
+    pub fn filament(category: impl Into<String>) -> Self {
+        Self {
+            category: category.into(),
+            kinds: FILAMENT_KINDS,
+            tree: true,
+        }
+    }
+}
+
+/// What POP knows of a category.
 #[derive(Debug, Clone, Default)]
 pub struct View {
-    /// The printers in use, as last read.
-    pub printers: Vec<Asset>,
+    /// Its assets in use, as last read.
+    pub assets: Vec<Asset>,
     /// The archived ones, as last read.
     pub archived: Vec<Asset>,
     /// Whether the live connection is open now.
@@ -77,6 +128,11 @@ pub struct Live {
 impl Bam {
     /// Open the live connection for `category`'s printer events.
     pub async fn live(&self, category: &str, within: Duration) -> Result<Live, BamError> {
+        self.live_for(&Watch::printers(category), within).await
+    }
+
+    /// Open the live connection for what `watch` follows.
+    pub async fn live_for(&self, watch: &Watch, within: Duration) -> Result<Live, BamError> {
         let ws_base = if let Some(rest) = self.base().strip_prefix("https://") {
             format!("wss://{rest}")
         } else if let Some(rest) = self.base().strip_prefix("http://") {
@@ -88,8 +144,9 @@ impl Bam {
             )));
         };
         let url = format!(
-            "{ws_base}/api/v1/events/live?kinds={}&categories={category}",
-            KINDS.join(",")
+            "{ws_base}/api/v1/events/live?kinds={}&categories={}",
+            watch.kinds.join(","),
+            crate::bam::enc(&watch.category)
         );
         let mut req = url
             .as_str()
@@ -192,16 +249,64 @@ pub(crate) fn rustls_config() -> Result<rustls::ClientConfig, rustls::Error> {
 
 /// Keep `category`'s printers in sync, until the returned task is aborted.
 pub fn spawn(bam: Bam, category: String, opts: Options) -> (watch::Receiver<View>, JoinHandle<()>) {
+    spawn_watch(bam, Watch::printers(category), opts)
+}
+
+/// Keep what `what` follows in sync, until the returned task is aborted.
+pub fn spawn_watch(
+    bam: Bam,
+    what: Watch,
+    opts: Options,
+) -> (watch::Receiver<View>, JoinHandle<()>) {
     let (tx, rx) = watch::channel(View::default());
-    let task = tokio::spawn(run(bam, category, opts, tx));
+    let task = tokio::spawn(run(bam, what, opts, tx));
     (rx, task)
 }
 
-async fn read(bam: &Bam, category: &str, tx: &watch::Sender<View>) -> Result<(), BamError> {
-    let printers = bam.assets(category, false).await?;
-    let archived = bam.assets(category, true).await?;
+/// The categories to read for `what`: its own, and with `tree`, every one
+/// below it.
+async fn categories(bam: &Bam, what: &Watch) -> Result<Vec<String>, BamError> {
+    if !what.tree {
+        return Ok(vec![what.category.clone()]);
+    }
+    let all = bam.categories().await?;
+    let mut ids = vec![what.category.clone()];
+    // Breadth first, by parent: a loop in the tree (which BAM! refuses) would
+    // still end, since each id is taken once.
+    let mut i = 0;
+    while i < ids.len() {
+        let parent = ids[i].clone();
+        for c in &all {
+            if c.parent_id.as_deref() == Some(parent.as_str()) && !ids.contains(&c.id) {
+                ids.push(c.id.clone());
+            }
+        }
+        i += 1;
+    }
+    Ok(ids)
+}
+
+/// Each asset once, in the order first read: one in two subcategories is
+/// listed under both.
+fn once(lists: Vec<Vec<Asset>>) -> Vec<Asset> {
+    let mut seen = std::collections::HashSet::new();
+    lists
+        .into_iter()
+        .flatten()
+        .filter(|a| seen.insert(a.asset.id.clone()))
+        .collect()
+}
+
+async fn read(bam: &Bam, what: &Watch, tx: &watch::Sender<View>) -> Result<(), BamError> {
+    let mut assets = Vec::new();
+    let mut archived = Vec::new();
+    for c in categories(bam, what).await? {
+        assets.push(bam.assets(&c, false).await?);
+        archived.push(bam.assets(&c, true).await?);
+    }
+    let (assets, archived) = (once(assets), once(archived));
     tx.send_modify(|v| {
-        v.printers = printers;
+        v.assets = assets;
         v.archived = archived;
         v.reads += 1;
         v.error = None;
@@ -209,14 +314,14 @@ async fn read(bam: &Bam, category: &str, tx: &watch::Sender<View>) -> Result<(),
     Ok(())
 }
 
-async fn run(bam: Bam, category: String, opts: Options, tx: watch::Sender<View>) {
+async fn run(bam: Bam, what: Watch, opts: Options, tx: watch::Sender<View>) {
     let mut wait = opts.first_retry;
     loop {
-        match bam.live(&category, opts.hello_within).await {
+        match bam.live_for(&what, opts.hello_within).await {
             Ok(mut live) => {
                 // Subscribed: now read, so nothing between the two is missed.
                 tx.send_modify(|v| v.live = true);
-                if let Err(e) = read(&bam, &category, &tx).await {
+                if let Err(e) = read(&bam, &what, &tx).await {
                     tx.send_modify(|v| v.error = Some(e.to_string()));
                 }
                 wait = opts.first_retry;
@@ -228,12 +333,12 @@ async fn run(bam: Bam, category: String, opts: Options, tx: watch::Sender<View>)
                             if e.is_none() {
                                 break;
                             }
-                            if let Err(e) = read(&bam, &category, &tx).await {
+                            if let Err(e) = read(&bam, &what, &tx).await {
                                 tx.send_modify(|v| v.error = Some(e.to_string()));
                             }
                         }
                         _ = backstop.tick() => {
-                            if let Err(e) = read(&bam, &category, &tx).await {
+                            if let Err(e) = read(&bam, &what, &tx).await {
                                 tx.send_modify(|v| v.error = Some(e.to_string()));
                             }
                         }

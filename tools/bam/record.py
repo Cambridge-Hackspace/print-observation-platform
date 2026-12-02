@@ -11,37 +11,13 @@ only assets.read and events.read), and records each answer, as POP asks it,
 into crates/pop-integrations/tests/recordings/<version>/. The token's secret is
 never written down.
 """
-import http.cookiejar, json, os, sys, urllib.error, urllib.request
+import os, sys
 
-BASE, EMAIL, PASSWORD = sys.argv[1].rstrip("/"), sys.argv[2], sys.argv[3]
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bamrec import Bam
 
-jar = http.cookiejar.CookieJar()
-session = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-
-
-def call(method, path, body=None, token=None, opener=session):
-    req = urllib.request.Request(BASE + path, method=method)
-    req.add_header("Accept", "application/json")
-    if body is not None:
-        req.data = json.dumps(body).encode()
-        req.add_header("Content-Type", "application/json")
-    if token:
-        req.add_header("Authorization", f"Bearer {token}")
-    try:
-        with opener.open(req, timeout=30) as r:
-            return r.status, json.loads(r.read() or b"null")
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read() or b"null")
-
-
-def ok(status, body, what):
-    if status >= 300:
-        sys.exit(f"{what}: {status} {body}")
-    return body
-
-
-ok(*call("POST", "/api/v1/auth/login", {"email": EMAIL, "password": PASSWORD}), "signing in")
+bam = Bam(sys.argv[1], sys.argv[2], sys.argv[3])
+call, ok = bam.call, bam.ok
 ver = os.environ.get("BAM_VERSION", "v0.20.0")
 
 # ---- what a space has: printer fields, categories, printers ---------------------
@@ -93,10 +69,7 @@ asset("Form 3", [resin], {"model": "Form 3"})
 asset("Coral PLA", [filament], {})
 
 # ---- the token an admin gives POP ----------------------------------------------
-role = ok(*call("POST", "/api/v1/roles", {"name": "POP", "description": "Reads printers and their events",
-                                          "permissions": ["assets.read", "events.read"]}), "the role")["role"]["id"]
-made = ok(*call("POST", "/api/v1/tokens", {"name": "POP", "role_ids": [role]}), "the token")
-token = made["secret"]
+token = bam.token("POP", ["assets.read", "events.read"])
 
 # Changes after the token exists, so the event history has them.
 ok(*call("PUT", f"/api/v1/assets/{voron}", {"field_values": {"connection": "moonraker",
@@ -105,19 +78,8 @@ ok(*call("PUT", f"/api/v1/assets/{voron}", {"field_values": {"connection": "moon
 ok(*call("DELETE", f"/api/v1/assets/{old}"), "archiving the old Prusa")
 
 # ---- what POP asks, as POP asks it ----------------------------------------------
-out = os.path.join(ROOT, "crates", "pop-integrations", "tests", "recordings", ver)
-os.makedirs(out, exist_ok=True)
-anon = urllib.request.build_opener()
-recorded = {}
 def record(name, method, path, token=token):
-    # One answer per request: the fake keys them by request, so a second
-    # would silently replace the first.
-    same = [n for n, r in recorded.items()
-            if (r["method"], r["path"], r.get("_token")) == (method, path, token)]
-    if same:
-        sys.exit(f"{name} asks what {same[0]} asked: record each request once")
-    status, body = call(method, path, token=token, opener=anon)
-    recorded[name] = {"method": method, "path": path, "status": status, "body": body, "_token": token}
+    bam.record(name, method, path, token)
 
 record("categories", "GET", "/api/v1/categories")
 record("printer_fields", "GET", f"/api/v1/categories/{printers}/fields")
@@ -132,61 +94,17 @@ record("events", "GET", f"/api/v1/events?kinds={kinds}&categories={printers}&lim
 record("live_without_websocket", "GET", f"/api/v1/events/live?kinds={kinds}&categories={printers}")
 
 # ---- the live WebSocket, as POP's sync opens it (#22) ---------------------------
-import base64, socket, urllib.parse
-
-def ws_open(path, token):
-    """A WebSocket to BAM!, with POP's token: enough of RFC 6455 to read text."""
-    u = urllib.parse.urlsplit(BASE)
-    s = socket.create_connection((u.hostname, u.port or 80), timeout=10)
-    key = base64.b64encode(os.urandom(16)).decode()
-    s.sendall((f"GET {path} HTTP/1.1\r\nHost: {u.netloc}\r\nUpgrade: websocket\r\n"
-               f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
-               f"Authorization: Bearer {token}\r\n\r\n").encode())
-    head = b""
-    while b"\r\n\r\n" not in head:
-        head += s.recv(1)
-    if b" 101 " not in head.split(b"\r\n")[0]:
-        sys.exit(f"the live connection was refused: {head!r}")
-    return s
-
-def ws_text(s):
-    """The next text frame (pings and the like skipped)."""
-    def exact(n):
-        b = b""
-        while len(b) < n:
-            chunk = s.recv(n - len(b))
-            if not chunk:
-                sys.exit("the live connection closed")
-            b += chunk
-        return b
-    while True:
-        b1, b2 = exact(2)
-        n = b2 & 0x7F
-        if n == 126:
-            n = int.from_bytes(exact(2), "big")
-        elif n == 127:
-            n = int.from_bytes(exact(8), "big")
-        payload = exact(n)
-        if b1 & 0x0F == 1:
-            return json.loads(payload)
-
 live_path = f"/api/v1/events/live?kinds={kinds}&categories={printers}"
-ws = ws_open(live_path, token)
-frames = [ws_text(ws)]  # hello
+ws = bam.ws_open(live_path, token)
+frames = [bam.ws_text(ws)]  # hello
 ok(*call("PUT", f"/api/v1/assets/{mk4}", {"field_values": {"connection": "prusalink",
     "address": "http://192.168.1.62", "model": "Original Prusa MK4"}}), "editing the MK4 while live")
-frames.append(ws_text(ws))
+frames.append(bam.ws_text(ws))
 ok(*call("POST", f"/api/v1/assets/{old}/restore"), "restoring the old Prusa while live")
-frames.append(ws_text(ws))
+frames.append(bam.ws_text(ws))
 ws.close()
-recorded["live"] = {"method": "GET", "path": live_path, "status": 101, "body": {"frames": frames}}
+bam.recorded["live"] = {"method": "GET", "path": live_path, "status": 101, "body": {"frames": frames}}
 
 ids = {"printers": printers, "resin": resin, "filament": filament, "x1": x1, "voron": voron, "mk4": mk4,
        "incomplete": incomplete, "old": old}
-for r in recorded.values():
-    r.pop("_token", None)  # never write a token down
-with open(os.path.join(out, "recordings.json"), "w") as f:
-    json.dump({"bam": ver, "ids": ids, "recorded": recorded}, f, indent=1, sort_keys=True)
-    f.write("\n")
-assert token not in open(os.path.join(out, "recordings.json")).read(), "the token's secret reached the recording"
-print(f"recorded {len(recorded)} answers from BAM! {ver} into {out}")
+bam.write(ver, "recordings.json", ids, [token])

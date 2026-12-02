@@ -358,6 +358,18 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             config.bam.category.clone(),
             pop_integrations::sync::Options::default(),
         );
+        // The filament, followed the same way, with its subcategories (#76).
+        if !config.filament.category.is_empty() {
+            let (view, _sync) = pop_integrations::sync::spawn_watch(
+                client.clone(),
+                pop_integrations::sync::Watch::filament(config.filament.category.clone()),
+                pop_integrations::sync::Options::default(),
+            );
+            state = state.with_filament(pop_server::filament::FilamentSource {
+                view,
+                fields: config.filament.fields.clone(),
+            });
+        }
         state = state
             .with_bam(pop_server::printers::BamSource {
                 client,

@@ -17,6 +17,7 @@ pub mod db;
 pub mod drawings;
 pub mod events;
 pub mod feedback;
+pub mod filament;
 pub mod guides;
 pub mod health;
 pub mod keys;
@@ -82,6 +83,9 @@ pub struct AppState {
     pub secrets: secrets::Secrets,
     /// The printer category as BAM! last said, kept in sync (#22).
     pub bam_view: Option<tokio::sync::watch::Receiver<pop_integrations::sync::View>>,
+    /// The filament category as BAM! last said, kept in sync (#76), when
+    /// `[filament]` is set.
+    pub filament: Option<filament::FilamentSource>,
     /// The tower's printers, as every screen is sent them (#49).
     pub tower: tokio::sync::watch::Receiver<Vec<api::TowerPrinter>>,
     /// What the group chat was told about printers needing a hand (#55).
@@ -152,6 +156,7 @@ impl AppState {
             bam: None,
             secrets: secrets::Secrets::none(),
             bam_view: None,
+            filament: None,
             tower: tokio::sync::watch::channel(Vec::new()).1,
             told: tokio::sync::watch::channel(Vec::new()).1,
             decided: Arc::new(tokio::sync::Notify::new()),
@@ -304,6 +309,14 @@ impl AppState {
     ) -> Self {
         self.bam_view = Some(view.clone());
         self.with_check(printers::BamLiveHealth(view))
+    }
+
+    /// Read the filament from this sync of BAM!'s filament category (#76),
+    /// and check its live connection on /healthz.
+    pub fn with_filament(mut self, source: filament::FilamentSource) -> Self {
+        let check = filament::FilamentLiveHealth(source.view.clone());
+        self.filament = Some(source);
+        self.with_check(check)
     }
 
     /// Read printers from this BAM!, and check it on /healthz.
@@ -908,6 +921,16 @@ pub fn routes() -> Vec<Route> {
             need: Need::Account,
             reach: Reach::Anywhere,
             handler: post(report::report),
+        },
+        // ---- the filament in BAM! (#76): visibility-class, as the tower's
+        // printers are: what is on the shelf is no secret at the space ----
+        Route {
+            method: Method::GET,
+            path: "/api/filament",
+            effect: Effect::Read,
+            need: Need::Class(Class::Visibility),
+            reach: Reach::Anywhere,
+            handler: get(filament::list),
         },
         // ---- the drawing of a print as it builds (#95): visibility-class,
         // as the tower's printers are ----

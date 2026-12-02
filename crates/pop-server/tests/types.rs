@@ -22,6 +22,7 @@ use pop_server::api::{
     NewCheckMode, NewKiosk, NewModelAlias, Print, PrintPrinter, PrinterModels, PrinterTraining,
     SessionInfo,
 };
+use pop_server::api::{Bought, Filament, Spool};
 use pop_server::card_sign_in::{KioskTap, TapView};
 use ts_rs::TS;
 
@@ -57,6 +58,10 @@ fn export(dir: &Path) {
     CameraHealth::export_all_to(dir).unwrap();
     TowerState::export_all_to(dir).unwrap();
     TowerPrinter::export_all_to(dir).unwrap();
+    // Filament from BAM! (#76).
+    Filament::export_all_to(dir).unwrap();
+    Spool::export_all_to(dir).unwrap();
+    Bought::export_all_to(dir).unwrap();
     AccessCode::export_all_to(dir).unwrap();
     // Guides (#71).
     Guide::export_all_to(dir).unwrap();

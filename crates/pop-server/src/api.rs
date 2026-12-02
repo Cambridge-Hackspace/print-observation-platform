@@ -822,6 +822,50 @@ pub struct PrintFilament {
     pub grams: Option<f64>,
 }
 
+/// `GET /api/filament`: the spools in BAM!'s filament category (#76), as
+/// BAM! last said. POP keeps no stock of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Filament {
+    /// Each spool weighed in grams, by material, then color, then name.
+    pub spools: Vec<Spool>,
+    /// What else is in the category: assets BAM! counts some other way, or
+    /// not at all (a spool holder; a spool weighed in metres). None of it is
+    /// filament POP can weigh. By name.
+    pub unweighed: Vec<String>,
+    /// Whether POP is following BAM! live now. When it is not, the spools
+    /// are as BAM! last said.
+    pub live: bool,
+    /// What went wrong reading BAM! last, if the last read did not work.
+    pub error: Option<String>,
+}
+
+/// One spool of filament, a BAM! asset whose stock is its grams (#76).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Spool {
+    /// Its BAM! asset id.
+    pub id: String,
+    pub name: String,
+    /// "PLA", "PETG": as BAM!'s field says it, as slicers name it.
+    pub material: Option<String>,
+    pub color: Option<String>,
+    pub brand: Option<String>,
+    pub bought: Option<Bought>,
+    #[ts(type = "number")]
+    pub grams: i64,
+    /// Whether BAM! says it is running low.
+    pub running_low: bool,
+}
+
+/// Who paid for a spool (#80).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Bought {
+    /// From the space's funds: black and white PLA, say.
+    Space,
+    /// Bought together, through a request (#81).
+    Communal,
+}
+
 /// One of a person's API keys, as they see it (#13): never the key itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct ApiKey {

@@ -236,7 +236,7 @@ async fn on_tower(
     };
     let asset = view
         .borrow()
-        .printers
+        .assets
         .iter()
         .find(|a| a.asset.id == id)
         .cloned();

@@ -1,8 +1,10 @@
 # BAM!
 
 POP reads its printers from BAM! (ADR 0001): a category of BAM! assets, and
-the fields that say how to reach each printer. It never writes to BAM!, and
-keeps no inventory of its own. This was built against BAM! v0.20.0.
+the fields that say how to reach each printer. It reads the filament from
+BAM! too ([below](#filament)). It never writes a printer to BAM!, and keeps
+no inventory of its own. This was built against BAM! v0.20.0, and the
+filament against v0.20.1.
 
 ## Giving POP a token
 
@@ -11,11 +13,11 @@ events, and nothing more. In BAM!, a token holds roles, so:
 
 1. **Make a role** that holds `assets.read` and `events.read` (Settings →
    Roles), named for POP.
-2. **Narrow it to the printers** (recommended). BAM! limits what a role
-   reaches with *scopes*, which are labels on categories: put a scope (say
-   `printers`) on the printer category, which its subcategories inherit, and
-   give the token the POP role in that scope only. Without this, the token can
-   read every asset in BAM!.
+2. **Narrow it to the printers and filament** (recommended). BAM! limits
+   what a role reaches with *scopes*, which are labels on categories: put a
+   scope (say `pop`) on the printer category and the filament category,
+   which their subcategories inherit, and give the token the POP role in
+   that scope only. Without this, the token can read every asset in BAM!.
 3. **Make an API token** with that role, and give its secret to POP. BAM!
    shows the secret once.
 
@@ -84,12 +86,54 @@ the printer category's created, edited, archived and restored events, and
 reads the category again on each. BAM! does not replay what a connection
 missed, so POP reads the whole category every time it connects, and every
 five minutes besides. While the live connection is down, POP's printers are
-as BAM! last said, and `/healthz` says so (`bam_live`). The token needs
-`events.read` for this, and BAM! allows five live connections per token.
+as BAM! last said, and `/healthz` says so (`bam_live`). The filament has its
+own connection, filtered to its category's events and each spool's weight
+and running-low flag changing, and its own check (`bam_filament_live`). The
+token needs `events.read` for this, and BAM! allows five live connections
+per token.
+
+## Filament
+
+POP shows what filament is on the shelf from BAM! (#76), and keeps no stock
+of its own. Set it up in BAM! as BAM!'s own "Stock and lending" page
+describes:
+
+1. **A filament category** that is consumable and weighs in grams: unit
+   `g`. Subcategories under it, such as one per material, are read too, so
+   long as each weighs in `g` as well (BAM! adds up a category's spools only
+   where the units match).
+2. **Fields** on the filament category, which its subcategories inherit:
+   - `material`: what a slicer's file names it, `PLA` or `PETG` (a select
+     keeps it spelled one way);
+   - `color`: `Black`, `Coral`;
+   - `brand`;
+   - `bought`: `space` for bought by the space, `communal` for bought
+     together.
+
+   Each is optional on a spool. Different keys are set in POP's
+   `[filament.fields]`.
+3. **Each spool is an asset** whose stock is counted by quantity, in `g`: a
+   new 1 kg spool is 1000. A threshold on a spool, or on a category, makes
+   BAM! flag it running low, and POP shows BAM!'s flag as it is. BAM! holds a
+   spool's flag off while its category still holds enough in total (its
+   "quiet bins"), so a nearly empty spool is not running low while another
+   of the same is full.
+
+Then set `[filament] category` to the filament category's id. POP reads it
+with the same token as the printers, and keeps up with it the same way
+([below](#keeping-up-with-bam)), on its own live connection, which also
+carries each spool's weight changing. Anything in the category that is not
+weighed in grams, such as a spool holder, is listed as not filament POP can
+weigh, and archived spools are left out.
+
+`GET /api/filament` gives the spools, to anyone at the space and to members
+online, as the tower's printers are.
 
 ## What POP was tested against
 
 `crates/pop-integrations/tests/recordings` holds a real BAM! v0.20.0's
-answers to everything POP asks, recorded with `tools/bam/record.py`, and POP's
-tests run against a fake that serves them. A new BAM! version is recorded the
-same way.
+answers to everything POP asks of the printers, recorded with
+`tools/bam/record.py`, and a real BAM! v0.20.1's to what it asks of the
+filament, recorded with `tools/bam/record_filament.py`. POP's tests run
+against a fake that serves them. A new BAM! version is recorded the same
+way.
