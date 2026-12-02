@@ -150,6 +150,24 @@ pub enum BamError {
     Unreachable(String),
     /// BAM! answered, but not with what POP expected.
     Unexpected(String),
+    /// A use of more than an asset has (#78): BAM! changed nothing.
+    NotEnough(String),
+}
+
+impl BamError {
+    /// How much is left, when BAM! refused a use for want of it: its words
+    /// are "not enough stock: 680 left".
+    pub fn left(&self) -> Option<i64> {
+        let Self::NotEnough(m) = self else {
+            return None;
+        };
+        m.rsplit_once(": ")?
+            .1
+            .strip_suffix(" left")?
+            .trim()
+            .parse()
+            .ok()
+    }
 }
 
 impl std::fmt::Display for BamError {
@@ -161,11 +179,12 @@ impl std::fmt::Display for BamError {
             ),
             Self::Permission(m) => write!(
                 f,
-                "BAM! says POP's token may not do this ({m}); its role needs assets.read and events.read"
+                "BAM! says POP's token may not do this ({m}); its role needs assets.read and events.read, and stock.record to use filament"
             ),
             Self::NotFound => write!(f, "BAM! has no such thing, or POP's token may not see it"),
             Self::Unreachable(m) => write!(f, "BAM! cannot be reached: {m}"),
             Self::Unexpected(m) => write!(f, "BAM! answered unexpectedly: {m}"),
+            Self::NotEnough(m) => write!(f, "BAM! says there isn't enough: {m}"),
         }
     }
 }
@@ -240,9 +259,20 @@ impl Bam {
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, BamError> {
-        let res = self
-            .http
-            .get(format!("{}{path}", self.base))
+        self.request(reqwest::Method::GET, path, None).await
+    }
+
+    async fn request<T: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<T, BamError> {
+        let mut req = self.http.request(method, format!("{}{path}", self.base));
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        let res = req
             .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
             .header(header::ACCEPT, "application/json")
             .send()
@@ -265,6 +295,9 @@ impl Bam {
             StatusCode::UNAUTHORIZED => Err(BamError::Token(said())),
             StatusCode::FORBIDDEN => Err(BamError::Permission(said())),
             StatusCode::NOT_FOUND => Err(BamError::NotFound),
+            StatusCode::CONFLICT if said().starts_with("not enough") => {
+                Err(BamError::NotEnough(said()))
+            }
             _ => Err(BamError::Unexpected(format!("{path}: {}", said()))),
         }
     }
@@ -320,6 +353,38 @@ impl Bam {
         }
         let e: Events = self.get(&path).await?;
         Ok((e.events, e.more))
+    }
+
+    /// Use `amount` of an asset counted by quantity, as a print does of a
+    /// spool's grams (#78): BAM! takes it under its inventory lock, or, when
+    /// there isn't that much, changes nothing and says how much is left
+    /// ([`BamError::NotEnough`]). The asset as it is after.
+    pub async fn use_up(&self, id: &str, amount: i64) -> Result<Asset, BamError> {
+        self.quantity(id, serde_json::json!({ "adjust": -amount }))
+            .await
+    }
+
+    /// Give back `amount`, as when a print taken from a spool never started.
+    pub async fn give_back(&self, id: &str, amount: i64) -> Result<Asset, BamError> {
+        self.quantity(id, serde_json::json!({ "adjust": amount }))
+            .await
+    }
+
+    /// Set an asset's quantity, as weighing a spool does (#79).
+    pub async fn set_quantity(&self, id: &str, quantity: i64) -> Result<Asset, BamError> {
+        self.quantity(id, serde_json::json!({ "set": quantity }))
+            .await
+    }
+
+    async fn quantity(&self, id: &str, body: Value) -> Result<Asset, BamError> {
+        Ok(self
+            .request::<One>(
+                reqwest::Method::POST,
+                &format!("/api/v1/assets/{}/quantity", enc(id)),
+                Some(body),
+            )
+            .await?
+            .asset)
     }
 
     /// Whether BAM! answers, takes the token, and has the printer category.

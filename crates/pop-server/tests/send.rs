@@ -46,6 +46,8 @@ use tokio::sync::watch;
 
 const RECORDING: &str =
     include_str!("../../pop-integrations/tests/recordings/v0.20.0/recordings.json");
+const FILAMENT: &str =
+    include_str!("../../pop-integrations/tests/recordings/v0.20.1/filament.json");
 /// Inside the space: a configured network with a kiosk checked in from it.
 const LOCAL: &str = "192.168.1.40:5000";
 const REMOTE: &str = "203.0.113.9:5000";
@@ -81,9 +83,16 @@ struct Pop {
 /// and training as `model` and `training` say (BAM!'s recording has
 /// "Voron 2.4 R2" and "advanced").
 async fn pop(model: &str, training: &str) -> Pop {
+    pop_with(model, training, false).await
+}
+
+/// The same, reading the filament from BAM! too (#78) when `filament`: the
+/// recorded BAM! v0.20.1's, served by the same fake, its ids as
+/// `filament.<name>`.
+async fn pop_with(model: &str, training: &str, filament: bool) -> Pop {
     let dir = tempfile::tempdir().unwrap();
     let db = db::open(&dir.path().join("pop.db")).await.unwrap();
-    let fake = FakeBam::start(RECORDING).await;
+    let fake = FakeBam::start_all(&[("", RECORDING), ("filament.", FILAMENT)]).await;
     let printer = FakeMoonraker::start().await;
     let voron = fake.id("voron").to_owned();
     fake.edit_without_event(&voron, "address", &printer.url());
@@ -145,6 +154,32 @@ async fn pop(model: &str, training: &str) -> Pop {
         .with_files_dir(dir.path().join(backup::FILES_DIR))
         .with_prints(config::Prints::default())
         .with_bam_sync(view.clone());
+    let state = if filament {
+        let (spools, _) = sync::spawn_watch(
+            Bam::new(fake.url(), TOKEN).unwrap(),
+            sync::Watch::filament(fake.id("filament.filament")),
+            sync::Options {
+                first_retry: Duration::from_millis(50),
+                ..sync::Options::default()
+            },
+        );
+        let source = pop_server::filament::FilamentSource {
+            view: spools.clone(),
+            fields: config::FilamentFields::default(),
+            client: Some(Bam::new(fake.url(), TOKEN).unwrap()),
+        };
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while spools.borrow().reads == 0 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the filament never read"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        state.with_filament(source)
+    } else {
+        state
+    };
     state.kiosks.saw_at(
         1,
         "192.168.1.10".parse().unwrap(),
@@ -250,6 +285,19 @@ impl Pop {
         let code = res.status();
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// Send `print` from the spool the filament recording names `spool`.
+    async fn send_from(&self, print: &str, who: &Account, spool: &str) -> (StatusCode, Value) {
+        let spool = self.fake.id(&format!("filament.{spool}")).to_owned();
+        self.request(
+            Method::POST,
+            &format!("/api/prints/{print}/send"),
+            who,
+            LOCAL,
+            Some(json!({"printer": self.voron, "carry_on": true, "spool": spool})),
+        )
+        .await
     }
 
     async fn send(&self, print: &str, who: &Account, carry_on: bool) -> (StatusCode, Value) {
@@ -1288,4 +1336,225 @@ async fn a_print_sent_is_drawn_as_it_builds_from_where_the_printer_is_in_its_fil
         .await;
     assert_eq!(p.drawing, None);
     assert_eq!(drawing_of(&pop.alan).await.0, StatusCode::NOT_FOUND);
+}
+
+// ---- using filament when a print is sent (#78) -------------------------------
+
+/// What the sends table says of the last send: its spool, grams, owed.
+async fn last_spool(db: &SqlitePool) -> (Option<String>, Option<i64>, i64) {
+    sqlx::query_as("SELECT spool, spool_grams, spool_owed FROM sends ORDER BY id DESC LIMIT 1")
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_print_takes_what_it_uses_from_its_spool_before_it_starts() {
+    let pop = pop_with("MK4S", "", true).await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let coral = pop.fake.id("filament.coral").to_owned();
+    assert_eq!(pop.fake.stock(&coral), Some(680));
+
+    // Where POP reads filament, a print that says what it uses must say
+    // which spool it is from.
+    let (code, body) = pop.send(&id, &pop.grace, true).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("which spool"),
+        "{body}"
+    );
+    assert!(
+        pop.printer.files().is_empty(),
+        "nothing sent to the printer"
+    );
+
+    // A spool that isn't one, and one of another material, are refused.
+    let (code, body) = pop
+        .request(
+            Method::POST,
+            &format!("/api/prints/{id}/send"),
+            &pop.grace,
+            LOCAL,
+            Some(json!({"printer": pop.voron, "carry_on": true, "spool": pop.fake.id("filament.holder")})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "{body}");
+    let (code, body) = pop.send_from(&id, &pop.grace, "blue").await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"],
+        "That spool is PETG, and this print is sliced for PLA."
+    );
+    assert_eq!(pop.fake.stock(pop.fake.id("filament.blue")), Some(1000));
+    assert!(
+        pop.printer.files().is_empty(),
+        "nothing sent to the printer"
+    );
+
+    // Its 0.96 g, rounded up, is taken from Coral in BAM!, and it prints.
+    let (code, body) = pop.send_from(&id, &pop.grace, "coral").await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(pop.fake.stock(&coral), Some(679));
+    assert!(pop.printer.files().contains_key("plate.gcode"), "printing");
+    // Taken before the printer was told: BAM! heard first.
+    let reqs = pop.fake.requests();
+    assert!(
+        reqs.iter()
+            .any(|r| r == &format!("POST /api/v1/assets/{coral}/quantity")),
+        "{reqs:?}"
+    );
+    assert_eq!(last_spool(&pop.db).await, (Some(coral.clone()), Some(1), 0));
+
+    // And Coral is remembered as on the Voron, for the next print.
+    let (code, body) = pop
+        .request(
+            Method::GET,
+            &format!("/api/printers/{}/spool", pop.voron),
+            &pop.grace,
+            LOCAL,
+            None,
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(body, json!({ "spool": coral }));
+}
+
+#[tokio::test]
+async fn a_spool_without_enough_refuses_the_print_and_says_how_much_is_left() {
+    let pop = pop_with("MK4S", "", true).await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let coral = pop.fake.id("filament.coral").to_owned();
+    // Used in BAM! since POP last read it: BAM! is what decides.
+    pop.fake.set_stock(&coral, 0);
+    let (code, body) = pop.send_from(&id, &pop.grace, "coral").await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["short"],
+        json!({"spool": coral, "material": "PLA", "color": "Coral", "needed": 1, "left": 0})
+    );
+    assert_eq!(
+        body["error"],
+        "The print needs about 1 g, and the spool has 0 g left."
+    );
+    assert!(
+        pop.printer.files().is_empty(),
+        "nothing sent to the printer"
+    );
+    assert_eq!(pop.fake.stock(&coral), Some(0));
+    // Still waiting, to send again.
+    assert_eq!(pop.waiting(&pop.grace).await, ["plate.gcode"]);
+}
+
+#[tokio::test]
+async fn a_print_the_printer_refuses_gives_its_filament_back() {
+    let pop = pop_with("MK4S", "", true).await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let coral = pop.fake.id("filament.coral").to_owned();
+    pop.printer.refuse_starts(Some("Klippy Disconnected"));
+    let (code, body) = pop.send_from(&id, &pop.grace, "coral").await;
+    assert_ne!(code, StatusCode::OK, "{body}");
+    // Taken, then given back.
+    assert_eq!(
+        pop.fake
+            .requests()
+            .iter()
+            .filter(|r| *r == &format!("POST /api/v1/assets/{coral}/quantity"))
+            .count(),
+        2
+    );
+    assert_eq!(pop.fake.stock(&coral), Some(680));
+}
+
+#[tokio::test]
+async fn a_bam_that_cant_be_asked_doesnt_stop_the_print_and_is_paid_later() {
+    let pop = pop_with("MK4S", "", true).await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let coral = pop.fake.id("filament.coral").to_owned();
+    pop.fake.forbid_stock(true);
+    let (code, body) = pop.send_from(&id, &pop.grace, "coral").await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert!(pop.printer.files().contains_key("plate.gcode"), "printing");
+    assert_eq!(pop.fake.stock(&coral), Some(680));
+    assert_eq!(last_spool(&pop.db).await, (Some(coral.clone()), Some(1), 1));
+
+    // Still owed while BAM! won't take it.
+    let source = pop.state.filament.clone().unwrap();
+    assert_eq!(
+        pop_server::filament::take_owed(&source, &pop.db)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(last_spool(&pop.db).await.2, 1);
+    // Taken once it will.
+    pop.fake.forbid_stock(false);
+    assert_eq!(
+        pop_server::filament::take_owed(&source, &pop.db)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(pop.fake.stock(&coral), Some(679));
+    assert_eq!(last_spool(&pop.db).await.2, 0);
+    // And only once.
+    assert_eq!(
+        pop_server::filament::take_owed(&source, &pop.db)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(pop.fake.stock(&coral), Some(679));
+}
+
+#[tokio::test]
+async fn an_owed_use_of_more_than_is_left_empties_the_spool() {
+    let pop = pop_with("MK4S", "", true).await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let coral = pop.fake.id("filament.coral").to_owned();
+    pop.fake.forbid_stock(true);
+    let (code, body) = pop.send_from(&id, &pop.grace, "coral").await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    // A bigger print than BAM! has left by the time it can be asked: owed
+    // 500 g of a spool down to 200 g, the print used what was left.
+    sqlx::query("UPDATE sends SET spool_grams = 500")
+        .execute(&pop.db)
+        .await
+        .unwrap();
+    pop.fake.set_stock(&coral, 200);
+    pop.fake.forbid_stock(false);
+    let source = pop.state.filament.clone().unwrap();
+    assert_eq!(
+        pop_server::filament::take_owed(&source, &pop.db)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(pop.fake.stock(&coral), Some(0));
+    assert_eq!(last_spool(&pop.db).await.2, 0);
+}
+
+#[tokio::test]
+async fn without_filament_a_print_names_no_spool_and_nothing_is_taken() {
+    let pop = pop("MK4S", "").await;
+    let id = pop
+        .store(&pop.grace, "plate.gcode", "prusaslicer-mk4s.gcode")
+        .await;
+    let (code, body) = pop.send(&id, &pop.grace, true).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(last_spool(&pop.db).await, (None, None, 0));
+    assert!(
+        !pop.fake.requests().iter().any(|r| r.ends_with("/quantity")),
+        "{:?}",
+        pop.fake.requests()
+    );
 }

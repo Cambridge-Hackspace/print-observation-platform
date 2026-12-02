@@ -65,6 +65,10 @@ struct Shared {
     templates: BTreeMap<String, Value>,
     hello: Value,
     garbage: Mutex<Option<String>>,
+    /// Whether POP's token may change stock (#78): BAM!'s refusal, as
+    /// recorded, while it may not.
+    forbid_stock: Mutex<bool>,
+    forbidden: Answer,
     refuse_live: Mutex<bool>,
     requests: Mutex<Vec<String>>,
     category_reads: AtomicU32,
@@ -224,6 +228,20 @@ impl FakeBam {
             }
         }
         let (unauthorized, anonymous) = refusals.expect("at least one recording");
+        let forbidden = recordings
+            .iter()
+            .find_map(|(_, r)| {
+                let rec: Value = serde_json::from_str(r).ok()?;
+                let a = &rec["recorded"]["use_without_permission"];
+                a.is_object().then(|| Answer {
+                    status: a["status"].as_u64().unwrap() as u16,
+                    body: a["body"].clone(),
+                })
+            })
+            .unwrap_or(Answer {
+                status: 403,
+                body: json!({ "error": "Forbidden: insufficient permissions" }),
+            });
         let hello = hello.expect("at least one recording");
         let shared = Arc::new(Shared {
             answers,
@@ -234,6 +252,8 @@ impl FakeBam {
             templates,
             hello,
             garbage: Mutex::new(None),
+            forbid_stock: Mutex::new(false),
+            forbidden,
             refuse_live: Mutex::new(false),
             requests: Mutex::new(Vec::new()),
             category_reads: AtomicU32::new(0),
@@ -265,6 +285,17 @@ impl FakeBam {
     /// An id from the recording, by the recorder's name for it.
     pub fn id(&self, name: &str) -> &str {
         &self.ids[name]
+    }
+
+    /// Refuse every stock change from now on, as BAM! does a token whose
+    /// role lacks `stock.record`, or allow them again.
+    pub fn forbid_stock(&self, forbid: bool) {
+        *self.shared.forbid_stock.lock().unwrap() = forbid;
+    }
+
+    /// A spool's weight, as the fake has it now.
+    pub fn stock(&self, id: &str) -> Option<i64> {
+        self.shared.assets.lock().unwrap().get(id)?["asset"]["stock"]["quantity"].as_i64()
     }
 
     /// Answer every request from now on with a body that is not JSON.
@@ -323,20 +354,7 @@ impl FakeBam {
     }
 
     fn notify_with(&self, kind: &str, id: &str, name: Value, payload: impl FnOnce(&mut Value)) {
-        let mut frame = self
-            .shared
-            .templates
-            .get(kind)
-            .unwrap_or_else(|| panic!("no recorded {kind} frame"))
-            .clone();
-        let n = self.shared.seq.fetch_add(1, Ordering::SeqCst);
-        let e = &mut frame["event"];
-        e["id"] = json!(format!("fake-event-{n}"));
-        e["asset_id"] = json!(id);
-        e["created_at"] = json!(now());
-        e["payload"]["asset"] = json!({ "id": id, "name": name });
-        payload(&mut e["payload"]);
-        let _ = self.shared.pushes.send(Push::Frame(frame));
+        notify_frame(&self.shared, kind, id, name, payload);
     }
 
     /// Set one of a printer's fields, as an admin editing it in BAM! does.
@@ -545,9 +563,19 @@ async fn answer(State(s): State<Arc<Shared>>, req: Request) -> Response {
         let bytes = axum::body::to_bytes(req.into_body(), 1 << 20)
             .await
             .unwrap_or_default();
-        match serde_json::from_slice::<Value>(&bytes) {
-            Ok(body) => with_body(&k, &body),
-            Err(_) => k,
+        let body = serde_json::from_slice::<Value>(&bytes).ok();
+        // A stock change to an asset the fake keeps is made, as BAM! makes
+        // it, rather than answered as recorded.
+        if let Some(id) = k
+            .strip_prefix("POST /api/v1/assets/")
+            .and_then(|r| r.strip_suffix("/quantity"))
+            && s.assets.lock().unwrap().contains_key(id)
+        {
+            return quantity(&s, id, body.unwrap_or(Value::Null));
+        }
+        match body {
+            Some(body) => with_body(&k, &body),
+            None => k,
         }
     };
     match s.answers.get(&k) {
@@ -557,6 +585,87 @@ async fn answer(State(s): State<Arc<Shared>>, req: Request) -> Response {
             &json!({ "error": format!("the recording has no answer for {k}") }),
         ),
     }
+}
+
+/// Tell every live connection of a `kind` event about asset `id`, made from
+/// the recorded frame of that kind.
+fn notify_frame(s: &Shared, kind: &str, id: &str, name: Value, payload: impl FnOnce(&mut Value)) {
+    let mut frame = s
+        .templates
+        .get(kind)
+        .unwrap_or_else(|| panic!("no recorded {kind} frame"))
+        .clone();
+    let n = s.seq.fetch_add(1, Ordering::SeqCst);
+    let e = &mut frame["event"];
+    e["id"] = json!(format!("fake-event-{n}"));
+    e["asset_id"] = json!(id);
+    e["created_at"] = json!(now());
+    e["payload"]["asset"] = json!({ "id": id, "name": name });
+    payload(&mut e["payload"]);
+    let _ = s.pushes.send(Push::Frame(frame));
+}
+
+/// `POST /api/v1/assets/{id}/quantity` on an asset the fake keeps, as BAM!
+/// v0.20.1's handleAdjustQuantity and adjustQuantity have it, in its words
+/// (recorded in tests/recordings/v0.20.1/filament.json): `adjust` or `set`,
+/// never both; more than there is refused, changing nothing; a change that
+/// changes nothing records nothing. The running-low flag is left as it is:
+/// BAM! sets it by thresholds and pools, which the fake does not keep.
+fn quantity(s: &Shared, id: &str, body: Value) -> Response {
+    if *s.forbid_stock.lock().unwrap() {
+        return respond(&s.forbidden);
+    }
+    let whole = |v: &Value| v.as_i64().filter(|_| v.is_i64() || v.is_u64());
+    let (adjust, set) = (
+        body.get("adjust").and_then(whole),
+        body.get("set").and_then(whole),
+    );
+    if adjust.is_some() == set.is_some() {
+        return json_response(
+            400,
+            &json!({ "error": "Give either adjust or set, as a whole number" }),
+        );
+    }
+    let mut assets = s.assets.lock().unwrap();
+    let a = assets.get_mut(id).expect("kept");
+    let Some(was) = a["asset"]["stock"]["quantity"].as_i64() else {
+        return json_response(
+            400,
+            &json!({ "error": "the asset's stock is not counted by quantity" }),
+        );
+    };
+    let now = match (adjust, set) {
+        (_, Some(n)) => n,
+        (Some(d), _) if d < -was => {
+            return json_response(
+                409,
+                &json!({ "error": format!("not enough stock: {was} left") }),
+            );
+        }
+        (Some(d), _) => was + d,
+        _ => unreachable!(),
+    };
+    if !(0..=1_000_000_000).contains(&now) {
+        return json_response(
+            400,
+            &json!({ "error": "the quantity must be from 0 to 1000000000" }),
+        );
+    }
+    if now != was {
+        a["asset"]["stock"]["quantity"] = json!(now);
+        a["asset"]["updated_at"] = json!(self::now());
+    }
+    let shown = a.clone();
+    let name = a["asset"]["name"].clone();
+    drop(assets);
+    if now != was {
+        let change = now - was;
+        notify_frame(s, "asset.quantity_changed", id, name, |p| {
+            p["change"] = json!(change);
+            p["quantity"] = json!(now);
+        });
+    }
+    json_response(200, &json!({ "asset": shown }))
 }
 
 async fn live(

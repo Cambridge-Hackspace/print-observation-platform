@@ -32,20 +32,23 @@ use crate::{
 };
 
 /// Every check, in the order they run and are shown.
-pub const ALL: [CheckKind; 4] = [
+pub const ALL: [CheckKind; 5] = [
     CheckKind::Training,
     CheckKind::BedCleared,
     CheckKind::Model,
     CheckKind::Material,
+    CheckKind::Filament,
 ];
 
 /// How a check is set until an admin says otherwise. Training and a cleared
 /// bed block: one is a rule of the space, the other a print on a print. The
-/// model and the material warn: a member may know better than the file.
+/// model and the material warn: a member may know better than the file. So
+/// does the filament: the shelf is as last weighed, and BAM! itself refuses
+/// a spool more than it has when the print is sent (#78).
 pub fn default_mode(check: CheckKind) -> CheckMode {
     match check {
         CheckKind::Training | CheckKind::BedCleared => CheckMode::Block,
-        CheckKind::Model | CheckKind::Material => CheckMode::Warn,
+        CheckKind::Model | CheckKind::Material | CheckKind::Filament => CheckMode::Warn,
     }
 }
 
@@ -56,6 +59,7 @@ pub fn label(check: CheckKind) -> &'static str {
         CheckKind::BedCleared => "Bed",
         CheckKind::Model => "Printer model",
         CheckKind::Material => "Material",
+        CheckKind::Filament => "Filament",
     }
 }
 
@@ -82,6 +86,7 @@ fn kind_str(k: CheckKind) -> &'static str {
         CheckKind::BedCleared => "bed_cleared",
         CheckKind::Model => "model",
         CheckKind::Material => "material",
+        CheckKind::Filament => "filament",
     }
 }
 
@@ -358,6 +363,97 @@ fn material(plate: &PrintPlate, takes: &[String]) -> Outcome {
     }
 }
 
+/// What a plate needs of each material, as its file says: each filament's
+/// grams by its material, or the plate's total under the one material all
+/// its filaments are (or none, when they don't say). Grams, rounded up.
+pub fn needs(plate: &PrintPlate) -> Vec<(Option<String>, i64)> {
+    let mut out: Vec<(Option<String>, f64)> = Vec::new();
+    let named = |m: &Option<String>| {
+        m.as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(str::to_owned)
+    };
+    for f in &plate.filaments {
+        let Some(g) = f.grams.filter(|g| *g > 0.0) else {
+            continue;
+        };
+        let m = named(&f.material);
+        match out.iter_mut().find(|(n, _)| {
+            n.as_deref().map(str::to_lowercase) == m.as_deref().map(str::to_lowercase)
+        }) {
+            Some((_, sum)) => *sum += g,
+            None => out.push((m, g)),
+        }
+    }
+    if out.is_empty()
+        && let Some(total) = plate.total_grams.filter(|g| *g > 0.0)
+    {
+        let mut ms: Vec<Option<String>> =
+            plate.filaments.iter().map(|f| named(&f.material)).collect();
+        ms.dedup_by(|a, b| {
+            a.as_deref().map(str::to_lowercase) == b.as_deref().map(str::to_lowercase)
+        });
+        let m = match ms.as_slice() {
+            [one] => one.clone(),
+            _ => None,
+        };
+        out.push((m, total));
+    }
+    out.into_iter().map(|(m, g)| (m, g.ceil() as i64)).collect()
+}
+
+/// The filament: does the shelf have enough of each material the plate
+/// uses (#78)? As every screen is sent it: BAM!'s spools, added up. A POP
+/// that reads no filament, or a file that doesn't say, passes, saying so.
+pub fn filament(stock: Option<&crate::api::FilamentStock>, plate: &PrintPlate) -> Outcome {
+    let Some(stock) = stock else {
+        return Outcome::Pass("POP doesn't read the filament from BAM!.".into());
+    };
+    let needs = needs(plate);
+    if needs.is_empty() {
+        return Outcome::Pass("the file doesn't say how much filament it uses.".into());
+    }
+    let mut has = Vec::new();
+    for (m, needed) in &needs {
+        let on_shelf: i64 = stock
+            .colors
+            .iter()
+            .filter(|c| match m {
+                Some(m) => c
+                    .material
+                    .as_deref()
+                    .is_some_and(|x| x.trim().eq_ignore_ascii_case(m)),
+                None => true,
+            })
+            .map(|c| c.grams)
+            .sum();
+        let what = m.clone().unwrap_or_else(|| "filament".into());
+        if *needed > on_shelf {
+            return Outcome::Fail(format!(
+                "the print needs about {} of {what}, and the shelf has {}.",
+                weight(*needed),
+                weight(on_shelf)
+            ));
+        }
+        has.push(format!("{} of {what}", weight(on_shelf)));
+    }
+    Outcome::Pass(format!("the shelf has {}.", has.join(" and ")))
+}
+
+/// "640 g", or "2.1 kg" from a kilogram on, as the shelf shows it.
+pub fn weight(grams: i64) -> String {
+    if grams < 1000 {
+        return format!("{grams} g");
+    }
+    let tenths = (grams + 50) / 100;
+    if tenths % 10 == 0 {
+        format!("{} kg", tenths / 10)
+    } else {
+        format!("{}.{} kg", tenths / 10, tenths % 10)
+    }
+}
+
 /// Every check for sending `print`'s plate `plate` to the printer `printer`
 /// on the tower, as `me`: None when either is not theirs to send, or not
 /// there.
@@ -398,7 +494,9 @@ pub async fn for_print(
     let aliases = crate::models::canonical_aliases(&state.db).await?;
     let on_bed = state.beds.on_bed(printer).await?;
     let modes = Modes::load(&state.db).await?;
+    let stock = state.filament.as_ref().map(|f| f.stock());
     let verdict = run(&modes, printer, |kind| {
+        let stock = &stock;
         let (asset, fields, plate) = (&asset, &fields, &plate);
         let (printer_model, takes, aliases, on_bed) = (&printer_model, &takes, &aliases, &on_bed);
         async move {
@@ -407,6 +505,7 @@ pub async fn for_print(
                 CheckKind::BedCleared => bed(on_bed.as_ref()),
                 CheckKind::Model => model(plate, printer_model.as_deref(), aliases),
                 CheckKind::Material => material(plate, takes),
+                CheckKind::Filament => filament(stock.as_ref(), plate),
             }
         }
     })
@@ -623,6 +722,7 @@ mod tests {
                     (BedCleared, Off),
                     (Model, mode),
                     (Material, Off),
+                    (Filament, Off),
                 ],
                 &[],
             );
@@ -659,6 +759,7 @@ mod tests {
                 ("Bed: fine", true),
                 ("Printer model: it was sliced for an MK4S", false),
                 ("Material: fine", true),
+                ("Filament: fine", true),
             ]
         );
         assert!(v.warned && !v.blocked, "the model warns by default");

@@ -932,6 +932,16 @@ pub fn routes() -> Vec<Route> {
             reach: Reach::Anywhere,
             handler: get(filament::list),
         },
+        // ---- the spool on a printer (#78): visibility-class, as the
+        // printer is; it names no one ----
+        Route {
+            method: Method::GET,
+            path: "/api/printers/{bam_id}/spool",
+            effect: Effect::Read,
+            need: Need::Class(Class::Visibility),
+            reach: Reach::Anywhere,
+            handler: get(filament::on_printer),
+        },
         // ---- the drawing of a print as it builds (#95): visibility-class,
         // as the tower's printers are ----
         Route {

@@ -26,7 +26,10 @@ use tokio::sync::watch;
 
 use crate::{
     AppState,
-    api::{ApiError, Bought, Filament, FilamentStock, ServerEvent, Spool, StockColor},
+    api::{
+        ApiError, Bought, Filament, FilamentShort, FilamentStock, PrinterSpool, ServerEvent, Spool,
+        StockColor,
+    },
     config::FilamentFields,
     events::Events,
     health::{CheckFuture, HealthCheck},
@@ -37,6 +40,9 @@ use crate::{
 pub struct FilamentSource {
     pub view: watch::Receiver<View>,
     pub fields: FilamentFields,
+    /// BAM!, to take from a spool what a print uses (#78). None: nothing
+    /// is taken, and every use is owed.
+    pub client: Option<pop_integrations::bam::Bam>,
 }
 
 /// The unit a spool's stock is in.
@@ -184,6 +190,251 @@ pub fn spawn_publisher(source: FilamentSource, events: Events) -> tokio::task::J
             }
         }
     })
+}
+
+// ---- using filament when a print is sent (#78) -------------------------------
+
+/// Why a send can't go with the spool it named: a status and words for the
+/// member, and the shortfall when that is why.
+#[derive(Debug)]
+pub struct SpoolRefused {
+    pub code: StatusCode,
+    pub words: String,
+    pub short: Option<FilamentShort>,
+}
+
+fn refused(code: StatusCode, words: impl Into<String>) -> SpoolRefused {
+    SpoolRefused {
+        code,
+        words: words.into(),
+        short: None,
+    }
+}
+
+/// The spool a send is from, when POP reads filament: the one it names,
+/// which must be on the shelf and of the print's material. One must be
+/// named when the print says what it uses; otherwise naming one is still
+/// how POP remembers it (None: no filament read, or none named).
+pub fn spool_for_send(
+    source: Option<&FilamentSource>,
+    named: Option<&str>,
+    printer: &str,
+    needs: &[(Option<String>, i64)],
+) -> Result<Option<Spool>, SpoolRefused> {
+    let Some(source) = source else {
+        return Ok(None);
+    };
+    let Some(id) = named else {
+        return if needs.is_empty() {
+            Ok(None)
+        } else {
+            Err(refused(
+                StatusCode::CONFLICT,
+                format!(
+                    "Say which spool is on the {printer}, so POP can take what the print uses."
+                ),
+            ))
+        };
+    };
+    let shelf = filament(&source.view.borrow(), &source.fields);
+    let Some(spool) = shelf.spools.into_iter().find(|s| s.id == id) else {
+        return Err(refused(
+            StatusCode::NOT_FOUND,
+            "There's no such spool on the shelf.",
+        ));
+    };
+    if let Some(m) = &spool.material {
+        let other: Vec<&str> = needs
+            .iter()
+            .filter_map(|(n, _)| n.as_deref())
+            .filter(|n| !n.eq_ignore_ascii_case(m))
+            .collect();
+        if let Some(n) = other.first() {
+            return Err(refused(
+                StatusCode::CONFLICT,
+                format!("That spool is {m}, and this print is sliced for {n}."),
+            ));
+        }
+    }
+    Ok(Some(spool))
+}
+
+/// What a send took from its spool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// BAM! took these grams.
+    Took(i64),
+    /// BAM! couldn't be asked: these grams are owed, and taken later.
+    Owed(i64),
+}
+
+impl Taken {
+    pub fn grams(self) -> i64 {
+        match self {
+            Self::Took(g) | Self::Owed(g) => g,
+        }
+    }
+}
+
+/// Take `grams` from `spool` in BAM!, before the printer is told: under
+/// BAM!'s inventory lock, so two prints sent at once can't both take its
+/// last. Too little on it refuses the send, saying how much is left. A BAM!
+/// that can't be asked doesn't stop the print: the use is owed.
+pub async fn take(
+    source: &FilamentSource,
+    spool: &Spool,
+    grams: i64,
+) -> Result<Taken, SpoolRefused> {
+    if grams <= 0 {
+        return Ok(Taken::Took(0));
+    }
+    let Some(bam) = &source.client else {
+        return Ok(Taken::Owed(grams));
+    };
+    match bam.use_up(&spool.id, grams).await {
+        Ok(_) => Ok(Taken::Took(grams)),
+        Err(e @ pop_integrations::bam::BamError::NotEnough(_)) => {
+            let left = e.left().unwrap_or(spool.grams);
+            Err(SpoolRefused {
+                code: StatusCode::CONFLICT,
+                words: format!(
+                    "The print needs about {}, and the spool has {} left.",
+                    crate::checks::weight(grams),
+                    crate::checks::weight(left)
+                ),
+                short: Some(FilamentShort {
+                    spool: spool.id.clone(),
+                    material: spool.material.clone(),
+                    color: spool.color.clone(),
+                    needed: grams,
+                    left,
+                }),
+            })
+        }
+        Err(e) => {
+            tracing::warn!(
+                "{} g of {:?} is owed to BAM!, to take once it can: {e}",
+                grams,
+                spool.name
+            );
+            Ok(Taken::Owed(grams))
+        }
+    }
+}
+
+/// Give back what a send took, when its printer never started it.
+pub async fn give_back(source: &FilamentSource, spool: &Spool, taken: Taken) {
+    let (Taken::Took(g), Some(bam)) = (taken, &source.client) else {
+        return;
+    };
+    if g == 0 {
+        return;
+    }
+    if let Err(e) = bam.give_back(&spool.id, g).await {
+        tracing::error!(
+            "the printer never started a print, but {g} g couldn't be given back to {:?} in BAM!: {e}",
+            spool.name
+        );
+    }
+}
+
+/// Take what is owed (#78): each send's grams BAM! couldn't be asked for,
+/// oldest first. Too little left on a spool takes what is left. Run every
+/// `every`, until aborted.
+pub fn spawn_owed(
+    source: FilamentSource,
+    db: sqlx::SqlitePool,
+    every: std::time::Duration,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = take_owed(&source, &db).await {
+                tracing::warn!("couldn't take owed filament: {e}");
+            }
+            tokio::time::sleep(every).await;
+        }
+    })
+}
+
+/// Take every use that is owed, once; how many were taken.
+pub async fn take_owed(
+    source: &FilamentSource,
+    db: &sqlx::SqlitePool,
+) -> Result<usize, sqlx::Error> {
+    let Some(bam) = &source.client else {
+        return Ok(0);
+    };
+    let owed: Vec<(i64, String, i64)> =
+        sqlx::query_as("SELECT id, spool, spool_grams FROM sends WHERE spool_owed = 1 ORDER BY id")
+            .fetch_all(db)
+            .await?;
+    let mut done = 0;
+    for (id, spool, grams) in owed {
+        let took = match bam.use_up(&spool, grams).await {
+            Ok(_) => true,
+            Err(e @ pop_integrations::bam::BamError::NotEnough(_)) => {
+                // Printed already: what is left was used.
+                tracing::warn!(
+                    "owed {grams} g of spool {spool}, which has less: {e}; it's now empty"
+                );
+                bam.set_quantity(&spool, 0).await.is_ok()
+            }
+            Err(e) => {
+                tracing::warn!("still owe {grams} g of spool {spool}: {e}");
+                false
+            }
+        };
+        if took {
+            sqlx::query("UPDATE sends SET spool_owed = 0 WHERE id = ?")
+                .bind(id)
+                .execute(db)
+                .await?;
+            done += 1;
+        }
+    }
+    Ok(done)
+}
+
+/// Remember `spool` as on `printer`, as of `at`.
+pub async fn remember(
+    tx: &mut sqlx::SqliteConnection,
+    printer: &str,
+    spool: &str,
+    at: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO printer_spools (printer, spool, at) VALUES (?, ?, ?) \
+         ON CONFLICT (printer) DO UPDATE SET spool = excluded.spool, at = excluded.at",
+    )
+    .bind(printer)
+    .bind(spool)
+    .bind(at)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// `GET /api/printers/{bam_id}/spool`: the spool on a printer (#78), as the
+/// last print sent there said.
+pub async fn on_printer(
+    State(state): State<AppState>,
+    axum::extract::Path(printer): axum::extract::Path<String>,
+) -> Response {
+    let spool: Result<Option<String>, _> =
+        sqlx::query_scalar("SELECT spool FROM printer_spools WHERE printer = ?")
+            .bind(&printer)
+            .fetch_optional(&state.db)
+            .await;
+    match spool {
+        Ok(spool) => Json(PrinterSpool { spool }).into_response(),
+        Err(e) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ApiError {
+                error: e.to_string(),
+            }),
+        )
+            .into_response(),
+    }
 }
 
 /// `/healthz`'s check that POP follows the filament live.

@@ -15,4 +15,9 @@ plate: number | null,
 /**
  * The member has seen what the checks warn of, and carries on.
  */
-carry_on: boolean, };
+carry_on: boolean, 
+/**
+ * The spool on the printer, by its BAM! id (#78): what the print is
+ * taken from, where POP reads filament.
+ */
+spool: string | null, };

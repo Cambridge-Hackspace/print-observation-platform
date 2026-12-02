@@ -270,6 +270,11 @@ async fn each_check_says_why_it_passes() {
                 "Printer model: it was sliced for this printer, the Prusa MK4S."
             ),
             r("material", true, "Material: this printer takes PLA."),
+            r(
+                "filament",
+                true,
+                "Filament: POP doesn't read the filament from BAM!."
+            ),
         ]
     );
     assert_eq!(
@@ -291,6 +296,11 @@ async fn each_check_says_why_it_passes() {
                 "material",
                 true,
                 "Material: BAM! doesn't say what this printer takes."
+            ),
+            r(
+                "filament",
+                true,
+                "Filament: POP doesn't read the filament from BAM!."
             ),
         ]
     );

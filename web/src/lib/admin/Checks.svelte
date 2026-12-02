@@ -24,12 +24,14 @@
     bed_cleared: 'Bed cleared',
     model: 'Printer model',
     material: 'Material',
+    filament: 'Filament',
   };
   const ASKS: Record<CheckKind, string> = {
     training: 'Is the member trained on the printer?',
     bed_cleared: 'Is the last print off the bed?',
     model: 'Was the file sliced for this printer?',
     material: 'Does the printer take the print’s filament?',
+    filament: 'Does the shelf have enough of the print’s filament?',
   };
   const MODES: { mode: CheckMode; says: string }[] = [
     { mode: 'off', says: 'Off' },
