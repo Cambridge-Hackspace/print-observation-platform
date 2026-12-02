@@ -112,7 +112,10 @@ describes:
    - `bought`: `space` for bought by the space, `communal` for bought
      together;
    - `swatch`: its color as `#RRGGBB`, which the tower and phones draw its
-     spool in. Anything else in it is ignored, and the spool is drawn plain.
+     spool in. Anything else in it is ignored, and the spool is drawn plain;
+   - `tare`: what the spool weighs empty, in whole grams (`250`, or
+     `250 g`), so a spool weighed back in on its reel is taken as its
+     filament.
 
    Each is optional on a spool. Different keys are set in POP's
    `[filament.fields]`.
@@ -163,6 +166,19 @@ The **Filament** check (#78) compares what the print needs of each material
 with what the shelf has of it, as it is shown. It warns by default, since
 the shelf is as last weighed. Weighing a spool back in corrects the
 difference between what slicers estimate and what prints use (#79).
+
+## Weighing a spool back in
+
+When a spool goes back on the shelf, it is weighed (#79): at the tower,
+**Filament → Weigh a spool back in**, signed in as a member, or by an admin
+from anywhere (`POST /api/filament/{spool}/weigh`, `{"grams": n,
+"with_spool": true|false}`). POP sets the spool's quantity in BAM! to what
+the scale says (`{"set": n}`), less the empty spool's `tare` when it was
+weighed on its reel, which corrects the difference between what slicers
+estimate and what prints used. The spool is then on no printer, and the
+weighing is in the audit log. A spool weighed on its reel whose `tare`
+BAM! doesn't give is refused rather than guessed at: weigh the filament
+alone, or put the empty spool's weight in BAM!.
 
 ## What POP was tested against
 

@@ -11,6 +11,7 @@ const s = (id: string, material: string | null): Spool => ({
   brand: null,
   bought: null,
   swatch: null,
+  tare: null,
   grams: 100,
   running_low: false,
 });

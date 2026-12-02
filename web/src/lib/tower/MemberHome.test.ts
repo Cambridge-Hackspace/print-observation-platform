@@ -112,3 +112,19 @@ describe('a member’s home at the kiosk', () => {
     expect(p.onnew).toHaveBeenCalled();
   });
 });
+
+describe('the shelf from a member’s home (#79)', () => {
+  it('is offered where POP reads filament, and opens it', async () => {
+    pop([]);
+    const onfilament = vi.fn();
+    const r = render(MemberHome, { ...props([]), onfilament });
+    await fireEvent.click(r.getByRole('button', { name: /^Filament/ }));
+    expect(onfilament).toHaveBeenCalledOnce();
+  });
+  it('is not offered where POP reads none', () => {
+    pop([]);
+    const r = render(MemberHome, { ...props([]), onfilament: null });
+    expect(r.queryByRole('button', { name: /^Filament/ })).toBeNull();
+    expect(r.getByRole('button', { name: /^Every printer/ })).toBeTruthy();
+  });
+});

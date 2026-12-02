@@ -59,6 +59,9 @@ pub enum Effect {
     Settings,
     /// Writes guides (#71): nothing that reaches a printer.
     Content,
+    /// Records what is on the shelf in BAM!: weighing a spool back in
+    /// (#79). As much a member's hand at the space as a printer is.
+    Stock,
 }
 
 /// The classes of permission, each including the ones before it.
@@ -141,7 +144,7 @@ pub fn violations(table: &[Route]) -> Vec<Violation> {
     table
         .iter()
         .filter(|r| match r.effect {
-            Effect::ControlsPrinter => !at_least(r, Class::Printer),
+            Effect::ControlsPrinter | Effect::Stock => !at_least(r, Class::Printer),
             Effect::Settings => !at_least(r, Class::Admin),
             _ => false,
         })

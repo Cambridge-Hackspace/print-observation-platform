@@ -79,13 +79,15 @@ category = ""
 [filament.fields]
 # Which field of the filament category, by its key, gives each spool's
 # material (as slicers name it: PLA, PETG), color, brand, whether the space
-# bought it or it was bought together (space or communal), and its color as
-# #RRGGBB, to draw it with.
+# bought it or it was bought together (space or communal), its color as
+# #RRGGBB, to draw it with, and what it weighs empty, in grams, so a spool
+# weighed back in on its reel is taken as its filament.
 material = "material"
 color = "color"
 brand = "brand"
 bought = "bought"
 swatch = "swatch"
+tare = "tare"
 
 [go2rtc]
 # The go2rtc that serves the printers' cameras, as its own service

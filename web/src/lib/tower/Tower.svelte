@@ -18,6 +18,7 @@
   import WaitingView from './WaitingView.svelte';
   import ChooseView from './ChooseView.svelte';
   import FilamentView from './FilamentView.svelte';
+  import WeighView from './WeighView.svelte';
   import type { Print } from '../generated/Print';
   import CardTap from './CardTap.svelte';
   import { watchTaps } from './taps';
@@ -32,8 +33,10 @@
   let bed: string | null = $state(null);
   /** The printer whose camera is open, full screen (#58), by id. */
   let watching: string | null = $state(null);
-  /** Whether the filament on the shelf is open (#77). */
+  /** Whether the filament on the shelf is open (#77), and a spool being
+   *  weighed back in there (#79). */
   let shelf = $state(false);
+  let weighing = $state(false);
   /** Who is signed in here (#12), and whether the sign-in screen is up. */
   let session: SessionInfo | null = $state(null);
   let signingIn = $state(false);
@@ -81,8 +84,10 @@
     onsignedin={(s) => {
       session = s;
       signingIn = false;
-      // Signed in from a printer's screen, back to it; otherwise home.
-      home = bed === null;
+      // Signed in from a printer's screen or the shelf, back to it;
+      // otherwise home. From the shelf, to weigh a spool, as asked.
+      home = bed === null && !shelf;
+      if (shelf) weighing = true;
     }}
     oncancel={() => (signingIn = false)}
   />
@@ -112,6 +117,12 @@
     onprinters={() => (home = false)}
     oncamera={(id) => (watching = id)}
     onbed={(id) => (bed = id)}
+    onfilament={screen.filament === null
+      ? null
+      : () => {
+          home = false;
+          shelf = true;
+        }}
   />
 {:else if bed !== null}
   <BedView
@@ -120,8 +131,15 @@
     onback={() => (bed = null)}
     onsignin={() => (signingIn = true)}
   />
+{:else if open === null && shelf && screen.filament !== null && weighing && session !== null}
+  <WeighView onback={() => (weighing = false)} />
 {:else if open === null && shelf && screen.filament !== null}
-  <FilamentView stock={screen.filament} onback={() => (shelf = false)} />
+  <FilamentView
+    signedIn={session !== null}
+    stock={screen.filament}
+    onback={() => (shelf = false)}
+    onweigh={() => (session !== null ? (weighing = true) : (signingIn = true))}
+  />
 {:else if open === null}
   <TowerView
     {screen}

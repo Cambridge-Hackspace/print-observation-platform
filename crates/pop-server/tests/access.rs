@@ -147,6 +147,27 @@ fn the_check_fails_a_printer_route_that_needs_too_little() {
 }
 
 #[test]
+fn the_check_fails_a_stock_route_that_needs_too_little() {
+    // Weighing a spool back in (#79) changes BAM!: a member at the space, or
+    // an admin, and no one less.
+    let weigh = |need| {
+        route(
+            Method::POST,
+            "/api/filament/{spool}/weigh",
+            Effect::Stock,
+            need,
+            Reach::Anywhere,
+        )
+    };
+    for need in [Need::Anyone, Need::Account, Need::Class(Class::Visibility)] {
+        assert_eq!(violations(&[weigh(need)]).len(), 1, "{need:?}");
+    }
+    for need in [Need::Class(Class::Printer), Need::Class(Class::Admin)] {
+        assert_eq!(violations(&[weigh(need)]), vec![], "{need:?}");
+    }
+}
+
+#[test]
 fn no_public_route_changes_anything_but_signing_in() {
     assert_eq!(public_changes(&routes()), []);
     // The public guides (#94) are in the table, and public.

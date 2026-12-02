@@ -424,6 +424,9 @@ pub struct FilamentFields {
     /// Its color as `#RRGGBB`, for drawing it (#77). Optional: a spool
     /// without one is drawn plain.
     pub swatch: String,
+    /// What the spool weighs empty, in grams (#79), so a spool weighed back
+    /// in on its reel is taken as its filament. Optional.
+    pub tare: String,
 }
 
 impl Default for FilamentFields {
@@ -434,6 +437,7 @@ impl Default for FilamentFields {
             brand: "brand".into(),
             bought: "bought".into(),
             swatch: "swatch".into(),
+            tare: "tare".into(),
         }
     }
 }
@@ -867,6 +871,7 @@ impl Config {
         set("POP_FILAMENT_FIELDS_BRAND", &mut f.brand);
         set("POP_FILAMENT_FIELDS_BOUGHT", &mut f.bought);
         set("POP_FILAMENT_FIELDS_SWATCH", &mut f.swatch);
+        set("POP_FILAMENT_FIELDS_TARE", &mut f.tare);
         if let Some(v) = env("POP_TRAINING_SOURCE") {
             self.training.source = enum_value("POP_TRAINING_SOURCE", &v)?;
         }
@@ -1068,6 +1073,7 @@ impl Config {
             ("filament.fields.brand", &f.brand),
             ("filament.fields.bought", &f.bought),
             ("filament.fields.swatch", &f.swatch),
+            ("filament.fields.tare", &f.tare),
         ] {
             if v.is_empty() {
                 return Err(err(
@@ -1729,6 +1735,7 @@ mod tests {
                 ("POP_FILAMENT_FIELDS_BRAND", "make"),
                 ("POP_FILAMENT_FIELDS_BOUGHT", "paid"),
                 ("POP_FILAMENT_FIELDS_SWATCH", "hex"),
+                ("POP_FILAMENT_FIELDS_TARE", "empty"),
             ]),
         )
         .unwrap();
@@ -1741,9 +1748,10 @@ mod tests {
                 brand: "make".into(),
                 bought: "paid".into(),
                 swatch: "hex".into(),
+                tare: "empty".into(),
             }
         );
-        for field in ["material", "color", "brand", "bought", "swatch"] {
+        for field in ["material", "color", "brand", "bought", "swatch", "tare"] {
             let e = Config::parse(&format!("[filament.fields]\n{field} = \"\"\n"))
                 .and_then(|c| c.validate_whole().map(|()| c))
                 .unwrap_err();
