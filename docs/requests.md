@@ -24,5 +24,19 @@ they see the shelf. The routes are `GET /api/requests`, `POST
 /api/requests` (`{material, color, note}`), `POST` and `DELETE
 /api/requests/{id}/support`, and `DELETE /api/requests/{id}`.
 
-Chipping in money is through the space's wishlist on Throne (#82, #83), and
-everyone backing a request is told when it arrives (#85).
+## Linking a request to the wishlist (#82)
+
+Money is chipped in through the space's wishlist on Throne. On the desk,
+**Requests and the wishlist** links each request to its item there, by the
+item's name exactly as Throne has it, and what it costs (the goal): `PUT
+/api/admin/requests/{id}/throne`, `{"item": "...", "goal_cents": 2200}`, or
+`{"item": null}` to unlink. Each link is in the audit log.
+
+Throne's webhooks name an item and carry no id, so the name is the link,
+and an item is one request's. Throne has no way for POP to ask what is on
+the wishlist, so POP cannot see an item renamed there: its payments stop
+matching, and show to admins as matching no request (#84) until the
+request is linked to its new name. A linked request shows on phones as on
+the space's wishlist.
+
+Everyone backing a request is told when it arrives (#85).

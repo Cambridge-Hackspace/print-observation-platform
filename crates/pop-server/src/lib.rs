@@ -975,6 +975,15 @@ pub fn routes() -> Vec<Route> {
             reach: Reach::Anywhere,
             handler: delete(requests::unback),
         },
+        // ---- linking a request to the Throne wishlist (#82): an admin's ----
+        Route {
+            method: Method::PUT,
+            path: "/api/admin/requests/{id}/throne",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: put(requests::link),
+        },
         // ---- weighing a spool back in (#79): printer-class, as a member's
         // hand at the space is ----
         Route {

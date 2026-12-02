@@ -20,4 +20,13 @@ supporters: Array<string>,
 /**
  * Whether the member looking backs it; false for no one signed in.
  */
-mine: boolean, };
+mine: boolean, 
+/**
+ * The item on the space's Throne wishlist it is for, by its exact name
+ * (#82); none until an admin links it.
+ */
+throne_item: string | null, 
+/**
+ * What that item costs, in cents: the funding goal.
+ */
+goal_cents: number | null, };

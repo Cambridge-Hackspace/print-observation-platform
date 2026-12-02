@@ -75,6 +75,8 @@ fn export(dir: &Path) {
     Weighed::export_all_to(dir).unwrap();
     // Requesting a color (#81).
     FilamentRequest::export_all_to(dir).unwrap();
+    // Linking a request to Throne (#82).
+    pop_server::api::ThroneLink::export_all_to(dir).unwrap();
     NewFilamentRequest::export_all_to(dir).unwrap();
     AccessCode::export_all_to(dir).unwrap();
     // Guides (#71).

@@ -381,3 +381,138 @@ async fn an_admin_withdraws_any_request_and_it_is_recorded() {
     assert_eq!(code, StatusCode::NO_CONTENT);
     assert_eq!(pop.audit().await.len(), 1);
 }
+
+// ---- linking a request to the Throne wishlist (#82) ---------------------------
+
+#[tokio::test]
+async fn an_admin_links_a_request_to_its_throne_item_and_it_is_recorded() {
+    let pop = pop().await;
+    let (_, r) = pop
+        .ask(&pop.grace, json!({"material": "PLA", "color": "Coral"}))
+        .await;
+    let coral = r["id"].as_i64().unwrap();
+    let (_, r) = pop
+        .ask(&pop.alan, json!({"material": "PETG", "color": "Mint"}))
+        .await;
+    let mint = r["id"].as_i64().unwrap();
+    let link = |id: i64, who: String, body: Value| {
+        let pop = &pop;
+        async move {
+            pop.send(
+                Method::PUT,
+                &format!("/api/admin/requests/{id}/throne"),
+                ONLINE,
+                Some(&who),
+                Some(body),
+            )
+            .await
+        }
+    };
+    let audit = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT summary FROM audit WHERE kind = 'request_linked' ORDER BY id",
+        )
+        .fetch_all(&pop.db)
+        .await
+        .unwrap()
+    };
+
+    // Not a member's to link.
+    let (code, _) = link(coral, pop.grace.clone(), json!({"item": "Coral"})).await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+
+    let (code, r) = link(
+        coral,
+        pop.ada.clone(),
+        json!({"item": "  Polymaker Coral PLA 1 kg  ", "goal_cents": 2200}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{r}");
+    assert_eq!(r["throne_item"], "Polymaker Coral PLA 1 kg");
+    assert_eq!(r["goal_cents"], 2200);
+    // Everyone sees it linked.
+    let seen = pop.list(None).await;
+    let c = seen.iter().find(|x| x["id"] == coral).unwrap();
+    assert_eq!(c["throne_item"], "Polymaker Coral PLA 1 kg");
+    let m = seen.iter().find(|x| x["id"] == mint).unwrap();
+    assert_eq!(
+        (m["throne_item"].clone(), m["goal_cents"].clone()),
+        (Value::Null, Value::Null)
+    );
+
+    // One request per item: the name is all Throne's webhooks give.
+    let (code, r) = link(
+        mint,
+        pop.ada.clone(),
+        json!({"item": "Polymaker Coral PLA 1 kg"}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CONFLICT, "{r}");
+    assert_eq!(
+        r["error"],
+        "That Throne item is linked to the request for Coral PLA already."
+    );
+    // Its own again is fine, with no goal.
+    let (code, r) = link(
+        coral,
+        pop.ada.clone(),
+        json!({"item": "Polymaker Coral PLA 1 kg"}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{r}");
+    assert_eq!(r["goal_cents"], Value::Null);
+
+    // What isn't a link.
+    for body in [
+        json!({"item": "x".repeat(201)}),
+        json!({"item": "Coral", "goal_cents": 0}),
+        json!({"item": "Coral", "goal_cents": 1_000_001}),
+        json!({"item": 5}),
+    ] {
+        let (code, r) = link(mint, pop.ada.clone(), body.clone()).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}: {r}");
+    }
+    let (code, _) = link(999, pop.ada.clone(), json!({"item": "Coral"})).await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+
+    // Unlinked, its goal goes too.
+    let (code, r) = link(
+        coral,
+        pop.ada.clone(),
+        json!({"item": "  ", "goal_cents": 500}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{r}");
+    assert_eq!(
+        (r["throne_item"].clone(), r["goal_cents"].clone()),
+        (Value::Null, Value::Null)
+    );
+    // And the item is free for another.
+    let (code, _) = link(
+        mint,
+        pop.ada.clone(),
+        json!({"item": "Polymaker Coral PLA 1 kg"}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK);
+
+    assert_eq!(
+        audit().await,
+        [
+            "Ada Lovelace linked Grace Hopper's request for Coral PLA to Throne's \"Polymaker Coral PLA 1 kg\", $22.00",
+            "Ada Lovelace linked Grace Hopper's request for Coral PLA to Throne's \"Polymaker Coral PLA 1 kg\"",
+            "Ada Lovelace unlinked Grace Hopper's request for Coral PLA from Throne",
+            "Ada Lovelace linked Alan Turing's request for Mint PETG to Throne's \"Polymaker Coral PLA 1 kg\"",
+        ]
+    );
+}
+
+#[test]
+fn money_reads_as_dollars_and_cents() {
+    use pop_server::requests::dollars;
+    assert_eq!(dollars(0), "$0.00");
+    assert_eq!(dollars(5), "$0.05");
+    assert_eq!(dollars(2200), "$22.00");
+    assert_eq!(dollars(1099), "$10.99");
+    assert_eq!(dollars(1_000_000), "$10000.00");
+}

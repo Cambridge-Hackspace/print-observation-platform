@@ -81,6 +81,7 @@
             {/if}
           </div>
           {#if r.note}<p class="note">{r.note}</p>{/if}
+          {#if r.throne_item}<p class="small wish" data-testid="on-wishlist">On the space’s wishlist</p>{/if}
           <p class="muted small"><span use:sensitive={'name'}>{backers(r.supporters)}</span> · asked {when(r.asked_at)}</p>
         </li>
       {/each}
@@ -227,5 +228,8 @@
   }
   .problem {
     color: var(--pop-coral);
+  }
+  .wish {
+    color: var(--pop-sage);
   }
 </style>

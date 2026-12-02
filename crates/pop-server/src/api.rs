@@ -634,6 +634,9 @@ pub enum AuditKind {
     SpoolWeighed,
     /// An admin withdrew a member's request for a color (#81).
     RequestWithdrawn,
+    /// An admin linked a request to its Throne wishlist item, or unlinked
+    /// it (#82).
+    RequestLinked,
     /// A kind this build does not know, written by a newer POP. Shown, never
     /// hidden.
     Other,
@@ -917,6 +920,24 @@ pub struct FilamentRequest {
     pub supporters: Vec<String>,
     /// Whether the member looking backs it; false for no one signed in.
     pub mine: bool,
+    /// The item on the space's Throne wishlist it is for, by its exact name
+    /// (#82); none until an admin links it.
+    pub throne_item: Option<String>,
+    /// What that item costs, in cents: the funding goal.
+    #[ts(type = "number | null")]
+    pub goal_cents: Option<i64>,
+}
+
+/// `PUT /api/admin/requests/{id}/throne`: link a request to its Throne
+/// wishlist item, or (`item` none or empty) unlink it (#82).
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct ThroneLink {
+    /// The item's name, exactly as Throne has it.
+    pub item: Option<String>,
+    /// What it costs, in cents.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub goal_cents: Option<i64>,
 }
 
 /// `POST /api/requests`: ask for a color (#81).

@@ -42,9 +42,19 @@ fn unavailable(e: sqlx::Error) -> Response {
 
 /// Every request, newest first, as `me` sees it.
 pub async fn list(db: &SqlitePool, me: Option<i64>) -> Result<Vec<FilamentRequest>, sqlx::Error> {
-    let rows: Vec<(i64, String, String, String, String, i64)> = sqlx::query_as(
-        "SELECT id, material, color, note, asked_by, asked_at FROM filament_requests \
-         ORDER BY asked_at DESC, id DESC",
+    type Row = (
+        i64,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        Option<String>,
+        Option<i64>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, material, color, note, asked_by, asked_at, throne_item, goal_cents \
+         FROM filament_requests ORDER BY asked_at DESC, id DESC",
     )
     .fetch_all(db)
     .await?;
@@ -56,20 +66,24 @@ pub async fn list(db: &SqlitePool, me: Option<i64>) -> Result<Vec<FilamentReques
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, material, color, note, asked_by, asked_at)| {
-            let theirs: Vec<&(i64, i64, String)> =
-                backing.iter().filter(|(r, _, _)| *r == id).collect();
-            FilamentRequest {
-                id,
-                material,
-                color,
-                note,
-                asked_by,
-                asked_at,
-                supporters: theirs.iter().map(|(_, _, n)| n.clone()).collect(),
-                mine: me.is_some_and(|me| theirs.iter().any(|(_, u, _)| *u == me)),
-            }
-        })
+        .map(
+            |(id, material, color, note, asked_by, asked_at, throne_item, goal_cents)| {
+                let theirs: Vec<&(i64, i64, String)> =
+                    backing.iter().filter(|(r, _, _)| *r == id).collect();
+                FilamentRequest {
+                    id,
+                    material,
+                    color,
+                    note,
+                    asked_by,
+                    asked_at,
+                    supporters: theirs.iter().map(|(_, _, n)| n.clone()).collect(),
+                    mine: me.is_some_and(|me| theirs.iter().any(|(_, u, _)| *u == me)),
+                    throne_item,
+                    goal_cents,
+                }
+            },
+        )
         .collect())
 }
 
@@ -250,6 +264,130 @@ async fn answer(db: &SqlitePool, me: &User, id: i64) -> Response {
             Some(r) => Json(r).into_response(),
             None => said(StatusCode::NOT_FOUND, "There's no such request."),
         },
+        Err(e) => unavailable(e),
+    }
+}
+
+/// The longest a Throne item's name may be.
+pub const ITEM_MAX: usize = 200;
+/// The most a goal may be, in cents: $10,000.
+pub const GOAL_MAX: i64 = 1_000_000;
+
+/// Dollars and cents: "$22.00".
+pub fn dollars(cents: i64) -> String {
+    format!("${}.{:02}", cents / 100, cents % 100)
+}
+
+/// `PUT /api/admin/requests/{id}/throne` (#82): link a request to the item
+/// on the space's Throne wishlist it is for, by its exact name (Throne's
+/// webhooks name an item, and carry no id), with what it costs; or unlink
+/// it. An item is one request's. Recorded.
+pub async fn link(
+    State(state): State<AppState>,
+    Extension(me): Extension<User>,
+    Path(id): Path<i64>,
+    body: Result<Json<crate::api::ThroneLink>, JsonRejection>,
+) -> Response {
+    let Json(body) = match body {
+        Ok(b) => b,
+        Err(e) => return said(StatusCode::BAD_REQUEST, e.body_text()),
+    };
+    // Exactly as Throne has it, but for space either side, which no one
+    // means.
+    let item = body
+        .item
+        .as_deref()
+        .map(str::trim)
+        .filter(|i| !i.is_empty())
+        .map(str::to_owned);
+    if item.as_ref().is_some_and(|i| i.chars().count() > ITEM_MAX) {
+        return said(
+            StatusCode::BAD_REQUEST,
+            format!("A Throne item's name is at most {ITEM_MAX} characters."),
+        );
+    }
+    let goal = if item.is_some() {
+        body.goal_cents
+    } else {
+        None
+    };
+    if goal.is_some_and(|g| !(1..=GOAL_MAX).contains(&g)) {
+        return said(
+            StatusCode::BAD_REQUEST,
+            format!("A goal is from $0.01 to {}.", dollars(GOAL_MAX)),
+        );
+    }
+    let row: Option<(String, String, String)> = match sqlx::query_as(
+        "SELECT material, color, asked_by FROM filament_requests WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return unavailable(e),
+    };
+    let Some((material, color, asked_by)) = row else {
+        return said(StatusCode::NOT_FOUND, "There's no such request.");
+    };
+    if let Some(i) = &item {
+        let other: Option<(String, String)> = match sqlx::query_as(
+            "SELECT color, material FROM filament_requests WHERE throne_item = ? AND id != ?",
+        )
+        .bind(i)
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        {
+            Ok(o) => o,
+            Err(e) => return unavailable(e),
+        };
+        if let Some((c, m)) = other {
+            return said(
+                StatusCode::CONFLICT,
+                format!("That Throne item is linked to the request for {c} {m} already."),
+            );
+        }
+    }
+    let done = async {
+        let mut tx = state.db.begin().await?;
+        sqlx::query("UPDATE filament_requests SET throne_item = ?, goal_cents = ? WHERE id = ?")
+            .bind(&item)
+            .bind(goal)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        let summary = match (&item, goal) {
+            (Some(i), Some(g)) => format!(
+                "{} linked {asked_by}'s request for {color} {material} to Throne's {i:?}, {}",
+                me.name,
+                dollars(g)
+            ),
+            (Some(i), None) => format!(
+                "{} linked {asked_by}'s request for {color} {material} to Throne's {i:?}",
+                me.name
+            ),
+            (None, _) => format!(
+                "{} unlinked {asked_by}'s request for {color} {material} from Throne",
+                me.name
+            ),
+        };
+        audit::record(
+            &mut tx,
+            &Actor::user(me.id, &me.name),
+            Event {
+                kind: crate::api::AuditKind::RequestLinked,
+                printer: None,
+                subject: None,
+                summary,
+            },
+        )
+        .await?;
+        tx.commit().await
+    }
+    .await;
+    match done {
+        Ok(()) => answer(&state.db, &me, id).await,
         Err(e) => unavailable(e),
     }
 }
