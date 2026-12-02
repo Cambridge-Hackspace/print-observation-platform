@@ -157,15 +157,28 @@ test('a member sends a print they uploaded to a printer at the kiosk, and sees i
   a11y = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(a11y.violations, JSON.stringify(a11y.violations, null, 1)).toEqual([]);
   const name = (await first.getByRole('heading').textContent())!;
+  // What PLA Black 1 weighs in BAM! before (#78).
+  const grams = async () => ((await (await fakes.get('/filament/black_1')).json()) as { grams: number }).grams;
+  const before = await grams();
   if ((await first.getAttribute('data-kind')) === 'warn') {
     await first.getByRole('button', { name: 'Print here?' }).click();
     await first.getByRole('button', { name: 'Print here anyway' }).click();
   } else {
     await first.getByRole('button', { name: 'Print here' }).click();
   }
+  // Which spool is on it: the print is PLA, so PLA spools are offered.
+  const picker = page.getByTestId('spool-picker');
+  await expect(picker.getByRole('heading')).toHaveText(`Which spool is on the ${name}?`);
+  await expect(picker.getByTestId('spool').filter({ hasText: 'PETG' })).toHaveCount(0);
+  a11y = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
+  expect(a11y.violations, JSON.stringify(a11y.violations, null, 1)).toEqual([]);
+  await picker.getByTestId('spool').filter({ hasText: 'PLA Black 1' }).click();
+  await picker.getByRole('button', { name: 'Print from this spool' }).click();
   const mine = page.getByTestId('your-print');
   await expect(mine).toContainText(`Your print on ${name}`);
   await expect(mine).toContainText('kiosk_test');
+  // Its 0.96 g, rounded up, was taken from the spool in BAM!.
+  expect(await grams()).toBe(before - 1);
   // Drawn as it builds (#95), from where the printer is in its file: the
   // file's own layer marks, found here.
   const gcode = readFileSync('../crates/pop-gcode/tests/fixtures/prusaslicer-mk4s.gcode', 'latin1');

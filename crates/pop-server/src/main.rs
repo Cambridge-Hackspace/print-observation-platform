@@ -368,7 +368,15 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             let source = pop_server::filament::FilamentSource {
                 view,
                 fields: config.filament.fields.clone(),
+                client: Some(client.clone()),
             };
+            // What a print took while BAM! couldn't be asked, taken once it
+            // can (#78).
+            let _owed = pop_server::filament::spawn_owed(
+                source.clone(),
+                state.db.clone(),
+                std::time::Duration::from_secs(60),
+            );
             // Every screen is told when the shelf changes (#77).
             let _publisher =
                 pop_server::filament::spawn_publisher(source.clone(), state.events.clone());

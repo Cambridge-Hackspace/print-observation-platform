@@ -17,6 +17,7 @@
 //! - `POST /printers/{name}`  Moonraker objects to merge in, as Klipper would
 //!   report them, for example
 //!   `{"print_stats": {"state": "printing", "filename": "a.gcode"}}`.
+//! - `GET  /filament/{name}`  `{"grams": n}`: a spool's weight in BAM! (#78).
 //! - `POST /filament/{name}`  `{"grams": n}`: set a spool's weight in BAM!,
 //!   as a use or a restock does, by the filament recording's name for it
 //!   (`coral`, `black_1`) (#77).
@@ -110,7 +111,7 @@ async fn main() {
         .route("/bam", get(bam_info))
         .route("/printers", get(list))
         .route("/printers/{name}", axum::routing::post(set))
-        .route("/filament/{name}", axum::routing::post(weigh))
+        .route("/filament/{name}", axum::routing::post(weigh).get(weighs))
         .route("/github/issues", get(issues))
         .route("/github/files", get(files))
         .with_state(fakes);
@@ -168,6 +169,19 @@ async fn weigh(
         }
         _ => StatusCode::BAD_REQUEST,
     }
+}
+
+async fn weighs(
+    State(f): State<Arc<Fakes>>,
+    Path(name): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    let id = f
+        .bam
+        .ids
+        .get(&format!("filament.{name}"))
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let grams = f.bam.stock(id).ok_or(StatusCode::NOT_FOUND)?;
+    Ok(Json(json!({ "grams": grams })))
 }
 
 async fn issues(State(f): State<Arc<Fakes>>) -> Json<Value> {

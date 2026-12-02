@@ -61,7 +61,29 @@ const verdict = (results: CheckVerdict['results']): CheckVerdict => ({
   warned: results.some((r) => !r.passed && r.mode === 'warn'),
 });
 
-function pop(verdicts: Record<string, CheckVerdict>, sendAnswer: Response = new Response(JSON.stringify({ sent_as: 'x' }), { status: 200 })) {
+const spool = (id: string, material: string | null, color: string, grams: number) => ({
+  id,
+  name: `${material ?? ''} ${color}`.trim(),
+  material,
+  color,
+  brand: null,
+  bought: null,
+  swatch: null,
+  grams,
+  running_low: false,
+});
+const SHELF = {
+  spools: [spool('s-black', 'PLA', 'Black', 950), spool('s-coral', 'PLA', 'Coral', 680), spool('s-blue', 'PETG', 'Blue', 1000), spool('s-what', null, 'Gray', 300)],
+  unweighed: [],
+  live: true,
+  error: null,
+};
+
+function pop(
+  verdicts: Record<string, CheckVerdict>,
+  sendAnswer: Response = new Response(JSON.stringify({ sent_as: 'x' }), { status: 200 }),
+  shelf: { spools: unknown[]; last: string | null } = { spools: SHELF.spools, last: null },
+) {
   const asked: { method: string; url: string; body: unknown }[] = [];
   vi.stubGlobal(
     'fetch',
@@ -71,6 +93,8 @@ function pop(verdicts: Record<string, CheckVerdict>, sendAnswer: Response = new 
       const c = /^\/api\/prints\/p1\/printers\/([^/]+)\/checks$/.exec(url);
       if (c) return new Response(JSON.stringify(verdicts[decodeURIComponent(c[1]!)]), { status: 200 });
       if (url === '/api/prints/p1/send') return sendAnswer.clone();
+      if (url === '/api/filament') return new Response(JSON.stringify({ ...SHELF, spools: shelf.spools }), { status: 200 });
+      if (/^\/api\/printers\/[^/]+\/spool$/.test(url)) return new Response(JSON.stringify({ spool: shelf.last }), { status: 200 });
       if (url.endsWith('/line')) return new Response(JSON.stringify({ place: 1 }), { status: 200 });
       if (url === '/api/prints') return new Response(JSON.stringify([PRINT]), { status: 200 });
       if (url === '/api/prints/p1/printers') return new Response(JSON.stringify([{ id: 'right', name: 'Mk4 Right', model: 'MK4S', plates: [], fits: true }]), { status: 200 });
@@ -194,5 +218,106 @@ describe('your prints waiting, of which some fit no printer', () => {
     await waitFor(() => expect(two!.textContent).toContain('Sliced for a printer that isn’t here: you can still choose one'));
     expect(one!.textContent).toContain('Sliced for Mk4 Right');
     expect(r.queryByText('old')).toBeNull();
+  });
+});
+
+describe('which spool is on the printer (#78)', () => {
+  const base = { print: PRINT, now: NOW, onback: vi.fn(), onbed: vi.fn(), onhand: vi.fn(), filament: true };
+
+  it('asks before sending, offers the print’s material, chooses last time’s spool, and sends from it', async () => {
+    const asked = pop({ right: ALL_PASS }, undefined, { spools: SHELF.spools, last: 's-coral' });
+    const onsent = vi.fn();
+    const r = render(ChooseView, { ...base, printers: [printer('right', {})], onsent });
+    await waitFor(() => expect(r.getByRole('button', { name: 'Print here' })).toBeTruthy());
+    await fireEvent.click(r.getByRole('button', { name: 'Print here' }));
+    const picker = await waitFor(() => r.getByTestId('spool-picker'));
+    expect(within(picker).getByRole('heading').textContent).toBe('Which spool is on the right?');
+    const offered = await waitFor(() => {
+      const s = within(picker).getAllByTestId('spool');
+      expect(s.length).toBeGreaterThan(0);
+      return s;
+    });
+    // PLA, and the one that doesn't say; never the PETG.
+    expect(offered.map((b) => b.querySelector('.name')!.textContent)).toEqual(['PLA Black', 'PLA Coral', 'Gray']);
+    expect(offered.map((b) => b.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
+    expect(offered[1]!.textContent).toContain('on it last time');
+    expect(asked.some((a) => a.method === 'POST')).toBe(false);
+    await fireEvent.click(offered[0]!);
+    await fireEvent.click(within(picker).getByRole('button', { name: 'Print from this spool' }));
+    await waitFor(() => expect(onsent).toHaveBeenCalledTimes(1));
+    expect(asked.filter((a) => a.method === 'POST')).toEqual([
+      { method: 'POST', url: '/api/prints/p1/send', body: { printer: 'right', carry_on: false, spool: 's-black' } },
+    ]);
+    expect(r.queryByTestId('spool-picker')).toBeNull();
+  });
+
+  it('lets the member go back without sending, and chooses nothing for them when it can’t tell', async () => {
+    const asked = pop({ right: ALL_PASS });
+    const r = render(ChooseView, { ...base, printers: [printer('right', {})], onsent: vi.fn() });
+    await waitFor(() => expect(r.getByRole('button', { name: 'Print here' })).toBeTruthy());
+    await fireEvent.click(r.getByRole('button', { name: 'Print here' }));
+    const picker = await waitFor(() => r.getByTestId('spool-picker'));
+    await waitFor(() => expect(within(picker).getAllByTestId('spool')).toHaveLength(3));
+    expect(within(picker).getByRole('button', { name: 'Print from this spool' }).hasAttribute('disabled')).toBe(true);
+    await fireEvent.click(within(picker).getByRole('button', { name: 'Cancel' }));
+    expect(r.queryByTestId('spool-picker')).toBeNull();
+    expect(asked.some((a) => a.method === 'POST')).toBe(false);
+  });
+
+  it('says when the shelf has none of the print’s material', async () => {
+    pop({ right: ALL_PASS }, undefined, { spools: [spool('s-blue', 'PETG', 'Blue', 1000)], last: null });
+    const r = render(ChooseView, { ...base, printers: [printer('right', {})], onsent: vi.fn() });
+    await waitFor(() => expect(r.getByRole('button', { name: 'Print here' })).toBeTruthy());
+    await fireEvent.click(r.getByRole('button', { name: 'Print here' }));
+    const none = await waitFor(() => r.getByTestId('no-spools'));
+    expect(none.textContent).toBe('There’s no PLA on the shelf.');
+    expect(r.getByRole('button', { name: 'Print from this spool' }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('shows why a spool couldn’t be used, on its printer', async () => {
+    const short = new Response(
+      JSON.stringify({
+        error: 'The print needs about 18 g, and the spool has 5 g left.',
+        checks: null,
+        short: { spool: 's-coral', material: 'PLA', color: 'Coral', needed: 18, left: 5 },
+      }),
+      { status: 409 },
+    );
+    pop({ right: ALL_PASS }, short, { spools: SHELF.spools, last: 's-coral' });
+    const onsent = vi.fn();
+    const r = render(ChooseView, { ...base, printers: [printer('right', {})], onsent });
+    await waitFor(() => expect(r.getByRole('button', { name: 'Print here' })).toBeTruthy());
+    await fireEvent.click(r.getByRole('button', { name: 'Print here' }));
+    const picker = await waitFor(() => r.getByTestId('spool-picker'));
+    await waitFor(() => expect(within(picker).getByRole('button', { name: 'Print from this spool' }).hasAttribute('disabled')).toBe(false));
+    await fireEvent.click(within(picker).getByRole('button', { name: 'Print from this spool' }));
+    await waitFor(() => expect(r.getByRole('status').textContent).toContain('the spool has 5 g left'));
+    expect(onsent).not.toHaveBeenCalled();
+  });
+
+  it('carries on past a warning through the spool asked for', async () => {
+    const warned = verdict([{ check: 'model', mode: 'warn', passed: false, reason: 'Printer model: sliced for another.' }]);
+    const asked = pop({ x1: warned }, undefined, { spools: SHELF.spools, last: 's-black' });
+    const onsent = vi.fn();
+    const r = render(ChooseView, { ...base, printers: [printer('x1', {})], onsent });
+    await waitFor(() => expect(r.getByRole('button', { name: 'Print here?' })).toBeTruthy());
+    await fireEvent.click(r.getByRole('button', { name: 'Print here?' }));
+    await fireEvent.click(r.getByRole('button', { name: 'Print here anyway' }));
+    const picker = await waitFor(() => r.getByTestId('spool-picker'));
+    await waitFor(() => expect(within(picker).getByRole('button', { name: 'Print from this spool' }).hasAttribute('disabled')).toBe(false));
+    await fireEvent.click(within(picker).getByRole('button', { name: 'Print from this spool' }));
+    await waitFor(() => expect(onsent).toHaveBeenCalledTimes(1));
+    expect(asked.filter((a) => a.method === 'POST')[0]?.body).toEqual({ printer: 'x1', carry_on: true, spool: 's-black' });
+  });
+
+  it('asks nothing where POP reads no filament', async () => {
+    const asked = pop({ right: ALL_PASS });
+    const onsent = vi.fn();
+    const r = render(ChooseView, { ...base, filament: false, printers: [printer('right', {})], onsent });
+    await waitFor(() => expect(r.getByRole('button', { name: 'Print here' })).toBeTruthy());
+    await fireEvent.click(r.getByRole('button', { name: 'Print here' }));
+    await waitFor(() => expect(onsent).toHaveBeenCalledTimes(1));
+    expect(r.queryByTestId('spool-picker')).toBeNull();
+    expect(asked.filter((a) => a.method === 'POST')[0]?.body).toEqual({ printer: 'right', carry_on: false });
   });
 });

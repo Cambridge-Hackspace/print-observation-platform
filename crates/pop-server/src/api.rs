@@ -228,6 +228,8 @@ pub enum CheckKind {
     Model,
     /// Is the last print off the bed (#36)?
     BedCleared,
+    /// Does the shelf have enough of the print's filament (#78)?
+    Filament,
 }
 
 /// What a check does when it fails (#43).
@@ -860,6 +862,30 @@ pub struct Spool {
     pub grams: i64,
     /// Whether BAM! says it is running low.
     pub running_low: bool,
+}
+
+/// A spool too light for a print (#78): what the print needs and what the
+/// spool has, for the "not enough filament" screen (#54).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilamentShort {
+    /// Its BAM! id.
+    pub spool: String,
+    pub material: Option<String>,
+    pub color: Option<String>,
+    /// What the print needs, rounded up.
+    #[ts(type = "number")]
+    pub needed: i64,
+    /// What BAM! says is left on it.
+    #[ts(type = "number")]
+    pub left: i64,
+}
+
+/// `GET /api/printers/{bam_id}/spool`: the spool on a printer (#78), as
+/// the last print sent there said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PrinterSpool {
+    /// Its BAM! id; none when no print has said.
+    pub spool: Option<String>,
 }
 
 /// The filament on the shelf (#77), as every screen is sent it: by material

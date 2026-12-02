@@ -116,6 +116,7 @@ async fn an_admin_sets_each_check_tower_wide_and_for_a_printer() {
                 {"check": "bed_cleared", "mode": "block"},
                 {"check": "model", "mode": "warn"},
                 {"check": "material", "mode": "warn"},
+                {"check": "filament", "mode": "warn"},
             ],
             "overrides": [],
         })
@@ -168,11 +169,11 @@ async fn an_admin_sets_each_check_tower_wide_and_for_a_printer() {
             Some("mode: off, warn or block. A check is always set tower-wide"),
         ),
         (
-            "/api/admin/checks/filament",
+            "/api/admin/checks/nozzle",
             json!({"mode": "warn"}),
             StatusCode::NOT_FOUND,
             Some(
-                "there is no check \"filament\": the checks are training, bed_cleared, model, material",
+                "there is no check \"nozzle\": the checks are training, bed_cleared, model, material, filament",
             ),
         ),
         (

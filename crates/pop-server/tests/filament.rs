@@ -82,6 +82,7 @@ async fn pop() -> Pop {
     let source = FilamentSource {
         view: view.clone(),
         fields: FilamentFields::default(),
+        client: None,
     };
     let state = AppState::new(db, Arc::new(Embedded))
         .with_access(config::Access {
@@ -591,4 +592,181 @@ async fn without_filament_the_snapshot_has_none() {
     let snap = next().await;
     assert_eq!(snap["type"], "snapshot");
     assert_eq!(snap["data"]["filament"], Value::Null, "{snap}");
+}
+
+// ---- the "enough filament" check (#78) ----------------------------------------
+
+fn plate(
+    filaments: &[(Option<&str>, Option<f64>)],
+    total: Option<f64>,
+) -> pop_server::api::PrintPlate {
+    pop_server::api::PrintPlate {
+        index: 0,
+        slicer: None,
+        printer_model: None,
+        nozzles_mm: vec![],
+        estimated_seconds: None,
+        filaments: filaments
+            .iter()
+            .enumerate()
+            .map(|(i, (m, g))| pop_server::api::PrintFilament {
+                slot: i as u32,
+                material: m.map(str::to_owned),
+                color: None,
+                grams: *g,
+            })
+            .collect(),
+        total_grams: total,
+        has_thumbnail: false,
+    }
+}
+
+#[test]
+fn what_a_plate_needs_is_each_materials_grams_rounded_up() {
+    use pop_server::checks::needs;
+    let pla = Some("PLA".to_owned());
+    // Each slot's grams by material, however it is spelled; rounded up.
+    assert_eq!(
+        needs(&plate(
+            &[
+                (Some("PLA"), Some(10.2)),
+                (Some("PETG"), Some(3.0)),
+                (Some(" pla "), Some(0.5))
+            ],
+            Some(13.7)
+        )),
+        [(pla.clone(), 11), (Some("PETG".into()), 3)]
+    );
+    // No slot says its grams: the plate's total, under its one material.
+    assert_eq!(
+        needs(&plate(&[(Some("PLA"), None)], Some(0.96))),
+        [(pla.clone(), 1)]
+    );
+    assert_eq!(
+        needs(&plate(
+            &[(Some("PLA"), None), (Some("pla"), None)],
+            Some(5.0)
+        )),
+        [(pla, 5)]
+    );
+    // Two materials and only a total: which isn't said.
+    assert_eq!(
+        needs(&plate(
+            &[(Some("PLA"), None), (Some("PETG"), None)],
+            Some(5.0)
+        )),
+        [(None, 5)]
+    );
+    assert_eq!(needs(&plate(&[(None, Some(2.0))], None)), [(None, 2)]);
+    // Up, never to the nearest: 4.1 g needs 5.
+    assert_eq!(
+        needs(&plate(&[(Some("PETG"), Some(4.1))], None)),
+        [(Some("PETG".into()), 5)]
+    );
+    // Nothing said, or nothing used.
+    assert!(needs(&plate(&[(Some("PLA"), None)], None)).is_empty());
+    assert!(needs(&plate(&[(Some("PLA"), Some(0.0))], Some(0.0))).is_empty());
+}
+
+#[test]
+fn the_check_compares_each_material_with_the_shelf() {
+    use pop_server::checks::{Outcome, filament};
+    let stock = |colors: &[(&str, i64)]| pop_server::api::FilamentStock {
+        live: true,
+        colors: colors
+            .iter()
+            .map(|(m, g)| pop_server::api::StockColor {
+                material: Some((*m).into()),
+                color: Some("Any".into()),
+                swatch: None,
+                grams: *g,
+                spools: 1,
+                running_low: false,
+                bought: None,
+            })
+            .collect(),
+    };
+    let shelf = stock(&[("PLA", 1500), ("pla", 640), ("PETG", 90)]);
+    let words = |o: Outcome| match o {
+        Outcome::Pass(w) => (true, w),
+        Outcome::Fail(w) => (false, w),
+    };
+    assert_eq!(
+        words(filament(
+            Some(&shelf),
+            &plate(&[(Some("PLA"), Some(212.0))], None)
+        )),
+        (true, "the shelf has 2.1 kg of PLA.".into())
+    );
+    assert_eq!(
+        words(filament(
+            Some(&shelf),
+            &plate(
+                &[(Some("PLA"), Some(12.0)), (Some("PETG"), Some(140.0))],
+                None
+            )
+        )),
+        (
+            false,
+            "the print needs about 140 g of PETG, and the shelf has 90 g.".into()
+        )
+    );
+    // A material the shelf has none of.
+    assert_eq!(
+        words(filament(
+            Some(&shelf),
+            &plate(&[(Some("ASA"), Some(5.0))], None)
+        )),
+        (
+            false,
+            "the print needs about 5 g of ASA, and the shelf has 0 g.".into()
+        )
+    );
+    // A file that doesn't say which material: everything on the shelf.
+    assert!(
+        words(filament(
+            Some(&shelf),
+            &plate(&[(None, Some(2200.0))], None)
+        ))
+        .0
+    );
+    // Exactly what the shelf has is enough.
+    assert!(
+        words(filament(
+            Some(&shelf),
+            &plate(&[(None, Some(2230.0))], None)
+        ))
+        .0
+    );
+    assert!(
+        !words(filament(
+            Some(&shelf),
+            &plate(&[(None, Some(2231.0))], None)
+        ))
+        .0
+    );
+    // Nothing to compare: passes, saying why.
+    assert_eq!(
+        words(filament(Some(&shelf), &plate(&[(Some("PLA"), None)], None))),
+        (
+            true,
+            "the file doesn't say how much filament it uses.".into()
+        )
+    );
+    assert_eq!(
+        words(filament(None, &plate(&[(Some("PLA"), Some(5.0))], None))),
+        (true, "POP doesn't read the filament from BAM!.".into())
+    );
+}
+
+#[test]
+fn weights_read_as_the_shelf_shows_them() {
+    use pop_server::checks::weight;
+    assert_eq!(weight(0), "0 g");
+    assert_eq!(weight(999), "999 g");
+    assert_eq!(weight(1000), "1 kg");
+    assert_eq!(weight(1949), "1.9 kg");
+    assert_eq!(weight(1950), "2 kg");
+    assert_eq!(weight(2149), "2.1 kg");
+    assert_eq!(weight(12_000), "12 kg");
 }

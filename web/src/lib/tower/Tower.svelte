@@ -100,6 +100,7 @@
     }}
     onbed={(id) => (bed = id)}
     onhand={(id) => (open = id)}
+    filament={screen.filament !== null}
   />
 {:else if session !== null && home && bed === null && open === null && waiting}
   <WaitingView onback={() => (waiting = false)} onchoose={(p) => (choosing = p)} />

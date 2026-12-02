@@ -12,7 +12,9 @@ POP needs an API token that can read the printer category's assets and
 events, and nothing more. In BAM!, a token holds roles, so:
 
 1. **Make a role** that holds `assets.read` and `events.read` (Settings →
-   Roles), named for POP.
+   Roles), named for POP. Where POP reads the filament, it holds
+   `stock.record` too: POP takes what a print uses from its spool
+   ([below](#using-filament-when-a-print-is-sent)).
 2. **Narrow it to the printers and filament** (recommended). BAM! limits
    what a role reaches with *scopes*, which are labels on categories: put a
    scope (say `pop`) on the printer category and the filament category,
@@ -137,6 +139,30 @@ running-low flag and who paid. Every screen is sent it on the live stream,
 and told when it changes. That stock names no spool, so it goes out on the
 public stream as the printers do; the spools themselves stay with
 `GET /api/filament`.
+
+## Using filament when a print is sent
+
+Where POP reads the filament, sending a print at the kiosk asks which spool
+is on the printer (#78), offering the spools of the print's material, with
+the one the last print there used chosen already. POP takes what the
+slicer says the print uses, rounded up to the gram, from that spool in BAM!
+(`POST /api/v1/assets/{id}/quantity` with a negative `adjust`) **before** it
+starts the printer:
+
+- BAM! takes it under its inventory lock, so two prints sent at once can't
+  both take a spool's last.
+- A spool without that much is refused by BAM!, and so is the print, saying
+  how much is left. Nothing is sent.
+- A printer that refuses the print gets it given back.
+- A BAM! that can't be asked (down, or a token without `stock.record`)
+  doesn't stop the print: the use is owed, and POP takes it once BAM! will,
+  checking every minute. If the spool has less than is owed by then, the
+  print used what was left, and the spool is set to 0.
+
+The **Filament** check (#78) compares what the print needs of each material
+with what the shelf has of it, as it is shown. It warns by default, since
+the shelf is as last weighed. Weighing a spool back in corrects the
+difference between what slicers estimate and what prints use (#79).
 
 ## What POP was tested against
 
