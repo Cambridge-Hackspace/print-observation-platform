@@ -22,7 +22,7 @@ use pop_server::api::{
     NewCheckMode, NewKiosk, NewModelAlias, Print, PrintPrinter, PrinterModels, PrinterTraining,
     SessionInfo,
 };
-use pop_server::api::{Bought, Filament, Spool};
+use pop_server::api::{Bought, Filament, FilamentStock, Spool, StockColor};
 use pop_server::card_sign_in::{KioskTap, TapView};
 use ts_rs::TS;
 
@@ -62,6 +62,9 @@ fn export(dir: &Path) {
     Filament::export_all_to(dir).unwrap();
     Spool::export_all_to(dir).unwrap();
     Bought::export_all_to(dir).unwrap();
+    // The stock every screen is sent (#77).
+    FilamentStock::export_all_to(dir).unwrap();
+    StockColor::export_all_to(dir).unwrap();
     AccessCode::export_all_to(dir).unwrap();
     // Guides (#71).
     Guide::export_all_to(dir).unwrap();

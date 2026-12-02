@@ -18,12 +18,17 @@ const printer = (name: string, s: Partial<TowerPrinter['state']>): TowerPrinter 
   training: null, camera: false, on_bed: null, line: null, drawing: null,
 });
 
-function pop(start: { me: User | null; printers?: TowerPrinter[] }) {
+function pop(start: { me: User | null; printers?: TowerPrinter[]; filament?: unknown }) {
   let me = start.me;
   const calls: { method: string; url: string }[] = [];
   const snapshot = JSON.stringify({
     type: 'snapshot',
-    data: { status: { version: '0.1.0', schema_version: 10, public_url: null }, printers: start.printers ?? [], told: [] },
+    data: {
+      status: { version: '0.1.0', schema_version: 10, public_url: null },
+      printers: start.printers ?? [],
+      told: [],
+      ...(start.filament === undefined ? {} : { filament: start.filament }),
+    },
   });
   vi.stubGlobal(
     'EventSource',
@@ -90,6 +95,29 @@ describe('the phone app', () => {
     expect(items[1]!.textContent).toContain('Dev’s gear');
     expect(within(items[1]!).getByRole('progressbar')).toBeTruthy();
     expect(r.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+  });
+
+  it('shows the filament on the shelf under the printers, where POP reads it (#77)', async () => {
+    pop({
+      me: null,
+      printers: [printer('Voron 2.4', { status: 'idle' })],
+      filament: {
+        live: true,
+        colors: [{ material: 'PLA', color: 'Coral', swatch: '#ff7f50', grams: 680, spools: 1, running_low: true, bought: null }],
+      },
+    });
+    const r = render(Phone);
+    const shelf = await waitFor(() => r.getByTestId('phone-filament'));
+    expect(within(shelf).getByRole('heading', { name: 'Filament on the shelf' })).toBeTruthy();
+    expect(within(shelf).getByTestId('shelf-color').textContent).toContain('Coral');
+    expect(within(shelf).getByTestId('shelf-color').textContent).toContain('Running low');
+  });
+
+  it('shows no filament where POP reads none', async () => {
+    pop({ me: null, printers: [printer('Voron 2.4', { status: 'idle' })], filament: null });
+    const r = render(Phone);
+    await waitFor(() => expect(within(r.getByTestId('phone-printers')).getAllByRole('listitem')).toHaveLength(1));
+    expect(r.queryByTestId('phone-filament')).toBeNull();
   });
 
   it('opens a printer to watch it, live, and goes back to the list', async () => {

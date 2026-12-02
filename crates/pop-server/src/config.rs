@@ -421,6 +421,9 @@ pub struct FilamentFields {
     /// "space" for bought by the space, "communal" for bought together
     /// (#80).
     pub bought: String,
+    /// Its color as `#RRGGBB`, for drawing it (#77). Optional: a spool
+    /// without one is drawn plain.
+    pub swatch: String,
 }
 
 impl Default for FilamentFields {
@@ -430,6 +433,7 @@ impl Default for FilamentFields {
             color: "color".into(),
             brand: "brand".into(),
             bought: "bought".into(),
+            swatch: "swatch".into(),
         }
     }
 }
@@ -862,6 +866,7 @@ impl Config {
         set("POP_FILAMENT_FIELDS_COLOR", &mut f.color);
         set("POP_FILAMENT_FIELDS_BRAND", &mut f.brand);
         set("POP_FILAMENT_FIELDS_BOUGHT", &mut f.bought);
+        set("POP_FILAMENT_FIELDS_SWATCH", &mut f.swatch);
         if let Some(v) = env("POP_TRAINING_SOURCE") {
             self.training.source = enum_value("POP_TRAINING_SOURCE", &v)?;
         }
@@ -1062,6 +1067,7 @@ impl Config {
             ("filament.fields.color", &f.color),
             ("filament.fields.brand", &f.brand),
             ("filament.fields.bought", &f.bought),
+            ("filament.fields.swatch", &f.swatch),
         ] {
             if v.is_empty() {
                 return Err(err(
@@ -1722,6 +1728,7 @@ mod tests {
                 ("POP_FILAMENT_FIELDS_COLOR", "col"),
                 ("POP_FILAMENT_FIELDS_BRAND", "make"),
                 ("POP_FILAMENT_FIELDS_BOUGHT", "paid"),
+                ("POP_FILAMENT_FIELDS_SWATCH", "hex"),
             ]),
         )
         .unwrap();
@@ -1733,9 +1740,10 @@ mod tests {
                 color: "col".into(),
                 brand: "make".into(),
                 bought: "paid".into(),
+                swatch: "hex".into(),
             }
         );
-        for field in ["material", "color", "brand", "bought"] {
+        for field in ["material", "color", "brand", "bought", "swatch"] {
             let e = Config::parse(&format!("[filament.fields]\n{field} = \"\"\n"))
                 .and_then(|c| c.validate_whole().map(|()| c))
                 .unwrap_err();

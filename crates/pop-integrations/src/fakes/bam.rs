@@ -114,90 +114,121 @@ fn now() -> String {
 impl FakeBam {
     /// Serve a recording: the JSON tools/bam/record.py wrote.
     pub async fn start(recording: &str) -> Self {
-        let rec: Value = serde_json::from_str(recording).expect("a recording");
-        let ids: BTreeMap<String, String> = rec["ids"]
-            .as_object()
-            .expect("ids")
-            .iter()
-            .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
-            .collect();
-        let recorded = rec["recorded"].as_object().expect("recorded answers");
-        let mut answers = BTreeMap::new();
-        for (name, r) in recorded {
-            // Not answers by request: the WebSocket's frames are templates
-            // (the plain request is BAM!'s 426, recorded on its own), and the
-            // two refusals are served by the token check, whatever is asked.
-            // Nor is an answer to another token's request: the fake has one.
-            if ["live", "bad_token", "no_token", "use_without_permission"].contains(&name.as_str())
-            {
-                continue;
-            }
-            let k = key(r["method"].as_str().unwrap(), r["path"].as_str().unwrap());
-            // A request with a body is told apart by it: a use and a weigh
-            // go to the same path.
-            let k = match r.get("request") {
-                Some(body) => with_body(&k, body),
-                None => k,
-            };
-            let a = Answer {
-                status: r["status"].as_u64().expect("a status") as u16,
-                body: r["body"].clone(),
-            };
-            assert!(
-                answers.insert(k.clone(), a).is_none(),
-                "the recording answers {k} twice"
-            );
-        }
-        let named = |n: &str| {
-            let r = &recorded[n];
-            Answer {
-                status: r["status"].as_u64().unwrap() as u16,
-                body: r["body"].clone(),
-            }
-        };
-        // Every category the recording lists, its assets in use and
-        // archived as state. (The two refusals ask for a list too, but are
-        // not answers by request.)
+        Self::start_all(&[("", recording)]).await
+    }
+
+    /// Serve several recordings as one BAM!, as a space's BAM! holds both
+    /// its printers and its filament: each `(prefix, recording)`'s ids are
+    /// named with its prefix (`"filament."` makes `filament.coral`), and the
+    /// category lists are joined. The first gives the refusals and hello.
+    /// Any other request two recordings both answer is refused, as it would
+    /// be ambiguous.
+    pub async fn start_all(recordings: &[(&str, &str)]) -> Self {
+        let mut ids = BTreeMap::new();
+        let mut answers: BTreeMap<String, Answer> = BTreeMap::new();
+        let mut refusals = None;
+        let mut hello = None;
         let mut assets = BTreeMap::new();
         let mut listed = BTreeSet::new();
-        for (name, r) in recorded {
-            if ["bad_token", "no_token"].contains(&name.as_str()) || r["method"] != "GET" {
-                continue;
-            }
-            let k = key("GET", r["path"].as_str().unwrap());
-            let Some(category) = listing_of(&k) else {
-                continue;
-            };
-            listed.insert(category.1);
-            // `null` for none, as BAM! sends it.
-            for a in r["body"]["assets"].as_array().into_iter().flatten() {
-                assets.insert(a["asset"]["id"].as_str().unwrap().to_owned(), a.clone());
-            }
-        }
-        // Frames to make new ones from: the live ones recorded, and the event
-        // history's, wrapped as BAM! wraps them (internal/api/live.go).
-        let frames = recorded["live"]["body"]["frames"]
-            .as_array()
-            .expect("live frames")
-            .clone();
-        let hello = frames[0].clone();
         let mut templates = BTreeMap::new();
-        for e in recorded["events"]["body"]["events"]
-            .as_array()
-            .expect("events")
-        {
-            templates.insert(
-                e["kind"].as_str().unwrap().to_owned(),
-                json!({"type": "event", "event": e}),
-            );
+        for (prefix, recording) in recordings {
+            let rec: Value = serde_json::from_str(recording).expect("a recording");
+            for (k, v) in rec["ids"].as_object().expect("ids") {
+                let name = format!("{prefix}{k}");
+                let id = v.as_str().unwrap().to_owned();
+                assert!(
+                    ids.insert(name.clone(), id).is_none(),
+                    "two recordings name {name}"
+                );
+            }
+            let recorded = rec["recorded"].as_object().expect("recorded answers");
+            for (name, r) in recorded {
+                // Not answers by request: the WebSocket's frames are templates
+                // (the plain request is BAM!'s 426, recorded on its own), and the
+                // two refusals are served by the token check, whatever is asked.
+                // Nor is an answer to another token's request: the fake has one.
+                if ["live", "bad_token", "no_token", "use_without_permission"]
+                    .contains(&name.as_str())
+                {
+                    continue;
+                }
+                let k = key(r["method"].as_str().unwrap(), r["path"].as_str().unwrap());
+                // A request with a body is told apart by it: a use and a weigh
+                // go to the same path.
+                let k = match r.get("request") {
+                    Some(body) => with_body(&k, body),
+                    None => k,
+                };
+                let a = Answer {
+                    status: r["status"].as_u64().expect("a status") as u16,
+                    body: r["body"].clone(),
+                };
+                match answers.get_mut(&k) {
+                    None => {
+                        answers.insert(k, a);
+                    }
+                    // One BAM! has one list of categories: both recordings'.
+                    Some(was) if k == "GET /api/v1/categories" => {
+                        let more = a.body["categories"].as_array().cloned().unwrap_or_default();
+                        was.body["categories"]
+                            .as_array_mut()
+                            .expect("a list of categories")
+                            .extend(more);
+                    }
+                    Some(_) => panic!("the recordings answer {k} twice"),
+                }
+            }
+            let named = |n: &str| {
+                let r = &recorded[n];
+                Answer {
+                    status: r["status"].as_u64().unwrap() as u16,
+                    body: r["body"].clone(),
+                }
+            };
+            refusals.get_or_insert_with(|| (named("bad_token"), named("no_token")));
+            // Every category the recording lists, its assets in use and
+            // archived as state. (The two refusals ask for a list too, but are
+            // not answers by request.)
+            for (name, r) in recorded {
+                if ["bad_token", "no_token"].contains(&name.as_str()) || r["method"] != "GET" {
+                    continue;
+                }
+                let k = key("GET", r["path"].as_str().unwrap());
+                let Some(category) = listing_of(&k) else {
+                    continue;
+                };
+                listed.insert(category.1);
+                // `null` for none, as BAM! sends it.
+                for a in r["body"]["assets"].as_array().into_iter().flatten() {
+                    assets.insert(a["asset"]["id"].as_str().unwrap().to_owned(), a.clone());
+                }
+            }
+            // Frames to make new ones from: the live ones recorded, and the event
+            // history's, wrapped as BAM! wraps them (internal/api/live.go).
+            let frames = recorded["live"]["body"]["frames"]
+                .as_array()
+                .expect("live frames")
+                .clone();
+            hello.get_or_insert_with(|| frames[0].clone());
+            for e in recorded["events"]["body"]["events"]
+                .as_array()
+                .expect("events")
+            {
+                templates.insert(
+                    e["kind"].as_str().unwrap().to_owned(),
+                    json!({"type": "event", "event": e}),
+                );
+            }
+            for f in &frames[1..] {
+                templates.insert(f["event"]["kind"].as_str().unwrap().to_owned(), f.clone());
+            }
         }
-        for f in &frames[1..] {
-            templates.insert(f["event"]["kind"].as_str().unwrap().to_owned(), f.clone());
-        }
+        let (unauthorized, anonymous) = refusals.expect("at least one recording");
+        let hello = hello.expect("at least one recording");
         let shared = Arc::new(Shared {
             answers,
-            unauthorized: named("bad_token"),
-            anonymous: named("no_token"),
+            unauthorized,
+            anonymous,
             listed,
             assets: Mutex::new(assets),
             templates,

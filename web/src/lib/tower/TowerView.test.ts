@@ -35,6 +35,7 @@ const screen = (printers: TowerPrinter[], public_url: string | null = null): Scr
   status: { version: '0.1.0', schema_version: 6, public_url },
   printers,
   told: [],
+  filament: null,
 });
 const NOW = new Date(2026, 10, 16, 12, 11);
 
@@ -167,5 +168,18 @@ describe('the tower', () => {
   it('says how to get printers when it has none', () => {
     const { getByText } = render(TowerView, { screen: screen([]), connection: 'live', now: NOW });
     expect(getByText(/an admin adds them from BAM!/)).toBeTruthy();
+  });
+});
+
+describe('the filament button (#77)', () => {
+  const stock = { live: true, colors: [] };
+  it('is there only where POP reads filament, and opens it', async () => {
+    const onfilament = vi.fn();
+    const none = render(TowerView, { screen: screen(TOWER), connection: 'live', now: NOW, onfilament });
+    expect(none.queryByRole('button', { name: 'Filament' })).toBeNull();
+    cleanup();
+    const r = render(TowerView, { screen: { ...screen(TOWER), filament: stock }, connection: 'live', now: NOW, onfilament });
+    await fireEvent.click(r.getByRole('button', { name: 'Filament' }));
+    expect(onfilament).toHaveBeenCalledOnce();
   });
 });

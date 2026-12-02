@@ -286,3 +286,46 @@ async fn the_printers_are_still_the_category_alone() {
     );
     assert_eq!(v.error, None);
 }
+
+#[tokio::test]
+async fn one_fake_bam_serves_the_printers_and_the_filament_together() {
+    // As a space's one BAM! does, and as the end-to-end battery runs it.
+    let fake = FakeBam::start_all(&[("", RECORDING), ("filament.", FILAMENT)]).await;
+    let bam = Bam::new(fake.url(), TOKEN).unwrap();
+    let mut categories: Vec<String> = bam
+        .categories()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    categories.sort();
+    let mut both = vec![
+        fake.id("printers").to_owned(),
+        fake.id("resin").to_owned(),
+        fake.id("filament").to_owned(),
+        fake.id("filament.filament").to_owned(),
+        fake.id("filament.pla").to_owned(),
+        fake.id("filament.petg").to_owned(),
+        fake.id("filament.silk").to_owned(),
+    ];
+    both.sort();
+    assert_eq!(categories, both);
+
+    let (printers, _p) = sync::spawn(
+        Bam::new(fake.url(), TOKEN).unwrap(),
+        fake.id("printers").to_owned(),
+        quick(Duration::from_secs(300)),
+    );
+    let (filament, _f) = sync::spawn_watch(
+        Bam::new(fake.url(), TOKEN).unwrap(),
+        sync::Watch::filament(fake.id("filament.filament")),
+        quick(Duration::from_secs(300)),
+    );
+    let p = until(&printers, "the printers", |v| v.live && v.reads >= 1).await;
+    let f = until(&filament, "the filament", |v| v.live && v.reads >= 1).await;
+    assert!(p.assets.iter().any(|a| a.asset.name == "Voron 2.4"));
+    assert!(!p.assets.iter().any(|a| a.asset.name.starts_with("PLA")));
+    assert_eq!(names(&f.assets).len(), 7, "{:?}", names(&f.assets));
+    assert_eq!(f.error, None);
+}

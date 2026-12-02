@@ -79,15 +79,17 @@ async fn pop() -> Pop {
         "pop_session={}",
         users::start_session(&db, &u, false).await.unwrap()
     );
+    let source = FilamentSource {
+        view: view.clone(),
+        fields: FilamentFields::default(),
+    };
     let state = AppState::new(db, Arc::new(Embedded))
         .with_access(config::Access {
             local_networks: vec!["192.168.1.0/24".parse().unwrap()],
             trusted_proxies: vec![],
         })
-        .with_filament(FilamentSource {
-            view: view.clone(),
-            fields: FilamentFields::default(),
-        });
+        .with_filament(source.clone());
+    pop_server::filament::spawn_publisher(source, state.events.clone());
     state.kiosks.saw_at(
         1,
         "192.168.1.10".parse().unwrap(),
@@ -172,6 +174,7 @@ async fn the_spools_are_read_from_the_category_and_its_subcategories() {
             color: Some("Coral".into()),
             brand: Some("Polymaker".into()),
             bought: Some(Bought::Communal),
+            swatch: None,
             // 800, less the 120 a print used before POP looked.
             grams: 680,
             running_low: false,
@@ -272,6 +275,7 @@ fn a_spool_is_stock_in_grams_and_its_fields_are_as_mapped() {
         color: "col".into(),
         brand: "make".into(),
         bought: "paid".into(),
+        swatch: "hex".into(),
     };
     let s = pop_server::filament::spool(
         &asset(
@@ -362,4 +366,229 @@ fn what_cant_be_weighed_is_named_in_order() {
     let f = pop_server::filament::filament(&view, &FilamentFields::default());
     assert!(f.spools.is_empty());
     assert_eq!(f.unweighed, ["Dry box", "Spool holder"]);
+}
+
+// ---- the stock every screen is sent (#77) ------------------------------------
+
+fn spool(material: &str, color: &str, grams: i64) -> Spool {
+    Spool {
+        id: format!("{material}-{color}-{grams}"),
+        name: format!("{material} {color}"),
+        material: Some(material.into()),
+        color: Some(color.into()),
+        brand: None,
+        bought: Some(Bought::Space),
+        swatch: None,
+        grams,
+        running_low: false,
+    }
+}
+
+#[test]
+fn the_stock_is_each_material_in_each_color_added_up() {
+    let mut black_2 = spool("pla", "black ", 140);
+    black_2.color = Some(" BLACK".into());
+    black_2.running_low = true;
+    black_2.swatch = Some("#2b2b2b".into());
+    // After it, one that is neither running low nor the first with a swatch.
+    let mut black_3 = spool("PLA", "Black", 50);
+    black_3.swatch = Some("#111111".into());
+    let mut coral = spool("PLA", "Coral", 680);
+    coral.bought = Some(Bought::Communal);
+    let mut coral_2 = spool("PLA", "Coral", 300);
+    coral_2.bought = Some(Bought::Communal);
+    let mut mixed = spool("PETG", "Blue", 1000);
+    mixed.bought = None;
+    let f = Filament {
+        spools: vec![
+            spool("PETG", "Blue", 500),
+            mixed,
+            spool("PLA", "Black", 950),
+            black_2,
+            black_3,
+            coral,
+            coral_2,
+        ],
+        unweighed: vec!["Spool holder".into()],
+        live: true,
+        error: None,
+    };
+    let s = pop_server::filament::stock(&f);
+    assert!(s.live);
+    let got: Vec<_> = s
+        .colors
+        .iter()
+        .map(|c| {
+            (
+                c.material.as_deref().unwrap(),
+                c.color.as_deref().unwrap(),
+                c.grams,
+                c.spools,
+                c.running_low,
+                c.bought,
+                c.swatch.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            // One says who paid and one doesn't: not said.
+            ("PETG", "Blue", 1500, 2, false, None, None),
+            // "black " and " BLACK" are Black, as the first spool says it;
+            // one running low is the color running low, wherever it is; the
+            // swatch is the first spool's that has one.
+            (
+                "PLA",
+                "Black",
+                1140,
+                3,
+                true,
+                Some(Bought::Space),
+                Some("#2b2b2b")
+            ),
+            ("PLA", "Coral", 980, 2, false, Some(Bought::Communal), None),
+        ]
+    );
+}
+
+#[test]
+fn a_swatch_is_a_color_or_nothing() {
+    use pop_integrations::bam::{Asset, AssetCore, Stock};
+    let with = |hex: &str| Asset {
+        asset: AssetCore {
+            id: "a1".into(),
+            name: "Spool".into(),
+            updated_at: "2026-12-02T00:00:00Z".into(),
+            archived_at: None,
+            stock: Some(Stock {
+                quantity: 300,
+                unit: "g".into(),
+                low_stock_threshold: None,
+                is_running_low: false,
+            }),
+        },
+        categories: vec![],
+        field_values: [("swatch".to_owned(), hex.to_owned())].into(),
+        effective_fields: vec![],
+    };
+    let swatch = |hex: &str| {
+        pop_server::filament::spool(&with(hex), &FilamentFields::default())
+            .unwrap()
+            .swatch
+    };
+    assert_eq!(swatch(" #FF7F50 "), Some("#ff7f50".into()));
+    for not in [
+        "ff7f50",
+        "#ff7f5",
+        "#ff7f500",
+        "#gg7f50",
+        "coral",
+        "",
+        "#ff7f50\"><script>",
+    ] {
+        assert_eq!(swatch(not), None, "{not:?}");
+    }
+}
+
+/// The stream's frames as JSON, from a screen at the space.
+async fn frames(
+    app: Router,
+) -> impl FnMut() -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send>> {
+    let mut req = Request::get("/api/events").body(Body::empty()).unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo(LOCAL.parse::<SocketAddr>().unwrap()));
+    let res = app.oneshot(req).await.unwrap();
+    let body = Arc::new(tokio::sync::Mutex::new(res.into_body()));
+    move || {
+        let body = body.clone();
+        Box::pin(async move {
+            let mut body = body.lock().await;
+            loop {
+                let f = tokio::time::timeout(Duration::from_secs(5), body.frame())
+                    .await
+                    .expect("an event in time")
+                    .unwrap()
+                    .unwrap();
+                if let Some(d) = f.data_ref() {
+                    let t = String::from_utf8_lossy(d).into_owned();
+                    if let Some(json) = t.lines().find_map(|l| l.strip_prefix("data:")) {
+                        return serde_json::from_str(json.trim()).unwrap();
+                    }
+                }
+            }
+        })
+    }
+}
+
+#[tokio::test]
+async fn every_screen_is_sent_the_stock_and_told_when_it_changes() {
+    let pop = pop().await;
+    pop.until("its spools", |f| f.spools.len() == 5).await;
+    let mut next = frames(pop.app.clone()).await;
+    let snap = next().await;
+    assert_eq!(snap["type"], "snapshot", "{snap}");
+    let coral = |colors: &Value| {
+        colors
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["color"] == "Coral")
+            .cloned()
+            .unwrap()
+    };
+    let c = coral(&snap["data"]["filament"]["colors"]);
+    assert_eq!(c["grams"], 680, "{snap}");
+    assert_eq!(c["spools"], 1);
+    // Nothing that names a spool goes out on the stream.
+    let text = snap.to_string();
+    assert!(
+        !text.contains("PLA Coral") && !text.contains(pop.fake.id("coral")),
+        "{text}"
+    );
+
+    // A use in BAM! reaches the screen, as an event of its own.
+    let id = pop.fake.id("coral").to_owned();
+    pop.fake.set_stock(&id, 500);
+    let e = loop {
+        let e = next().await;
+        if e["type"] == "filament" && coral(&e["data"]["colors"])["grams"] == 500 {
+            break e;
+        }
+    };
+    assert_eq!(e["data"]["live"], true, "{e}");
+
+    // An edit that changes nothing on the shelf is not sent: the next event
+    // after it is the next real change.
+    let blue = pop.fake.id("blue").to_owned();
+    pop.fake.edit(&blue, "brand", "Overture");
+    pop.until("PETG Blue's new brand", |f| {
+        f.spools
+            .iter()
+            .any(|s| s.id == blue && s.brand.as_deref() == Some("Overture"))
+    })
+    .await;
+    pop.fake.set_stock(&id, 400);
+    let e = next().await;
+    assert_eq!(e["type"], "filament", "{e}");
+    assert_eq!(coral(&e["data"]["colors"])["grams"], 400, "{e}");
+}
+
+#[tokio::test]
+async fn without_filament_the_snapshot_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = db::open(&dir.path().join("pop.db")).await.unwrap();
+    let state = AppState::new(db, Arc::new(Embedded)).with_access(config::Access {
+        local_networks: vec!["192.168.1.0/24".parse().unwrap()],
+        trusted_proxies: vec![],
+    });
+    state.kiosks.saw_at(
+        1,
+        "192.168.1.10".parse().unwrap(),
+        std::time::Instant::now(),
+    );
+    let mut next = frames(router(state)).await;
+    let snap = next().await;
+    assert_eq!(snap["type"], "snapshot");
+    assert_eq!(snap["data"]["filament"], Value::Null, "{snap}");
 }

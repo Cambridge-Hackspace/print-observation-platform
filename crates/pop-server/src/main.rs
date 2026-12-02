@@ -365,10 +365,14 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 pop_integrations::sync::Watch::filament(config.filament.category.clone()),
                 pop_integrations::sync::Options::default(),
             );
-            state = state.with_filament(pop_server::filament::FilamentSource {
+            let source = pop_server::filament::FilamentSource {
                 view,
                 fields: config.filament.fields.clone(),
-            });
+            };
+            // Every screen is told when the shelf changes (#77).
+            let _publisher =
+                pop_server::filament::spawn_publisher(source.clone(), state.events.clone());
+            state = state.with_filament(source);
         }
         state = state
             .with_bam(pop_server::printers::BamSource {

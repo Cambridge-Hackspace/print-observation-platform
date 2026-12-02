@@ -70,6 +70,7 @@ mkdir -p "$ROOT/web/.e2e"
     (cd "$fleet" && printf "%s\n" "$POP_E2E_ADMIN_PASSWORD" | POP_STORAGE_DATA_DIR="$fleet/data" ./pop user create-admin e2e --name "E2E Admin")
     (cd "$fleet" && POP_STORAGE_DATA_DIR="$fleet/data" POP_SERVER_LISTEN=127.0.0.1:8081 \
       POP_BAM_URL="$(field bam)" POP_BAM_TOKEN="$(field token)" POP_BAM_CATEGORY="$(field category)" \
+      POP_FILAMENT_CATEGORY="$(field filament)" \
       POP_FEEDBACK_APP_ID=12345 POP_FEEDBACK_INSTALLATION_ID=678 POP_FEEDBACK_REPO=acme/pop \
       POP_FEEDBACK_API="$(field github)" POP_FEEDBACK_PRIVATE_KEY_FILE="$fleet/github-app.pem" \
       ./pop >"$fleet/server.log" 2>&1) &
