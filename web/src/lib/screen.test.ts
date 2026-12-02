@@ -10,8 +10,8 @@ const printer = (name: string, status: 'idle' | 'printing'): TowerPrinter => ({
   name,
   watched: true,
   materials: ['PLA'],
-  training: null, camera: false,
-  state: { status, progress: null, layer: null, seconds_left: null, job: null, error: null, held: false },
+  training: null, camera: false, on_bed: null, line: null, drawing: null,
+  state: { status, progress: null, layer: null, seconds_left: null, job: null, error: null, held: false, position: null },
 });
 const snapshot = (n: number, printers: TowerPrinter[] = []): ServerEvent => ({
   type: 'snapshot',

@@ -12,6 +12,7 @@ import GuidesIndex from './lib/guides/GuidesIndex.svelte';
 import Admin from './lib/admin/Admin.svelte';
 import Phone from './lib/phone/Phone.svelte';
 import Feedback from './lib/feedback/Feedback.svelte';
+import DrawingBench from './lib/drawing/DrawingBench.svelte';
 import { watch } from './lib/feedback/context';
 
 // What a feedback report carries of what went wrong is kept from the start (#96).
@@ -26,7 +27,8 @@ if (guide) {
   mount(GuidePage, { target, props: { slug: guide[2]!, kiosk: guide[1] !== undefined } });
 } else {
   // /design shows the design system (#48), /kiosk the tower's home screen
-  // (#49), /guides every published guide (#94), /admin the admin desk (#86);
+  // (#49), /guides every published guide (#94), /admin the admin desk (#86),
+  // /bench/drawing the live drawing's frame rate (#95);
   // everything else is the phone app (#60), which is what the public address
   // and the kiosk's QR codes open.
   const screens: Record<string, typeof Phone> = {
@@ -34,6 +36,7 @@ if (guide) {
     '/kiosk': Tower,
     '/guides': GuidesIndex,
     '/admin': Admin,
+    '/bench/drawing': DrawingBench,
   };
   mount(screens[path] ?? Phone, { target });
 }

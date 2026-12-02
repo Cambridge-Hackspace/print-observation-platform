@@ -7,7 +7,8 @@
   import type { Connection } from '../live';
   import type { ScreenState } from '../screen';
   import { Icon, Logo, Pine, Fern, Shroom, PrinterDrawing, ProgressBar, StatusSquare, Version } from '../design';
-  import { byNeed, card, clock, countLabels, need, type Need } from './need';
+  import PrintDrawing from '../drawing/PrintDrawing.svelte';
+  import { byNeed, card, clock, countLabels, need, type Need, lineWords } from './need';
   import { AutoScroll, DEFAULTS } from './autoscroll';
   import Qr from './Qr.svelte';
   import { followUrl } from '../phone/tabs';
@@ -18,6 +19,7 @@
     connection,
     now,
     onopen = () => {},
+    onbed = () => {},
     oncamera = () => {},
   }: {
     screen: ScreenState;
@@ -26,6 +28,8 @@
     now: Date;
     /** A printer that needs a hand was tapped, by id (#55). */
     onopen?: (id: string) => void;
+    /** A printer with a print on its bed was tapped, by id (#47). */
+    onbed?: (id: string) => void;
     /** Watch a printer's camera, full screen (#58). */
     oncamera?: (id: string) => void;
   } = $props();
@@ -113,16 +117,28 @@
         {#if n === 'needs_hand'}
           <!-- The whole card opens what it needs (#55). -->
           <button type="button" class="open" aria-label="See what {p.name} needs" onclick={() => onopen(p.id)}></button>
+        {:else if n === 'done'}
+          <!-- And one done says what is on its bed, to clear it (#47). -->
+          <button type="button" class="open" aria-label="Clear {p.name}'s bed" onclick={() => onbed(p.id)}></button>
         {/if}
         <div class="tile">
-          <PrinterDrawing
-            kind="open"
-            {body}
-            {nozzle}
-            size={84}
-            part={n === 'needs_hand' || n === 'printing' || n === 'done'}
-            label="{p.name}, {w.state}"
-          />
+          {#snippet still()}
+            <PrinterDrawing
+              kind="open"
+              {body}
+              {nozzle}
+              size={84}
+              part={n === 'needs_hand' || n === 'printing' || n === 'done'}
+              label="{p.name}, {w.state}"
+            />
+          {/snippet}
+          {#if p.drawing}
+            <!-- Its print as it builds (#95): from above, in 2D, as a card
+                 among many is too small and too many for each its own WebGL. -->
+            <PrintDrawing printer={p.id} now={p.drawing} size={84} mode="2d" fallback={still} />
+          {:else}
+            {@render still()}
+          {/if}
         </div>
         <div class="who">
           <h2>{p.name}</h2>
@@ -142,6 +158,7 @@
             />
           {/if}
           <div class="under"><span>{w.left}</span><span class="muted">{w.right}</span></div>
+          {#if lineWords(p)}<div class="line" data-testid="line" use:sensitive={'name'}>{lineWords(p)}</div>{/if}
         </div>
         {#if p.camera}
           <button type="button" class="cam" aria-label="Watch {p.name}'s camera" onclick={() => oncamera(p.id)}>
@@ -395,5 +412,9 @@
   .scene {
     flex: none;
     align-self: flex-end;
+  }
+  .line {
+    font-size: 15px;
+    color: var(--pop-butter);
   }
 </style>

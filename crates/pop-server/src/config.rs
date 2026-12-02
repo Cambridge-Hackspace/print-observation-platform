@@ -30,7 +30,220 @@ pub struct Config {
     pub secrets: Secrets,
     pub guides: Guides,
     pub public: Public,
+    pub kiosk: Kiosk,
+    pub prints: Prints,
     pub feedback: Feedback,
+    pub sign_in: SignIn,
+    pub card_sign_in: CardSignIn,
+    pub training: Training,
+    pub messages: Messages,
+}
+
+/// Personal messages to a member about their own print (#70): through
+/// CS:S's notification relay, or, without CS:S, by email from POP itself.
+/// Never both. Off while neither is set.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct Messages {
+    /// The `[[sign_in.providers]]` that is CS:S, by its id. POP hands it
+    /// each message with its own client secret, and CS:S delivers it as the
+    /// member chose there.
+    pub provider: String,
+    pub email: Email,
+}
+
+/// Email from POP to members who gave it their address and confirmed it
+/// (#70). Off while `host` is empty.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Email {
+    /// The SMTP server POP sends through.
+    pub host: String,
+    pub port: u16,
+    pub security: EmailSecurity,
+    /// POP's login on it, if it asks for one.
+    pub username: String,
+    /// A secret: give it as `POP_MESSAGES_EMAIL_PASSWORD`, not here.
+    pub password: String,
+    /// Who the messages are from: `POP <pop@example.org>`.
+    pub from: String,
+}
+
+impl Default for Email {
+    fn default() -> Self {
+        Self {
+            host: String::new(),
+            port: 587,
+            security: EmailSecurity::default(),
+            username: String::new(),
+            password: String::new(),
+            from: String::new(),
+        }
+    }
+}
+
+impl fmt::Debug for Email {
+    // Never the password.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Email")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("security", &self.security)
+            .field("username", &self.username)
+            .field(
+                "password",
+                &if self.password.is_empty() { "" } else { "****" },
+            )
+            .field("from", &self.from)
+            .finish()
+    }
+}
+
+/// How POP's connection to the SMTP server is kept private.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum EmailSecurity {
+    /// Plain, then upgraded to TLS before anything is sent (port 587).
+    #[default]
+    Starttls,
+    /// TLS from the start (port 465).
+    Tls,
+    /// None: only to a server on this machine.
+    None,
+}
+
+/// Where training comes from (#17): which printers a member may use.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct Training {
+    pub source: TrainingSource,
+    /// With `source = "css"`: the `[[sign_in.providers]]` that is CS:S, by
+    /// its id. POP asks it with its own client secret.
+    pub provider: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TrainingSource {
+    /// Admins tick each account's training on POP's desk; a printer needs
+    /// its BAM! training field's level.
+    #[default]
+    Local,
+    /// CS:S says, asked at each use: a printer needs its BAM! CS:S tool.
+    Css,
+}
+
+/// A card tap at a kiosk's reader signs the member in (#18): POP is a CS:S
+/// device on the space's broker, and acts on the sealed leases CS:S's edge
+/// sends it. docs/integrations/card-sign-in.md. Off while `broker` is empty;
+/// on, it needs POP registered (`pop css-device register`) and a secrets key
+/// to keep that identity sealed.
+#[derive(Clone, PartialEq, Eq, Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct CardSignIn {
+    /// The `[[sign_in.providers]]` whose accounts a member's taps sign in to,
+    /// by its id: CS:S, whose `sub` is the member's id a lease carries.
+    pub provider: String,
+    /// The space's broker, where CS:S's edge leases its devices:
+    /// `mqtt://host[:port]` or `mqtts://host[:port]`.
+    pub broker: String,
+    /// POP's login on the broker, if it asks for one.
+    pub username: String,
+    /// A secret: give it as `POP_CARD_SIGN_IN_PASSWORD`, not here.
+    pub password: String,
+}
+
+impl fmt::Debug for CardSignIn {
+    // Never the password.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CardSignIn")
+            .field("provider", &self.provider)
+            .field("broker", &self.broker)
+            .field("username", &self.username)
+            .field(
+                "password",
+                &if self.password.is_empty() { "" } else { "****" },
+            )
+            .finish()
+    }
+}
+
+/// Signing in through OpenID Connect providers (#14), CS:S first (#16),
+/// beside POP's own passwords and cards. None configured: none offered.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct SignIn {
+    /// Each a `[[sign_in.providers]]` table.
+    pub providers: Vec<Provider>,
+}
+
+/// One OpenID Connect provider members may sign in with.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Provider {
+    /// Its name in POP's addresses and records: lower-case letters, digits
+    /// and dashes, as `css`. Changing it unlinks every account made with it.
+    pub id: String,
+    /// What the button says: "Sign in with {label}".
+    pub label: String,
+    /// The provider's issuer URL; its discovery document is at
+    /// `{issuer}/.well-known/openid-configuration`. https, or http on this
+    /// machine.
+    pub issuer: String,
+    pub client_id: String,
+    /// The client's secret, when the provider gave one. A secret: give it as
+    /// `POP_SIGN_IN_<ID>_CLIENT_SECRET` (the id upper-cased, dashes as
+    /// underscores), not here.
+    #[serde(default)]
+    pub client_secret: String,
+    /// Scopes asked for beside `openid`.
+    #[serde(default = "default_scopes")]
+    pub scopes: Vec<String>,
+    /// The ID token claim that lists the member's roles or groups.
+    #[serde(default = "default_roles_claim")]
+    pub roles_claim: String,
+    /// Holding any of these roles makes a member a POP admin at sign-in,
+    /// and losing all of them takes back what that gave (cal, 2026-11-19).
+    /// Empty: POP's desk alone decides who is an admin.
+    #[serde(default)]
+    pub admin_roles: Vec<String>,
+}
+
+fn default_scopes() -> Vec<String> {
+    vec!["profile".into()]
+}
+
+fn default_roles_claim() -> String {
+    "roles".into()
+}
+
+impl fmt::Debug for Provider {
+    // Never the client secret.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Provider")
+            .field("id", &self.id)
+            .field("issuer", &self.issuer)
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                &if self.client_secret.is_empty() {
+                    ""
+                } else {
+                    "****"
+                },
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+impl Provider {
+    /// The environment variable its client secret is given in.
+    pub fn secret_var(&self) -> String {
+        format!(
+            "POP_SIGN_IN_{}_CLIENT_SECRET",
+            self.id.to_ascii_uppercase().replace('-', "_")
+        )
+    }
 }
 
 /// Feedback from any screen, filed as GitHub issues (#96) by a GitHub App
@@ -80,6 +293,79 @@ pub struct Public {
     /// printer's job or a notice. Signed-in screens and the space's own
     /// network always see names.
     pub owner_names: bool,
+}
+
+/// Sessions at the kiosk (#12).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Kiosk {
+    /// How long a session started at a kiosk lasts with the screen left
+    /// alone, in seconds: the countdown the screen shows. 15 to 3600.
+    pub idle_secs: u32,
+    /// Who may say a printer's bed is cleared at the kiosk (#47).
+    pub bed_cleared_by: BedClearedBy,
+    /// How long a free printer is held for the first in its line (#46), in
+    /// seconds. 60 to 3600.
+    pub turn_hold_secs: u32,
+}
+
+/// Who may say a bed is cleared (#47).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BedClearedBy {
+    /// Any member signed in at the kiosk.
+    Member,
+    /// Only an admin.
+    Admin,
+}
+
+impl Default for Kiosk {
+    fn default() -> Self {
+        Self {
+            idle_secs: 90,
+            bed_cleared_by: BedClearedBy::Member,
+            turn_hold_secs: 300,
+        }
+    }
+}
+
+/// Prints waiting to be sent (#40): how large, how many, and for how long.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Prints {
+    /// The largest one file may be, in megabytes. 1 to 4000.
+    pub max_file_mb: u64,
+    /// All of one member's waiting prints together, in megabytes. At least
+    /// `max_file_mb`.
+    pub member_mb: u64,
+    /// How many prints one member may have waiting. 1 to 1000.
+    pub max_waiting: u32,
+    /// How many days a print waits unsent before it is deleted and its owner
+    /// told. 1 to 365.
+    pub keep_days: u32,
+}
+
+impl Default for Prints {
+    fn default() -> Self {
+        Self {
+            max_file_mb: 200,
+            member_mb: 1000,
+            max_waiting: 20,
+            keep_days: 14,
+        }
+    }
+}
+
+impl Prints {
+    pub fn max_file_bytes(&self) -> u64 {
+        self.max_file_mb * 1024 * 1024
+    }
+    pub fn member_bytes(&self) -> u64 {
+        self.member_mb * 1024 * 1024
+    }
+    pub fn keep_secs(&self) -> i64 {
+        i64::from(self.keep_days) * 86_400
+    }
 }
 
 /// The go2rtc that serves the printers' cameras (#66), as its own service.
@@ -207,15 +493,212 @@ pub struct Log {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
 pub struct Access {
-    /// The space's own networks. A request from one of these (or from a kiosk
-    /// session) is local, and may control printers (ADR 0001, "Control is
-    /// local"). Empty means only loopback is local.
+    /// The space's own networks. A request from one of these is local while
+    /// an enrolled kiosk has checked in from that same network lately (#12,
+    /// crate::access). Empty means nothing is local.
     pub local_networks: Vec<IpNet>,
     /// Reverse proxies whose forwarding headers are believed. A request that
     /// carries `Forwarded` or `X-Forwarded-For` from any other peer is remote,
     /// whatever its address: a proxy on this machine would otherwise make every
     /// request it passes on look local.
     pub trusted_proxies: Vec<IpNet>,
+}
+
+impl Config {
+    /// The sign-in providers' settings, each named by its place in the list.
+    /// A card sign-in needs a broker that parses, and a provider that exists
+    /// and can keep a secret: CS:S gives card sign-ins only to an app that
+    /// has one.
+    fn validate_training(&self) -> Result<(), ConfigError> {
+        let t = &self.training;
+        if t.source == TrainingSource::Local {
+            return Ok(());
+        }
+        let Some(p) = self.sign_in.providers.iter().find(|p| p.id == t.provider) else {
+            return Err(err(
+                "training.provider",
+                format!(
+                    "{:?}: expected the id of one of the [[sign_in.providers]], as \"css\", with training from CS:S",
+                    t.provider
+                ),
+            ));
+        };
+        if p.client_secret.is_empty() {
+            return Err(err(
+                p.secret_var(),
+                format!(
+                    "is not set, with training from {}: POP asks it with its own client secret",
+                    p.label
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_messages(&self) -> Result<(), ConfigError> {
+        let m = &self.messages;
+        let e = &m.email;
+        if !e.host.is_empty() {
+            if !m.provider.is_empty() {
+                return Err(err(
+                    "messages.email.host",
+                    "is set beside messages.provider: with CS:S, CS:S delivers members' messages and POP keeps no address, so leave one of them empty".to_owned(),
+                ));
+            }
+            if e.from.parse::<lettre::message::Mailbox>().is_err() {
+                return Err(err(
+                    "messages.email.from",
+                    format!(
+                        "{:?}: expected who POP's email is from, as \"POP <pop@example.org>\"",
+                        e.from
+                    ),
+                ));
+            }
+            if e.security == EmailSecurity::None
+                && !matches!(e.host.as_str(), "localhost" | "127.0.0.1" | "::1")
+            {
+                return Err(err(
+                    "messages.email.security",
+                    format!(
+                        "\"none\" sends members' addresses and messages unencrypted: only to a server on this machine, not {:?}",
+                        e.host
+                    ),
+                ));
+            }
+            if self.server.public_url.is_empty() {
+                return Err(err(
+                    "server.public_url",
+                    "is not set, with email to members: each member confirms their address by a link to POP".to_owned(),
+                ));
+            }
+        }
+        if m.provider.is_empty() {
+            return Ok(());
+        }
+        let Some(p) = self.sign_in.providers.iter().find(|p| p.id == m.provider) else {
+            return Err(err(
+                "messages.provider",
+                format!(
+                    "{:?}: expected the id of one of the [[sign_in.providers]], as \"css\", whose relay sends members their messages",
+                    m.provider
+                ),
+            ));
+        };
+        if p.client_secret.is_empty() {
+            return Err(err(
+                p.secret_var(),
+                format!(
+                    "is not set, with messages through {}: POP hands them over with its own client secret",
+                    p.label
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_card_sign_in(&self) -> Result<(), ConfigError> {
+        let c = &self.card_sign_in;
+        if c.broker.is_empty() {
+            return Ok(());
+        }
+        pop_integrations::css_device::Broker::parse(&c.broker, &c.username, &c.password)
+            .map_err(|e| err("card_sign_in.broker", e))?;
+        let Some(p) = self.sign_in.providers.iter().find(|p| p.id == c.provider) else {
+            return Err(err(
+                "card_sign_in.provider",
+                format!(
+                    "{:?}: expected the id of one of the [[sign_in.providers]], as \"css\"",
+                    c.provider
+                ),
+            ));
+        };
+        if self.secrets.key.is_empty() {
+            return Err(err(
+                "secrets.key",
+                format!(
+                    "is not set, with card sign-in through {}: POP keeps its CS:S device identity sealed with it",
+                    p.label
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_sign_in(&self) -> Result<(), ConfigError> {
+        let mut seen = Vec::new();
+        for (i, p) in self.sign_in.providers.iter().enumerate() {
+            let at = |k: &str| format!("sign_in.providers[{i}].{k}");
+            if p.id.is_empty()
+                || p.id.len() > 32
+                || !p
+                    .id
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            {
+                return Err(err(
+                    at("id"),
+                    format!("{:?}: lower-case letters, digits and dashes, 1 to 32", p.id),
+                ));
+            }
+            if seen.contains(&p.id) {
+                return Err(err(at("id"), format!("{:?} is used twice", p.id)));
+            }
+            seen.push(p.id.clone());
+            if p.label.trim().is_empty() {
+                return Err(err(
+                    at("label"),
+                    "is empty: what the sign-in button names, as \"CS:S\"",
+                ));
+            }
+            if !secure_or_here(&p.issuer) {
+                return Err(err(
+                    at("issuer"),
+                    format!(
+                        "{:?}: expected the provider's https:// address (http only on this machine)",
+                        p.issuer
+                    ),
+                ));
+            }
+            if p.client_id.is_empty() {
+                return Err(err(
+                    at("client_id"),
+                    "is empty: the client id the provider gave POP",
+                ));
+            }
+            if p.roles_claim.is_empty() {
+                return Err(err(
+                    at("roles_claim"),
+                    "is empty: the claim that lists roles, as \"roles\"",
+                ));
+            }
+        }
+        self.validate_card_sign_in()?;
+        self.validate_training()?;
+        self.validate_messages()?;
+        if !self.sign_in.providers.is_empty() && self.server.public_url.is_empty() {
+            return Err(err(
+                "server.public_url",
+                "is empty, with a sign-in provider: the provider sends members back to POP at it",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// An https:// address, or an http:// one on this machine.
+fn secure_or_here(u: &str) -> bool {
+    if let Some(rest) = u.strip_prefix("https://") {
+        return !rest.is_empty();
+    }
+    u.strip_prefix("http://").is_some_and(|rest| {
+        if rest.starts_with('[') {
+            // An IPv6 literal: this machine's only.
+            return rest.starts_with("[::1]")
+                && matches!(rest.as_bytes().get(5), None | Some(b'/' | b':'));
+        }
+        let host = rest.split(['/', ':']).next().unwrap_or("");
+        matches!(host, "localhost" | "127.0.0.1")
+    })
 }
 
 /// What is wrong, and where.
@@ -333,7 +816,31 @@ impl Config {
         set("POP_BAM_FIELDS_MATERIALS", &mut f.materials);
         set("POP_BAM_FIELDS_TRAINING", &mut f.training);
         set("POP_BAM_FIELDS_SERIAL", &mut f.serial);
+        set("POP_BAM_FIELDS_CSS_TOOL", &mut f.css_tool);
+        if let Some(v) = env("POP_TRAINING_SOURCE") {
+            self.training.source = enum_value("POP_TRAINING_SOURCE", &v)?;
+        }
+        set("POP_TRAINING_PROVIDER", &mut self.training.provider);
+        set("POP_MESSAGES_PROVIDER", &mut self.messages.provider);
+        set("POP_MESSAGES_EMAIL_HOST", &mut self.messages.email.host);
+        set(
+            "POP_MESSAGES_EMAIL_USERNAME",
+            &mut self.messages.email.username,
+        );
+        set(
+            "POP_MESSAGES_EMAIL_PASSWORD",
+            &mut self.messages.email.password,
+        );
+        set("POP_MESSAGES_EMAIL_FROM", &mut self.messages.email.from);
         set("POP_FEEDBACK_APP_ID", &mut self.feedback.app_id);
+        for p in &mut self.sign_in.providers {
+            let var = p.secret_var();
+            set(&var, &mut p.client_secret);
+        }
+        set("POP_CARD_SIGN_IN_PROVIDER", &mut self.card_sign_in.provider);
+        set("POP_CARD_SIGN_IN_BROKER", &mut self.card_sign_in.broker);
+        set("POP_CARD_SIGN_IN_USERNAME", &mut self.card_sign_in.username);
+        set("POP_CARD_SIGN_IN_PASSWORD", &mut self.card_sign_in.password);
         set(
             "POP_FEEDBACK_INSTALLATION_ID",
             &mut self.feedback.installation_id,
@@ -357,6 +864,34 @@ impl Config {
                     return Err(err(
                         "POP_PUBLIC_OWNER_NAMES",
                         format!("{v:?}: expected true or false"),
+                    ));
+                }
+            };
+        }
+        if let Some(v) = env("POP_KIOSK_IDLE_SECS") {
+            self.kiosk.idle_secs = v.parse().map_err(|_| {
+                err(
+                    "POP_KIOSK_IDLE_SECS",
+                    format!("{v:?}: expected a number of seconds"),
+                )
+            })?;
+        }
+        if let Some(v) = env("POP_KIOSK_TURN_HOLD_SECS") {
+            self.kiosk.turn_hold_secs = v.parse().map_err(|_| {
+                err(
+                    "POP_KIOSK_TURN_HOLD_SECS",
+                    format!("{v:?}: expected a number of seconds"),
+                )
+            })?;
+        }
+        if let Some(v) = env("POP_KIOSK_BED_CLEARED_BY") {
+            self.kiosk.bed_cleared_by = match v.as_str() {
+                "member" => BedClearedBy::Member,
+                "admin" => BedClearedBy::Admin,
+                _ => {
+                    return Err(err(
+                        "POP_KIOSK_BED_CLEARED_BY",
+                        format!("{v:?}: expected member or admin"),
                     ));
                 }
             };
@@ -423,6 +958,7 @@ impl Config {
     /// Checks across keys, once the environment's overrides are in: a file
     /// may leave a secret to the environment.
     fn validate_whole(&self) -> Result<(), ConfigError> {
+        self.validate_sign_in()?;
         let u = &self.server.public_url;
         if !u.is_empty() && !is_http(u) {
             return Err(err(
@@ -460,6 +996,7 @@ impl Config {
             ("bam.fields.materials", &f.materials),
             ("bam.fields.training", &f.training),
             ("bam.fields.serial", &f.serial),
+            ("bam.fields.css_tool", &f.css_tool),
         ] {
             if v.is_empty() {
                 return Err(err(
@@ -535,6 +1072,56 @@ impl Config {
 
     /// Checks no type can express.
     fn validate(&self) -> Result<(), ConfigError> {
+        if !(60..=3600).contains(&self.kiosk.turn_hold_secs) {
+            return Err(err(
+                "kiosk.turn_hold_secs",
+                format!(
+                    "{}: a printer is held for its line 60 to 3600 seconds",
+                    self.kiosk.turn_hold_secs
+                ),
+            ));
+        }
+        if !(15..=3600).contains(&self.kiosk.idle_secs) {
+            return Err(err(
+                "kiosk.idle_secs",
+                format!(
+                    "{}: a kiosk session lasts 15 to 3600 seconds left alone",
+                    self.kiosk.idle_secs
+                ),
+            ));
+        }
+        let p = &self.prints;
+        if !(1..=4000).contains(&p.max_file_mb) {
+            return Err(err(
+                "prints.max_file_mb",
+                format!("{}: a file may be 1 to 4000 MB", p.max_file_mb),
+            ));
+        }
+        if p.member_mb < p.max_file_mb || p.member_mb > 1_000_000 {
+            return Err(err(
+                "prints.member_mb",
+                format!(
+                    "{}: a member's prints together are at least prints.max_file_mb ({}), \
+                     so one largest file fits, and at most 1000000 MB",
+                    p.member_mb, p.max_file_mb
+                ),
+            ));
+        }
+        if !(1..=1000).contains(&p.max_waiting) {
+            return Err(err(
+                "prints.max_waiting",
+                format!(
+                    "{}: a member may have 1 to 1000 prints waiting",
+                    p.max_waiting
+                ),
+            ));
+        }
+        if !(1..=365).contains(&p.keep_days) {
+            return Err(err(
+                "prints.keep_days",
+                format!("{}: a print waits 1 to 365 days", p.keep_days),
+            ));
+        }
         if self.storage.data_dir.as_os_str().is_empty() {
             return Err(err(
                 "storage.data_dir",
@@ -593,6 +1180,229 @@ fn enum_value<T: for<'de> Deserialize<'de>>(var: &str, v: &str) -> Result<T, Con
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_issuer_is_https_or_on_this_machine() {
+        for ok in [
+            "https://css.example.org",
+            "https://css.example.org/realms/space",
+            "http://localhost:8080",
+            "http://127.0.0.1",
+            "http://[::1]:3000/x",
+            "http://[::1]",
+        ] {
+            assert!(secure_or_here(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "https://",
+            "http://css.example.org",
+            "http://[2001:db8::1]",
+            "http://[::10]",
+            "http://localhost.evil.example",
+            "http://127.0.0.1.evil.example",
+            "ftp://localhost",
+        ] {
+            assert!(!secure_or_here(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn training_from_cs_s_needs_a_provider_with_a_secret() {
+        let base = "[server]\npublic_url = \"https://pop.example.org\"\n[[sign_in.providers]]\nid = \"css\"\nlabel = \"CS:S\"\nissuer = \"https://css.example.org\"\nclient_id = \"pop\"\nclient_secret = \"s\"\n[training]\nsource = \"css\"\nprovider = \"css\"\n";
+        let c: Config = toml::from_str(base).unwrap();
+        assert_eq!(c.training.source, TrainingSource::Css);
+        assert_eq!(c.validate_sign_in(), Ok(()));
+        // The desk's training, the default, needs nothing.
+        let local: Config =
+            toml::from_str(&base.replace("source = \"css\"\nprovider = \"css\"\n", "")).unwrap();
+        assert_eq!(local.training.source, TrainingSource::Local);
+        assert_eq!(local.validate_sign_in(), Ok(()));
+        for (edit, key) in [
+            (
+                base.replace("provider = \"css\"\n", "provider = \"bam\"\n"),
+                "training.provider",
+            ),
+            (
+                base.replace("client_secret = \"s\"\n", ""),
+                "POP_SIGN_IN_CSS_CLIENT_SECRET",
+            ),
+        ] {
+            let c: Config = toml::from_str(&edit).unwrap();
+            assert_eq!(
+                c.validate_sign_in().map_err(|e| e.key),
+                Err(key.to_owned()),
+                "{edit}"
+            );
+        }
+        assert!(
+            toml::from_str::<Config>(&base.replace("\"css\"\nprovider", "\"saml\"\nprovider"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn email_to_members_needs_a_sender_privacy_and_a_link_and_never_beside_the_relay() {
+        let base = "[server]\npublic_url = \"https://pop.example.org\"\n[messages.email]\nhost = \"smtp.example.org\"\nusername = \"pop\"\nfrom = \"POP <pop@example.org>\"\n";
+        let c: Config = toml::from_str(base).unwrap();
+        assert_eq!(c.validate_sign_in(), Ok(()));
+        assert_eq!(
+            (c.messages.email.port, c.messages.email.security),
+            (587, EmailSecurity::Starttls)
+        );
+        let relay = "[[sign_in.providers]]\nid = \"css\"\nlabel = \"CS:S\"\nissuer = \"https://css.example.org\"\nclient_id = \"pop\"\nclient_secret = \"s\"\n[messages]\nprovider = \"css\"\n";
+        for (edit, key) in [
+            (format!("{relay}{base}"), "messages.email.host"),
+            (
+                base.replace("POP <pop@example.org>", "pop"),
+                "messages.email.from",
+            ),
+            (
+                format!("{base}security = \"none\"\n"),
+                "messages.email.security",
+            ),
+            (
+                base.replace(
+                    "public_url = \"https://pop.example.org\"",
+                    "public_url = \"\"",
+                ),
+                "server.public_url",
+            ),
+        ] {
+            let c: Config = toml::from_str(&edit).unwrap_or_else(|e| panic!("{edit}: {e}"));
+            assert_eq!(
+                c.validate_sign_in().map_err(|e| e.key),
+                Err(key.to_owned()),
+                "{edit}"
+            );
+        }
+        // Unencrypted only to this machine.
+        let local: Config = toml::from_str(
+            &format!("{base}security = \"none\"\n").replace("smtp.example.org", "localhost"),
+        )
+        .unwrap();
+        assert_eq!(local.validate_sign_in(), Ok(()));
+        // The password never shows.
+        let mut secret = c.messages.email.clone();
+        secret.password = "hunter2".into();
+        assert!(!format!("{secret:?}").contains("hunter2"));
+    }
+
+    #[test]
+    fn messages_through_a_relay_need_a_provider_with_a_secret() {
+        let base = "[server]\npublic_url = \"https://pop.example.org\"\n[[sign_in.providers]]\nid = \"css\"\nlabel = \"CS:S\"\nissuer = \"https://css.example.org\"\nclient_id = \"pop\"\nclient_secret = \"s\"\n[messages]\nprovider = \"css\"\n";
+        let c: Config = toml::from_str(base).unwrap();
+        assert_eq!(c.messages.provider, "css");
+        assert_eq!(c.validate_sign_in(), Ok(()));
+        // Off, the default, needs nothing.
+        let off: Config =
+            toml::from_str(&base.replace("[messages]\nprovider = \"css\"\n", "")).unwrap();
+        assert_eq!(off.messages, Messages::default());
+        assert_eq!(off.validate_sign_in(), Ok(()));
+        for (edit, key) in [
+            (
+                base.replace("provider = \"css\"\n", "provider = \"bam\"\n"),
+                "messages.provider",
+            ),
+            (
+                base.replace("client_secret = \"s\"\n", ""),
+                "POP_SIGN_IN_CSS_CLIENT_SECRET",
+            ),
+        ] {
+            let c: Config = toml::from_str(&edit).unwrap();
+            assert_eq!(
+                c.validate_sign_in().map_err(|e| e.key),
+                Err(key.to_owned()),
+                "{edit}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_card_sign_in_needs_a_broker_a_provider_and_a_secrets_key() {
+        let base = "[server]\npublic_url = \"https://pop.example.org\"\n[[sign_in.providers]]\nid = \"css\"\nlabel = \"CS:S\"\nissuer = \"https://css.example.org\"\nclient_id = \"pop\"\nclient_secret = \"s\"\n[secrets]\nkey = \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"\n[card_sign_in]\nprovider = \"css\"\nbroker = \"mqtt://192.168.1.20\"\n";
+        let c: Config = toml::from_str(base).unwrap();
+        assert_eq!(c.validate_sign_in(), Ok(()));
+        // Off unless a broker is named, whatever else is set.
+        let off: Config =
+            toml::from_str(&base.replace("broker = \"mqtt://192.168.1.20\"\n", "")).unwrap();
+        assert_eq!(off.validate_sign_in(), Ok(()));
+        for (edit, key) in [
+            (
+                base.replace("mqtt://192.168.1.20", "tcp://192.168.1.20"),
+                "card_sign_in.broker",
+            ),
+            (
+                base.replace("provider = \"css\"", "provider = \"bam\""),
+                "card_sign_in.provider",
+            ),
+            (
+                base.replace(
+                    "key = \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"\n",
+                    "",
+                ),
+                "secrets.key",
+            ),
+        ] {
+            let c: Config = toml::from_str(&edit).unwrap();
+            assert_eq!(
+                c.validate_sign_in().map_err(|e| e.key),
+                Err(key.to_owned()),
+                "{edit}"
+            );
+        }
+        // The password is never shown.
+        let c: Config = toml::from_str(&format!("{base}password = \"hunter2\"\n")).unwrap();
+        assert!(!format!("{c:?}").contains("hunter2"));
+    }
+
+    #[test]
+    fn a_provider_is_checked_and_needs_the_public_address() {
+        let base = "[server]\npublic_url = \"https://pop.example.org\"\n[[sign_in.providers]]\nid = \"css\"\nlabel = \"CS:S\"\nissuer = \"https://css.example.org\"\nclient_id = \"pop\"\n";
+        let c: Config = toml::from_str(base).unwrap();
+        assert_eq!(c.validate_sign_in(), Ok(()));
+        assert_eq!(c.sign_in.providers[0].scopes, ["profile"]);
+        assert_eq!(c.sign_in.providers[0].roles_claim, "roles");
+        assert_eq!(
+            c.sign_in.providers[0].secret_var(),
+            "POP_SIGN_IN_CSS_CLIENT_SECRET"
+        );
+        for (edit, key) in [
+            (
+                base.replace("id = \"css\"", "id = \"CS S\""),
+                "sign_in.providers[0].id",
+            ),
+            (
+                base.replace("https://css", "http://css"),
+                "sign_in.providers[0].issuer",
+            ),
+            (
+                base.replace("client_id = \"pop\"", "client_id = \"\""),
+                "sign_in.providers[0].client_id",
+            ),
+            (
+                base.replace("label = \"CS:S\"", "label = \" \""),
+                "sign_in.providers[0].label",
+            ),
+            (
+                base.replace("public_url = \"https://pop.example.org\"", ""),
+                "server.public_url",
+            ),
+            (
+                format!(
+                    "{base}[[sign_in.providers]]\nid = \"css\"\nlabel = \"x\"\nissuer = \"https://b.example\"\nclient_id = \"y\"\n"
+                ),
+                "sign_in.providers[1].id",
+            ),
+        ] {
+            let c: Config = toml::from_str(&edit).unwrap();
+            assert_eq!(c.validate_sign_in().unwrap_err().key, key, "{edit}");
+        }
+        // The secret never shows in a log.
+        let mut p = c.sign_in.providers[0].clone();
+        p.client_secret = "s3cret".into();
+        assert!(!format!("{p:?}").contains("s3cret"));
+    }
+
     fn parse_err(text: &str) -> ConfigError {
         Config::parse(text).expect_err(text)
     }
@@ -641,6 +1451,40 @@ mod tests {
     fn a_listen_address_without_a_port_names_the_key() {
         let e = parse_err("[server]\nlisten = \"0.0.0.0\"\n");
         assert_eq!(e.key, "server.listen");
+    }
+
+    #[test]
+    fn prints_limits_have_defaults_and_bounds() {
+        let p = Config::default().prints;
+        assert_eq!(
+            (p.max_file_mb, p.member_mb, p.max_waiting, p.keep_days),
+            (200, 1000, 20, 14)
+        );
+        let c = Config::parse(
+            "[prints]\nmax_file_mb = 50\nmember_mb = 50\nmax_waiting = 3\nkeep_days = 2\n",
+        )
+        .unwrap();
+        assert_eq!(c.prints.max_file_bytes(), 50 << 20);
+        assert_eq!(c.prints.keep_secs(), 2 * 86_400);
+        for (toml, key) in [
+            ("max_file_mb = 0", "prints.max_file_mb"),
+            ("max_file_mb = 4001\nmember_mb = 5000", "prints.max_file_mb"),
+            ("member_mb = 199", "prints.member_mb"),
+            ("max_waiting = 0", "prints.max_waiting"),
+            ("max_waiting = 1001", "prints.max_waiting"),
+            ("keep_days = 0", "prints.keep_days"),
+            ("keep_days = 366", "prints.keep_days"),
+        ] {
+            assert_eq!(parse_err(&format!("[prints]\n{toml}\n")).key, key, "{toml}");
+        }
+        for ok in [
+            "max_file_mb = 4000\nmember_mb = 4000",
+            "member_mb = 200",
+            "max_waiting = 1000",
+            "keep_days = 365",
+        ] {
+            assert!(Config::parse(&format!("[prints]\n{ok}\n")).is_ok(), "{ok}");
+        }
     }
 
     #[test]
@@ -857,6 +1701,67 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.feedback.roles, ["admin", "member"]);
+    }
+
+    #[test]
+    fn a_kiosk_session_lasts_ninety_seconds_unless_set_and_within_bounds() {
+        assert_eq!(Config::default().kiosk.idle_secs, 90);
+        assert_eq!(
+            Config::parse("[kiosk]\nidle_secs = 45\n")
+                .unwrap()
+                .kiosk
+                .idle_secs,
+            45
+        );
+        for bad in ["14", "3601", "0"] {
+            let e = parse_err(&format!("[kiosk]\nidle_secs = {bad}\n"));
+            assert_eq!(e.key, "kiosk.idle_secs", "{bad}");
+        }
+        let e = env_err(&[("POP_KIOSK_IDLE_SECS", "a minute")]);
+        assert_eq!(e.key, "POP_KIOSK_IDLE_SECS");
+    }
+
+    #[test]
+    fn a_printer_is_held_for_its_line_five_minutes_unless_set() {
+        assert_eq!(Config::default().kiosk.turn_hold_secs, 300);
+        assert_eq!(
+            Config::parse("[kiosk]\nturn_hold_secs = 120\n")
+                .unwrap()
+                .kiosk
+                .turn_hold_secs,
+            120
+        );
+        for bad in [59, 3601] {
+            let e = parse_err(&format!("[kiosk]\nturn_hold_secs = {bad}\n"));
+            assert_eq!(e.key, "kiosk.turn_hold_secs", "{bad}");
+        }
+        let e = env_err(&[("POP_KIOSK_TURN_HOLD_SECS", "a while")]);
+        assert_eq!(e.key, "POP_KIOSK_TURN_HOLD_SECS");
+    }
+
+    #[test]
+    fn any_member_says_a_bed_is_cleared_unless_set_to_admins() {
+        assert_eq!(Config::default().kiosk.bed_cleared_by, BedClearedBy::Member);
+        assert_eq!(
+            Config::parse("[kiosk]\nbed_cleared_by = \"admin\"\n")
+                .unwrap()
+                .kiosk
+                .bed_cleared_by,
+            BedClearedBy::Admin
+        );
+        assert!(Config::parse("[kiosk]\nbed_cleared_by = \"anyone\"\n").is_err());
+        let e = env_err(&[("POP_KIOSK_BED_CLEARED_BY", "anyone")]);
+        assert_eq!(e.key, "POP_KIOSK_BED_CLEARED_BY");
+        for (v, want) in [
+            ("admin", BedClearedBy::Admin),
+            ("member", BedClearedBy::Member),
+        ] {
+            let from_env = Config::load(None, |k| {
+                (k == "POP_KIOSK_BED_CLEARED_BY").then(|| v.to_owned())
+            })
+            .unwrap();
+            assert_eq!(from_env.kiosk.bed_cleared_by, want, "{v}");
+        }
     }
 
     #[test]

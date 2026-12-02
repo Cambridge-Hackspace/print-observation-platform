@@ -21,27 +21,61 @@ claim here that nothing enforces.
 POP does not defend against someone with a shell on its machine, or with
 its configuration or environment. Those hold the keys to everything below.
 
-## Local and remote
+## Classes, local and online
 
-"Watch from anywhere, control only at the space" is enforced by the server,
-not by the screens (#7).
+Who may do what, and from where, is enforced by the server, not by the
+screens (#7, #12). There are three classes of permission, each including the
+one before it (cal, 2026-11-18, on #12):
 
-**How a request is judged.**
-- A request is **local** if it comes from this machine (loopback) or from
-  `access.local_networks`. Anything else is **remote**.
-  `crates/pop-server/src/access.rs::tests::this_machine_is_local`,
-  `crates/pop-server/src/access.rs::tests::the_spaces_network_is_local_and_nowhere_else_is`.
-- With no peer address at all, a request is remote: the check fails
-  closed. `crates/pop-server/src/access.rs::tests::no_peer_address_is_remote`,
-  `crates/pop-server/tests/access.rs::a_local_only_route_refuses_a_request_with_no_peer_address`.
+- **visibility**: see everything going on, names included;
+- **printer**: control printers;
+- **admin**: configure the system.
+
+| | not signed in | member | admin |
+|---|---|---|---|
+| **local**: the kiosk, or a device on the space's network | visibility | printer | admin |
+| **online** | none | visibility | admin |
+
+`crates/pop-server/tests/access.rs::the_classes_are_cals_table`,
+`crates/pop-server/tests/access.rs::printer_control_is_for_members_at_the_space_and_admins`,
+`crates/pop-server/tests/access.rs::every_admin_route_refuses_a_member_at_the_space`.
+
+**What makes a request local.** Both of these, never one alone:
+- it began on one of `access.local_networks`;
+- an enrolled kiosk has checked in FROM THAT SAME NETWORK within two minutes.
+
+The kiosk confirms from its own side: POP believes the address a check-in
+came from, never anything in it, so a mistyped network, a POP moved
+elsewhere, or a tunnel to POP's machine grants nothing.
+`crates/pop-server/tests/access.rs::the_spaces_network_is_local_only_while_a_kiosk_vouches_for_it`,
+`crates/pop-server/tests/access.rs::a_kiosk_vouches_for_its_own_network_only`,
+`crates/pop-server/tests/access.rs::outside_this_machine_and_no_address_are_not_local`,
+`crates/pop-server/tests/kiosks.rs::a_kiosks_checkin_makes_its_own_network_local`,
+`crates/pop-server/tests/kiosks.rs::a_kiosk_cannot_say_where_it_is`.
+- POP's own machine is not the space by its address: a tunnel to it once
+  counted as local, and no longer does.
+  `crates/pop-server/src/access.rs::tests::this_machine_is_not_the_space_by_itself`.
+- With no peer address at all, a request is not local: the check fails
+  closed. `crates/pop-server/src/access.rs::tests::no_peer_address_is_remote`.
 - An IPv4 address carried in IPv6 is matched as IPv4.
   `crates/pop-server/src/access.rs::tests::an_ipv4_address_carried_in_ipv6_matches_its_network`.
 
+**Kiosks.** An admin enrols a kiosk once, from its own browser. Its credential
+is a random token in an `HttpOnly`, `SameSite=Strict` cookie sent only to the
+check-in, kept by POP only as its SHA-256; a session is not one, and a revoked
+kiosk vouches for nothing from that moment. A check-in is not an audit entry;
+enrolling and revoking are.
+`crates/pop-server/tests/kiosks.rs::an_admin_enrolls_a_kiosk_whose_credential_pop_keeps_only_as_a_hash`,
+`crates/pop-server/tests/kiosks.rs::a_checkin_without_a_kiosks_credential_counts_for_nothing`,
+`crates/pop-server/tests/kiosks.rs::a_revoked_kiosk_vouches_for_nothing_at_once`,
+`crates/pop-server/tests/kiosks.rs::a_checkin_is_not_an_audit_entry`.
+
 **Proxies.** Forwarding headers (`Forwarded`, `X-Forwarded-For`) are
 believed only from `access.trusted_proxies`.
-- From any other peer they make the request remote.
+- From any other peer they make the request remote, and a kiosk's check-in
+  through one has no address at all.
   `crates/pop-server/src/access.rs::tests::forwarding_headers_from_an_untrusted_peer_make_a_request_remote`,
-  `crates/pop-server/tests/access.rs::a_local_only_route_refuses_what_an_unnamed_proxy_passes_on`.
+  `crates/pop-server/tests/access.rs::forwarding_headers_count_only_from_a_trusted_proxy_and_only_one_kind`.
 - From a trusted proxy, the client is the rightmost address that no trusted
   proxy added. Addresses to its left were written by the client and are
   ignored.
@@ -53,41 +87,34 @@ believed only from `access.trusted_proxies`.
   `crates/pop-server/src/access.rs::tests::a_chain_of_nothing_but_trusted_proxies_is_remote`,
   `crates/pop-server/src/access.rs::tests::a_forwarding_header_that_cannot_be_read_is_remote`.
 - A request carrying both headers is remote, because a client could have
-  written either one. Before this was fixed, a client could pass as local
-  through a proxy that set `Forwarded` and passed on `X-Forwarded-For`.
-  `crates/pop-server/src/access.rs::tests::a_request_with_both_forwarding_headers_is_remote`,
-  `crates/pop-server/tests/access.rs::a_local_only_route_refuses_a_client_that_forges_one_forwarding_header_beside_another`.
+  written either one.
+  `crates/pop-server/src/access.rs::tests::a_request_with_both_forwarding_headers_is_remote`.
 
-**What only the space can do.**
-- No route that controls a printer is reachable from outside the space. The
-  check enumerates every route in the real table, and it is self-tested
-  with a deliberately mis-marked route.
-  `crates/pop-server/tests/access.rs::no_route_that_controls_a_printer_is_reachable_from_outside`,
-  `crates/pop-server/tests/access.rs::the_check_fails_a_printer_route_marked_reachable_from_anywhere`.
-- Every local-only route in the real table refuses a remote request.
-  `crates/pop-server/tests/access.rs::every_local_only_route_of_the_real_table_refuses_a_remote_request`.
-- Today those routes are:
-  - adding and declining a printer from BAM!
-    (`crates/pop-server/tests/tower.rs::which_printers_the_tower_runs_is_decided_only_at_the_space`);
-  - entering a Bambu access code
-    (`crates/pop-server/tests/printers.rs::a_code_is_entered_only_from_inside_the_space`);
-  - setting, clearing and testing the Discord webhook
-    (`crates/pop-server/tests/notify.rs::where_notices_go_is_set_only_at_the_space_and_only_by_an_admin`).
-- No route to start, pause, stop or resume a print exists yet. When one
-  does, the enumeration above covers it from its first commit.
+**The route table.** Every route declares what it needs, and the router is
+built from the table. No route that controls a printer needs less than
+printer-class, and no route that changes a setting less than admin-class; the
+check walks the real table and is self-tested with routes built to fail it.
+`crates/pop-server/tests/access.rs::no_route_needs_less_than_what_it_does`,
+`crates/pop-server/tests/access.rs::the_check_fails_a_printer_route_that_needs_too_little`.
+No route to start, pause, stop or resume a print exists yet; when one does,
+the check covers it from its first commit.
+
+The updater's route (`/api/updater/quiet`, #148) is for POP's own machine,
+directly: not through a proxy on it, and not from the space.
+`crates/pop-server/tests/access.rs::a_this_machine_route_is_for_this_machine_directly`.
 
 **What anyone can reach, from anywhere.** Health, status, the live stream
-(`/api/events`), signing in, and the published guides.
+(`/api/events`), signing in, a kiosk's check-in (which vouches for nothing
+without an enrolled kiosk's credential), and the published guides.
 
 The live stream carries printer names, job file names, error text and group
 notices, and every field it carries is pinned: a new one fails the test until
 someone has decided it may go out.
 `crates/pop-server/tests/public_stream.rs::the_public_stream_carries_only_reviewed_fields`.
-Whose print is whose goes out to the public only as `[public] owner_names`
-says: off (the default), nobody is named, in a printer's job or a notice; on,
-first names only. A screen signed in, or on the space's own network (the
-kiosk), sees names either way; a session cookie that is not a session counts
-for nothing.
+Whose print is whose is visibility-class: it goes to the public only as
+`[public] owner_names` says (off, the default: nobody is named; on, first
+names only), and in full to a screen signed in or local. A session cookie that
+is not a session counts for nothing.
 `crates/pop-server/tests/public_stream.rs::with_owner_names_off_the_public_sees_nobody_named`,
 `crates/pop-server/tests/public_stream.rs::with_owner_names_on_the_public_sees_first_names_only`,
 `crates/pop-server/tests/public_stream.rs::signed_in_or_at_the_space_names_are_seen_either_way`,
@@ -97,20 +124,22 @@ anything except signing in, and that check is self-tested too.
 `crates/pop-server/tests/access.rs::no_public_route_changes_anything_but_signing_in`,
 `crates/pop-server/tests/access.rs::the_check_fails_a_public_route_that_writes`.
 
-**Roles.** Every route refuses whoever its table entry does not name:
-- anonymous callers get 401 on member and admin routes;
-- members get 403 on admin routes.
-
+**Online, signed in.** Every route refuses whoever its need does not cover:
+nobody signed in gets 401 on any route that needs an account or a class, and
+a member online gets 403 on every printer and admin route.
 `crates/pop-server/tests/users.rs::every_route_refuses_whoever_it_does_not_name`,
 `crates/pop-server/tests/users.rs::every_admin_route_is_under_api_admin_and_nothing_else_is`.
 
-**An admin signed in from outside the space can:**
-- manage accounts: add them, reset passwords, change roles and deactivate;
-- write and publish guides;
-- read the audit log.
-
-They cannot control a printer, enter an access code, or change where
-notices go.
+**An admin online holds every class** (cal, #12): accounts, guides, the audit
+log, printers' settings and secrets, where notices go, kiosks, and printer
+control. Each admin sign-in from outside the space is recorded as such and
+told to the group chat.
+`crates/pop-server/tests/kiosks.rs::an_admin_signing_in_from_outside_is_told_to_the_group`,
+`crates/pop-server/tests/tower.rs::which_printers_the_tower_runs_is_decided_by_an_admin_from_anywhere`,
+`crates/pop-server/tests/printers.rs::an_admin_enters_a_code_from_anywhere`,
+`crates/pop-server/tests/notify.rs::where_notices_go_is_set_by_an_admin_from_anywhere_and_nobody_else`.
+A stolen admin password therefore reaches everything from anywhere; a second
+factor for admins online is #175 (gap 18).
 
 ## Signing in
 
@@ -124,6 +153,12 @@ notices go.
 - **Sessions end:**
   - when they expire
     (`crates/pop-server/tests/users.rs::an_expired_session_signs_nobody_in`);
+  - at a kiosk, when the screen is left alone for `[kiosk] idle_secs`: every
+    sign-in from an enrolled kiosk's browser is a kiosk session, ended by POP
+    itself, and use keeps it going
+    (`crates/pop-server/tests/kiosks.rs::a_sign_in_at_a_kiosk_ends_when_the_screen_is_left_alone`,
+    `crates/pop-server/tests/kiosks.rs::using_a_kiosk_session_keeps_it_going`,
+    `crates/pop-server/tests/kiosks.rs::a_kiosk_session_lasts_as_configured`);
   - on sign-out
     (`crates/pop-server/tests/users.rs::signing_out_ends_the_session`);
   - when the account's password is reset
@@ -141,6 +176,39 @@ notices go.
   `SameSite=Lax` and no CORS, that is POP's defence against cross-site
   request forgery.
   `crates/pop-server/tests/users.rs::a_request_that_changes_something_must_be_json`.
+  There are two exceptions. One is what slicers write with a key (#37): the upload
+  (`POST /api/files/local`), a form, as slicers send it, and Cura's select
+  after it (`POST /api/files/local/{id}`), which changes nothing. They
+  answer only a personal API key in `X-Api-Key`, a header another site's
+  form cannot set, and a member's cookie does not stand in for the key; no
+  other route a cookie reaches takes a form.
+  `crates/pop-server/tests/slicer_uploads.rs::without_its_key_an_upload_stores_nothing`,
+  `crates/pop-server/tests/slicer_uploads.rs::only_a_key_route_takes_a_form`.
+  The other is the browser's upload (#41, `POST /api/prints`), a cookie's
+  route whose body is the file, not JSON: it must be
+  `Content-Type: application/octet-stream` and name the file in
+  `X-Filename`. A form can send neither, and either alone makes a browser ask
+  POP first, which it never grants. It is the only such route
+  (`access::FILE_BODIES`).
+  `crates/pop-server/tests/prints.rs::the_browser_upload_takes_only_a_file_as_it_is`,
+  `crates/pop-server/tests/prints.rs::only_the_browser_upload_takes_a_file`,
+  `crates/pop-server/tests/prints.rs::a_browser_upload_needs_a_session_and_no_key_stands_in`.
+
+## Training
+
+Which printers a member may use, by their training (#17):
+docs/integrations/training.md.
+
+- **A member who loses training is refused at their next check**, from
+  either source, in the same session.
+  `crates/pop-server/tests/training.rs::on_the_desk_a_member_who_loses_training_is_refused_at_the_next_check`,
+  `crates/pop-server/tests/training.rs::from_cs_s_a_member_who_loses_training_is_refused_at_the_next_check`.
+- **POP keeps no member's CS:S tokens.** It asks CS:S with its own token,
+  from the client-credentials grant with `training:members`, and keeps only
+  that. `crates/pop-server/tests/training.rs::pop_asks_with_its_own_token_and_keeps_only_that`.
+- **Training is never assumed.** A member CS:S can't be asked about, or a
+  CS:S that doesn't answer, is refused, in words.
+  `crates/pop-server/tests/training.rs::a_member_cs_s_cannot_be_asked_about_is_refused_in_words`.
 
 ## Secrets
 
@@ -152,10 +220,13 @@ notices go.
 | Discord webhook URL | Database, `sealed_settings` | Sealed with the secrets key |
 | go2rtc API password | `POP_GO2RTC_PASSWORD` (or `[go2rtc] password`) | Never in the database or a backup |
 | Camera logins (#150) | Database, `printer_secrets` | Sealed with the secrets key; given only to go2rtc, in the address of the camera they were entered for |
+| Printer logins (#29, #30): OctoPrint's API key, PrusaLink's user and password or key | Database, `printer_secrets` | Sealed with the secrets key; sent only to the address they were entered for (gap 20) |
 | Camera addresses, without their password | BAM!'s `camera` field | Plain text; a password there is refused |
 | Camera addresses, with their login | go2rtc's configuration file | Plain text, readable by the go2rtc user only (gap 17) |
 | Passwords | Database | Argon2id hash only |
 | Session tokens | Database | SHA-256 hash only |
+| Sign-in providers' client secrets (#14) | `POP_SIGN_IN_<ID>_CLIENT_SECRET` (or the provider's `client_secret`) | Never in the database or a backup; never in a log |
+| Personal API keys (#13) | Database, `api_keys` | SHA-256 hash only, with a short prefix to tell them apart |
 
 **The secrets key** must be exactly 32 bytes.
 `crates/pop-server/src/config.rs::tests::a_secrets_key_must_be_32_bytes`.
@@ -191,6 +262,65 @@ notices go.
 - Refused without a secrets key, from outside the space, for a printer
   with no camera address, and when it cannot be a login.
   `crates/pop-server/tests/printers.rs::a_camera_login_is_refused_when_it_cannot_be_kept_rightly`.
+
+**Signing in through a provider (#14, docs/integrations/sign-in.md).**
+- An ID token signs someone in only if it was signed by a key the provider
+  publishes, for POP, from that issuer, unexpired, with the nonce POP sent.
+  POP checks all of that with the token issued for this exact sign-in.
+  `crates/pop-server/tests/sign_in.rs::a_token_the_provider_did_not_sign_signs_no_one_in`,
+  `crates/pop-server/tests/sign_in.rs::a_token_for_another_client_from_another_issuer_or_expired_signs_no_one_in`.
+  The test provider signs with the `rsa` crate, not the library POP verifies
+  with.
+- A return is accepted only by the browser that began the sign-in, bound by
+  a cookie, and only once; PKCE (S256) binds the code to it as well.
+  `crates/pop-server/tests/sign_in.rs::a_return_this_browser_did_not_begin_is_refused`.
+- An account is linked to the provider's `sub`, never to an email or a
+  username, so no one takes over an account by naming themselves after it.
+  `crates/pop-server/tests/sign_in.rs::an_account_is_never_taken_over_by_naming_yourself_after_it`.
+- The browser goes back only to POP's own screens, never to an address in
+  the request.
+  `crates/pop-server/tests/sign_in.rs::only_pops_own_screens_are_gone_back_to`.
+- A provider's roles make admins only when configured, and take back only
+  what they gave: never an admin made on the desk, never the last admin.
+  `crates/pop-server/tests/sign_in.rs` (the roles tests); gap 21.
+- POP's requests to the provider follow no redirects.
+
+**Personal API keys (#13).**
+- Shown once, when made, and kept only as their SHA-256: not in the
+  database, the list, or the audit log. On screen they are marked so a
+  feedback screenshot hides them, and the backstop catches one anywhere
+  else (`pop_…`).
+  `crates/pop-server/tests/api_keys.rs::a_key_is_shown_once_and_kept_only_as_a_hash`,
+  `web/src/lib/phone/Keys.test.ts`, `web/src/lib/feedback/redact.test.ts`.
+- Good only on routes marked for keys (`Need::Key`: what a slicer reads
+  and sends as OctoPrint's, #37: the connection test, the upload, and
+  what Cura's plugin reads besides, none of which reaches a printer). On every other route, a request carrying a live
+  admin's key is answered exactly as the same request without it, inside
+  the space and outside: a key reaches nothing local-only, controls no
+  printer, changes no setting, and a session does not stand in for one.
+  `crates/pop-server/tests/api_keys.rs::a_key_adds_nothing_to_any_route_but_the_slicers`.
+- Refused once revoked, or while their owner's account is deactivated;
+  only their owner can revoke them, and each person has at most twenty.
+  `crates/pop-server/tests/api_keys.rs`.
+- In a slicer's settings and on the space's network as written: the same
+  exposure as an OctoPrint key (gap 20). A key can only send files and read
+  its owner's prints, and its owner can revoke it at once.
+
+**Printer logins (#29, #30).**
+- Entered on the desk by an admin and sealed like a camera login, bound to
+  their printer and to being a printer login: one sealed as a printer login
+  does not open as a camera login, and neither shows in the audit log.
+  `crates/pop-server/tests/printers.rs::a_prusalink_login_is_entered_kept_sealed_bound_recorded_and_removed`.
+- Bound to the address BAM! gave the printer when the login was entered.
+  Given another, POP does not sign in there with it: no API key is sent, no
+  Digest answered, and the desk asks for it again.
+  `crates/pop-server/tests/printer_logins.rs::a_login_is_not_given_to_an_address_it_was_not_entered_for`.
+- OctoPrint takes a key only; refused without a secrets key, signed out,
+  for a printer that connects some other way, and when it cannot be one.
+  `crates/pop-server/tests/printers.rs::octoprint_takes_an_api_key_and_nothing_else`,
+  `crates/pop-server/tests/printers.rs::a_printer_login_is_refused_when_it_cannot_be_kept_rightly`.
+- Never in a log or a panic: `Login`'s Debug hides the secret.
+  `crates/pop-printers/src/prusalink.rs::tests::a_login_never_shows_its_secret`.
 
 **Automatic upgrades (#148, docs/upgrades.md).** Off unless turned on. The
 updater runs as root, since it replaces POP's binary and restarts it, so
@@ -253,9 +383,9 @@ on BAM! without naming its address.
   `crates/pop-integrations/tests/go2rtc.rs::whether_go2rtc_asks_for_its_password_is_seen`.
 - A wrong go2rtc password is said as such on `/healthz`, and nothing goes in.
   `crates/pop-server/tests/cameras.rs::a_wrong_go2rtc_password_is_said_and_cameras_read_unknown`.
-- Watching is for members, and for anyone at the space without signing in
-  (the kiosk, until kiosk sessions: #58); from outside, only members. Only a
-  tower printer's camera: no go2rtc stream can be named.
+- Watching is visibility-class (#12): anyone local, signed in or not, and any
+  member online; nobody else. Only a tower printer's camera: no go2rtc
+  stream can be named.
   `crates/pop-server/tests/cameras.rs::only_members_watch_and_only_a_tower_printers_camera`,
   `crates/pop-server/tests/cameras.rs::the_space_watches_without_signing_in_and_outside_does_not`.
 - Watching is read-only: nothing a viewer sends reaches go2rtc but a codec
@@ -306,6 +436,25 @@ Anyone in the space can touch the kiosk, so it is treated as public.
   untouched, but not while someone is using it.
   `web/src/lib/tower/HandView.test.ts › "goes back when asked, and when left alone"`,
   `web/src/lib/tower/HandView.test.ts › "is not sent back while someone is using it"`.
+- **A card tap signs in only at the kiosk whose reader it was** (#18, #19),
+  and a tap at a reader no kiosk has signs in nowhere.
+  `crates/pop-server/tests/card_sign_in.rs::a_tap_is_for_its_own_kiosk_and_for_no_other`.
+- **Only a lease the edge sealed for POP signs anyone in** (#18). One that
+  is unsigned, sealed with another key, or a copy of one already had, signs
+  nobody in, on the broker as in POP's own code.
+  `crates/pop-integrations/src/css_device.rs::tests::an_unsigned_or_wrongly_sealed_or_replayed_lease_signs_nobody_in`,
+  `crates/pop-integrations/tests/css_device.rs::an_unsigned_lease_on_the_broker_is_no_tap`,
+  `crates/pop-server/tests/card_sign_in.rs::a_sealed_lease_on_the_broker_reaches_its_kiosk_and_a_forged_one_does_not`.
+- **The tap's routes answer only an enrolled kiosk's credential**, and a
+  session, even an admin's, is not one.
+  `crates/pop-server/tests/users.rs::every_route_refuses_whoever_it_does_not_name`.
+- **A card sign-in never makes or takes away an admin.** A lease names no
+  roles; only a browser sign-in's ID token does.
+  `crates/pop-server/tests/card_sign_in.rs::a_card_sign_in_never_makes_or_unmakes_an_admin`.
+- **POP's command key is kept sealed**, with its other secrets, and never
+  shown.
+  `crates/pop-server/tests/card_sign_in.rs::pops_identity_is_kept_sealed_and_never_replaced`,
+  `crates/pop-server/src/css_device.rs::tests::the_token_and_key_are_never_shown`.
 
 ## Guides
 
@@ -325,6 +474,37 @@ Anyone in the space can touch the kiosk, so it is treated as public.
   guides to be indexed.
   `crates/pop-server/tests/server.rs::no_screen_is_indexed_but_the_public_guides_when_allowed`,
   `crates/pop-server/tests/public_guides.rs::the_license_is_shown_and_indexing_is_off_unless_allowed`.
+
+## Prints waiting to be sent
+
+- **A member sees, and deletes, only their own prints; an admin, everyone's.**
+  Someone else's print, and its picture, are not found, with the same
+  answer as a print that does not exist.
+  `crates/pop-server/tests/prints.rs::a_member_sees_and_deletes_only_their_own`.
+- **A print's file is named by a random id, never by its upload's name**,
+  which is kept only to show, its last path part alone, so an uploaded name
+  cannot reach outside `files/prints/`.
+  `crates/pop-server/src/prints.rs::tests::a_name_is_its_last_part_and_says_what_it_is`,
+  `crates/pop-server/tests/prints.rs::a_print_is_kept_whole_with_what_its_slicer_wrote`.
+- **An upload is refused as soon as it passes the size limit**, and leaves
+  nothing behind, whole or cut short.
+  `crates/pop-server/tests/slicer_uploads.rs::a_print_past_the_limit_is_refused_as_it_arrives_and_leaves_nothing`,
+  `crates/pop-server/tests/slicer_uploads.rs::an_upload_cut_short_leaves_nothing`.
+- **A member's waiting prints are limited in size, number and total**, and
+  two uploads at once cannot both take the last place.
+  `crates/pop-server/tests/prints.rs::a_member_may_have_so_many_waiting_and_so_much`,
+  `crates/pop-server/tests/prints.rs::two_uploads_at_once_cannot_both_take_the_last_place`.
+- **An archive cannot make POP decompress more than it allows.** Each size
+  is checked before decompressing, and an entry that grows past what it
+  says is refused one byte past it.
+  `crates/pop-gcode/tests/threemf.rs::a_zip_bomb_is_refused_when_it_says_too_much_and_when_it_lies`,
+  `crates/pop-gcode/tests/threemf.rs::the_gcode_limit_is_for_all_plates_together`,
+  `crates/pop-gcode/tests/threemf.rs::the_reader_survives_whatever_an_archive_holds`.
+- **What a slicer wrote is its uploader's claim.** The printer model,
+  material and grams are read from comments anyone can write. They choose
+  what to offer and say what a print needs; nothing trusts them further.
+- **A print waiting too long is deleted, and its owner told.**
+  `crates/pop-server/tests/prints.rs::a_print_waiting_too_long_is_deleted_and_its_owner_told`.
 
 ## The audit log
 
@@ -401,17 +581,18 @@ docs/integrations/github-feedback.md), so what a report carries is public.
 Each of these is true of POP today, or untested, and none is claimed above.
 
 **Reach.**
-1. **Kiosk sessions do not exist yet (#12).** "Local" means only the
-   network. Anyone on the space's network, not just the kiosk, can use
-   local-only routes once signed in as an admin. Tracked in #131.
-2. **Anything that reaches POP from its own machine is local.** That
-   includes an SSH tunnel or a tunnel daemon that adds no forwarding header.
-   For remote watching, use a proxy that sets one forwarding header, and
-   name it in `trusted_proxies`. Tracked in #132.
-3. **Three local-only routes have no test that fails if they are re-marked
-   as reachable from anywhere:** reading the notification settings, clearing
-   the webhook, and testing it. The enumeration test covers only routes that
-   control printers. Tracked in #133.
+1. **Superseded (#12).** This gap asked that the kiosk alone, and not any
+   other device on the space's network, could use the space's routes (#131).
+   cal decided otherwise on #12: a device on the space's network holds the
+   same classes as the kiosk, and a network counts only while an enrolled
+   kiosk vouches for it. See "Classes, local and online".
+2. **Closed (#12).** POP's own machine was local by its address, tunnels
+   included (#132); now nothing is local without a kiosk's check-in from its
+   network. `crates/pop-server/src/access.rs::tests::this_machine_is_not_the_space_by_itself`.
+3. **Closed (#12).** The settings routes had no test that failed if they
+   were opened up (#133); now every route that changes a setting must need
+   admin-class, which the table check enforces and its self-test proves.
+   `crates/pop-server/tests/access.rs::the_check_fails_a_printer_route_that_needs_too_little`.
 4. **Closed (#134).** The live stream's fields are pinned, and owners'
    names on it follow `[public] owner_names`; see "What anyone can reach".
 
@@ -419,8 +600,9 @@ Each of these is true of POP today, or untested, and none is claimed above.
 5. **There is no rate limit or lockout on signing in.** Every failed try
    costs an Argon2 hash and adds an audit row. Tracked in #135.
 6. **The session cookie is not `Secure` (#93), and lasts 30 days.** Expired
-   sessions are never deleted. A sign-in at the kiosk's browser lasts until
-   someone signs out; there is no idle sign-out. Tracked in #136.
+   sessions are never deleted. (A sign-in at an enrolled kiosk now ends left
+   alone, #12; one on a kiosk that is not enrolled is an ordinary session.)
+   Tracked in #136.
 7. **The Argon2 parameters are the library's defaults**, and untested.
    **Equal timing** for unknown, deactivated and wrong-password sign-ins is
    intended, and untested. Tracked in #137.
@@ -459,3 +641,52 @@ Each of these is true of POP today, or untested, and none is claimed above.
     POP does not set the file's permissions; docs/deployment.md installs
     it `0600`, owned by the go2rtc user, and go2rtc's unit runs with
     `UMask=0077`.
+
+**Admins and kiosks (#12).**
+18. **An admin online needs only a password.** An admin signed in from
+    outside the space holds every class, so a stolen admin password reaches
+    everything from anywhere. Each such sign-in is told to the group chat, so
+    it is seen, but nothing refuses it. A second factor is #175.
+19. **A kiosk's credential vouches wherever it is used.** It is a cookie, and
+    on a space network served over plain HTTP it crosses the network in the
+    clear. Copied to another device, it makes that device's network the
+    space's: harmless on the kiosk's own network, which is already local, but
+    it would make another configured network local too. Serve POP over HTTPS
+    at the space (docs/remote-access.md), configure only the networks that
+    are the space, and revoke a kiosk you suspect on the desk.
+20. **An OctoPrint API key crosses the space's network as written.** POP
+    talks to OctoPrint and PrusaLink over the address BAM! gives, which on
+    a printer's own network is usually plain HTTP. PrusaLink on the printer
+    uses HTTP Digest, which never sends its password; an API key (OctoPrint,
+    or PrusaLink on a Raspberry Pi) is in every request, readable by anyone
+    who can watch that network. Give the printer an `https://` address where
+    its host offers one, keep printers on a network members' devices do not
+    share, and use a key that can only watch and print, not administer.
+
+21. **A provider's role taken away reaches POP only at the next sign-in.**
+    POP reads a provider's roles from the ID token at sign-in. Someone made
+    an admin by `admin_roles` stays one, with any session they hold, until
+    they next sign in through that provider. Remove them on the desk too when
+    it matters at once.
+22. **POP's OpenID Connect library depends on the `rsa` crate**, which has a
+    published timing weakness (RUSTSEC-2023-0071) in operations with a
+    private key. POP only verifies signatures with it, using the provider's
+    public key, which that weakness does not touch.
+
+**Card sign-in (#18).**
+23. **POP believes CS:S's edge about who tapped, and where.** A lease is
+    sealed with POP's command key, which CS:S hands the edge so that it can
+    seal for POP. Whoever holds the edge, or CS:S, can sign any member in at
+    any kiosk. Whoever can only publish on the space's broker can sign nobody
+    in, and can only stop POP hearing the edge. Keep the edge's machine as
+    you keep CS:S's, and give the broker logins
+    (docs/integrations/card-sign-in.md).
+
+**Training.**
+24. **POP's own CS:S token reads every member's training.** That is what
+    `training:members` is for, and why POP keeps no member's tokens; but
+    whoever reads POP's client secret, in `/etc/pop/pop.env`, can read every
+    member's training too. Grant the scope to POP alone.
+25. **Nothing runs a printer yet, so nothing calls the check but its own
+    route** (`GET /api/printers/{bam_id}/training`). Each printer action, as
+    it comes, must call `training::may_use` before acting, and test it.

@@ -53,6 +53,100 @@ pub struct GroupNotice {
     pub without_owner: String,
 }
 
+/// `GET /api/printers/{bam_id}/training`: whether the signed-in member may
+/// use a printer, by its training (#17), and if not, why, in words for them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct PrinterTraining {
+    pub may_use: bool,
+    pub reason: Option<String>,
+}
+
+/// How a print's plate, by the printer model its slicer wrote, fits a
+/// printer, by the model BAM! gives it (#24).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelFit {
+    /// The same model, as the two are written.
+    Same,
+    /// A model an admin said is this printer's.
+    Alias,
+    /// Sliced for another printer.
+    Other,
+    /// The file does not say what it was sliced for.
+    FileSaysNone,
+    /// BAM! does not say what model the printer is.
+    PrinterSaysNone,
+}
+
+impl ModelFit {
+    /// Whether the file was sliced for this printer: the same model, or one
+    /// an admin said is.
+    pub fn fits(self) -> bool {
+        matches!(self, Self::Same | Self::Alias)
+    }
+}
+
+/// One plate's fit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct PlateFit {
+    pub index: u32,
+    pub fit: ModelFit,
+}
+
+/// `GET /api/prints/{id}/printers` (#24): each printer on the tower, and
+/// how each of the print's plates fits it. Printers every plate fits come
+/// first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct PrintPrinter {
+    /// Its BAM! id.
+    pub id: String,
+    pub name: String,
+    /// Its model, as BAM! gives it.
+    pub model: Option<String>,
+    pub plates: Vec<PlateFit>,
+    /// Every plate was sliced for it.
+    pub fits: bool,
+}
+
+/// An admin's word that a model a slicer writes is a printer's model (#24):
+/// slicers name the same printer differently.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ModelAlias {
+    #[ts(type = "number")]
+    pub id: i64,
+    /// As a slicer writes it: "ENDER3V2".
+    pub file_model: String,
+    /// As BAM! gives the printer's: "Ender-3 V2".
+    pub printer_model: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+}
+
+/// `POST /api/admin/model-aliases`.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct NewModelAlias {
+    pub file_model: String,
+    pub printer_model: String,
+}
+
+/// A model in waiting prints that no printer on the tower fits, and how
+/// many waiting prints name it: what an admin may want an alias for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct UnmatchedModel {
+    pub file_model: String,
+    #[ts(type = "number")]
+    pub prints: i64,
+}
+
+/// `GET /api/admin/models` (#24): the aliases, the models of the printers
+/// on the tower, and the models waiting prints name that none fits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct PrinterModels {
+    pub aliases: Vec<ModelAlias>,
+    pub printers: Vec<String>,
+    pub unmatched: Vec<UnmatchedModel>,
+}
+
 /// A printer the tower runs, as every screen shows it (#49).
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct TowerPrinter {
@@ -62,7 +156,7 @@ pub struct TowerPrinter {
     /// As its driver last reported; offline when POP has no driver for it.
     pub state: pop_printers::PrinterState,
     /// Whether POP has a driver for how this printer connects. When it has
-    /// not (OctoPrint, PrusaLink and USB, so far), the printer is listed but
+    /// not (a Bambu printer whose access code POP lacks), the printer is listed but
     /// always reads offline.
     pub watched: bool,
     /// What it prints with, from BAM!.
@@ -72,6 +166,163 @@ pub struct TowerPrinter {
     /// Whether it has a camera a member can watch (#61): one in BAM!, and a
     /// go2rtc to serve it.
     pub camera: bool,
+    /// The print on its bed, until someone says it is cleared (#36, #47);
+    /// none when the bed is clear. Its owner is named as the job's is.
+    pub on_bed: Option<OnBed>,
+    /// Who waits for it (#46), when anyone does.
+    pub line: Option<Line>,
+    /// Where it is on the drawing of its print (#95), when POP sent the
+    /// print and has a drawing of it: `GET /api/printers/{id}/drawing`.
+    pub drawing: Option<DrawingNow>,
+}
+
+/// Where a printer is on the drawing of its print (#95).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
+pub struct DrawingNow {
+    /// The layer it is on, from 0, of `layers`.
+    pub layer: u32,
+    pub layers: u32,
+    /// How far along that layer, by length, from 0 to 1.
+    pub fraction: f32,
+    /// The nozzle's place on the bed in millimetres, when its place in the
+    /// file says.
+    pub nozzle: Option<[f32; 2]>,
+    /// Reckoned from its layer or its progress, not its place in the file:
+    /// the screens say it is approximate.
+    pub approximate: bool,
+    /// It isn't printing, or says it is while its place in the file stands
+    /// still: the drawing stops and dims.
+    pub stopped: bool,
+}
+
+/// A busy printer's line (#46).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct Line {
+    /// How many wait, not counting whose turn it is.
+    pub waiting: u32,
+    /// Whose turn it is, when the printer is held for someone.
+    pub turn: Option<Turn>,
+}
+
+/// The printer is held for someone (#46).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct Turn {
+    /// Whose turn, named as a print's owner is.
+    pub owner: String,
+    /// Held until then.
+    #[ts(type = "number")]
+    pub until: i64,
+}
+
+/// A check that can stop a print being sent (#43, #44).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckKind {
+    /// Is the member trained on this printer (#17)?
+    Training,
+    /// Does the printer take the print's filament?
+    Material,
+    /// Was the file sliced for this printer (#24)?
+    Model,
+    /// Is the last print off the bed (#36)?
+    BedCleared,
+}
+
+/// What a check does when it fails (#43).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckMode {
+    /// Not run.
+    Off,
+    /// Shown to the member, who may carry on; carrying on is audited.
+    Warn,
+    /// Stops the print.
+    Block,
+}
+
+/// One check's result, for the member (#43).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct PrintCheck {
+    pub check: CheckKind,
+    pub mode: CheckMode,
+    pub passed: bool,
+    /// Why, in words a member understands, naming the check: "Training: you
+    /// need Prusa training for this printer."
+    pub reason: String,
+}
+
+/// Every check for sending a print to a printer (#43): whether it may go,
+/// and what the member is warned of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct CheckVerdict {
+    /// Every check that ran, failed or not, in a fixed order.
+    pub results: Vec<PrintCheck>,
+    /// A check set to block failed: it may not go.
+    pub blocked: bool,
+    /// A check set to warn failed: the member may carry on, and that is
+    /// audited.
+    pub warned: bool,
+}
+
+/// A check's setting, tower-wide or for one printer (#43).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct CheckSetting {
+    pub check: CheckKind,
+    pub mode: CheckMode,
+}
+
+/// A printer's own setting for a check, over the tower's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct CheckOverride {
+    /// The printer's BAM! id.
+    pub printer: String,
+    pub check: CheckKind,
+    pub mode: CheckMode,
+}
+
+/// `GET /api/admin/checks` (#43).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct CheckSettings {
+    /// Every check, tower-wide.
+    pub tower: Vec<CheckSetting>,
+    pub overrides: Vec<CheckOverride>,
+}
+
+/// `PUT /api/admin/checks/{check}` and
+/// `PUT /api/admin/printers/{bam_id}/checks/{check}`: a check's mode. For a
+/// printer, null takes its own setting away, so the tower's applies.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct NewCheckMode {
+    pub mode: Option<CheckMode>,
+}
+
+/// Prints sent through POP since a time (#88).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct Numbers {
+    #[ts(type = "number")]
+    pub started: i64,
+    /// Of those, the ones whose printer stopped for a hand.
+    #[ts(type = "number")]
+    pub needed_hand: i64,
+    /// Filament, as their files said they would use: what is known of it.
+    pub grams: f64,
+}
+
+/// `GET /api/admin/numbers` (#88): today, and the past week.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct TodaysNumbers {
+    pub today: Numbers,
+    pub week: Numbers,
+}
+
+/// A print on a printer's bed (#36).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct OnBed {
+    /// The print, as its driver named it, when it did.
+    pub job: Option<pop_printers::Job>,
+    /// When POP first saw it there.
+    #[ts(type = "number")]
+    pub since: i64,
 }
 
 /// One message on the live-update stream (`GET /api/events`).
@@ -291,6 +542,20 @@ pub enum AuditKind {
     CameraLoginSet,
     /// A camera's login was removed from POP.
     CameraLoginCleared,
+    /// A printer's own login was entered in POP (never the secret) (#29, #30).
+    PrinterLoginSet,
+    /// A printer's own login was removed from POP.
+    PrinterLoginCleared,
+    /// Someone made a personal API key (never the key) (#13).
+    ApiKeyCreated,
+    /// Someone revoked one of their API keys.
+    ApiKeyRevoked,
+    /// An admin enrolled a kiosk (#12).
+    KioskEnrolled,
+    /// An admin revoked a kiosk.
+    KioskRevoked,
+    /// An admin set or cleared a kiosk's card reader (#19).
+    KioskReaderSet,
     /// The updater looked for a release (#148).
     UpdateChecked,
     /// The updater found one, and waited: a print, or outside its hours.
@@ -338,6 +603,27 @@ pub enum AuditKind {
     /// Someone watching flagged that something looks wrong with a printer
     /// (#63), and the group chat was told.
     ProblemReported,
+    /// A member's print was stored, to wait until they send it (#40).
+    PrintStored,
+    /// A waiting print was deleted, by its owner or an admin.
+    PrintDeleted,
+    /// A print waited unsent longer than prints.keep_days: its file was
+    /// deleted and its owner told.
+    PrintExpired,
+    /// An admin said a model a slicer writes is a printer's model (#24).
+    ModelAliasAdded,
+    /// An admin took such an alias away.
+    ModelAliasRemoved,
+    /// Someone said a printer's bed is cleared (#47).
+    BedCleared,
+    /// An admin set how a check behaves, tower-wide or for a printer (#43).
+    CheckModeSet,
+    /// A member sent a print past a check that warned (#43).
+    ChecksOverridden,
+    /// A member sent a print to a printer, and it started (#45).
+    PrintSent,
+    /// An admin set a setting on the desk, or set it back (#89).
+    SettingChanged,
     /// A kind this build does not know, written by a newer POP. Shown, never
     /// hidden.
     Other,
@@ -391,6 +677,12 @@ pub struct AdminPrinter {
     pub camera_login_fits: bool,
     /// Whether POP holds a login for its camera (#150).
     pub camera_login: bool,
+    /// Whether it is reached through a host that may ask for a login of its
+    /// own: OctoPrint (an API key) or PrusaLink (a user and password, or a
+    /// key) (#29, #30).
+    pub printer_login_fits: bool,
+    /// Whether POP holds that login, for the address BAM! gives now.
+    pub printer_login: bool,
 }
 
 /// Whether a printer's camera works, as go2rtc last showed it (#66).
@@ -457,6 +749,123 @@ pub struct CameraLoginBody {
     pub password: String,
 }
 
+/// A print waiting to be sent (#40), or one that expired unsent, as its
+/// owner sees it and as admins do.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct Print {
+    pub id: String,
+    pub owner: PrintOwner,
+    /// As it was uploaded.
+    pub filename: String,
+    pub format: PrintFormat,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    /// When it is deleted if it has not been sent.
+    #[ts(type = "number")]
+    pub expires_at: i64,
+    /// When it expired unsent and its file was deleted. It is listed, to
+    /// tell its owner, until they dismiss it.
+    #[ts(type = "number | null")]
+    pub expired_at: Option<i64>,
+    pub plates: Vec<PrintPlate>,
+    /// Its owner is sent a personal message when it is done or needs a hand
+    /// (#62). Null where POP sends no personal messages (#70), so there is
+    /// nothing to ask for.
+    pub tell_me: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PrintOwner {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub enum PrintFormat {
+    #[serde(rename = "gcode")]
+    Gcode,
+    #[serde(rename = "gcode.3mf")]
+    Gcode3mf,
+    /// Binary G-code (#206).
+    #[serde(rename = "bgcode")]
+    Bgcode,
+}
+
+/// One plate of a print: plain G-code is one plate. What its slicer wrote,
+/// each value missing where the file does not say (pop_gcode).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PrintPlate {
+    pub index: u32,
+    /// The slicer and its version: "PrusaSlicer 2.9.4".
+    pub slicer: Option<String>,
+    pub printer_model: Option<String>,
+    pub nozzles_mm: Vec<f64>,
+    #[ts(type = "number | null")]
+    pub estimated_seconds: Option<u64>,
+    pub filaments: Vec<PrintFilament>,
+    pub total_grams: Option<f64>,
+    /// Whether the slicer drew a picture of the plate: GET
+    /// /api/prints/{id}/plates/{index}/thumbnail.
+    pub has_thumbnail: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PrintFilament {
+    /// The extruder or slot, from 0.
+    pub slot: u32,
+    pub material: Option<String>,
+    /// `#RRGGBB` or `#RRGGBBAA`.
+    pub color: Option<String>,
+    pub grams: Option<f64>,
+}
+
+/// One of a person's API keys, as they see it (#13): never the key itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ApiKey {
+    #[ts(type = "number")]
+    pub id: i64,
+    /// What it is for, as its owner named it.
+    pub name: String,
+    /// Its first characters, to tell it apart.
+    pub prefix: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    #[ts(type = "number | null")]
+    pub last_used_at: Option<i64>,
+    /// When it was revoked; it is refused from then on.
+    #[ts(type = "number | null")]
+    pub revoked_at: Option<i64>,
+}
+
+/// `POST /api/keys`.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct NewApiKey {
+    pub name: String,
+}
+
+/// `POST /api/keys`'s answer: the only time the key itself is shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct CreatedApiKey {
+    pub key: ApiKey,
+    pub secret: String,
+}
+
+/// `PUT /api/admin/printers/{bam_id}/printer-login` (#29, #30): an API key,
+/// or a user and password for PrusaLink on the printer itself. One or the
+/// other, never both.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct PrinterLoginBody {
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
 /// `GET /api/updater/quiet` (#148): for the updater, from this machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct UpdaterQuiet {
@@ -489,6 +898,47 @@ pub struct UpdaterEvent {
     /// The release it concerned, `v0.2.0`.
     pub version: Option<String>,
     pub summary: String,
+}
+
+/// `GET /api/session` (#12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct SessionInfo {
+    pub user: User,
+    /// At a kiosk: how long the session lasts with the screen left alone, in
+    /// seconds. None elsewhere.
+    pub idle_secs: Option<u32>,
+}
+
+/// `POST /api/admin/kiosks` (#12): make this browser a kiosk.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct NewKiosk {
+    /// What to call it on the desk: "The tower".
+    pub name: String,
+}
+
+/// An enrolled kiosk, as the desk lists it (#12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct Kiosk {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub name: String,
+    /// Unix seconds.
+    #[ts(type = "number")]
+    pub enrolled_at: i64,
+    pub revoked: bool,
+    /// Its last check-in, in Unix seconds, and the address it came from.
+    #[ts(type = "number | null")]
+    pub last_seen_at: Option<i64>,
+    pub last_address: Option<String>,
+    /// The CS:S resource its card reader is (#19), if it has one.
+    pub card_resource: Option<String>,
+}
+
+/// `PUT /api/admin/kiosks/{id}/card-reader` (#19): the CS:S resource a
+/// kiosk's card reader is, as the reader names it; empty for none.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct KioskCardReader {
+    pub resource: String,
 }
 
 /// The body of every API error.
@@ -571,8 +1021,19 @@ pub struct GuideSummary {
     pub title: String,
     pub summary: String,
     pub status: GuideStatus,
+    /// Published, with edits members don't see yet (#74).
+    pub changed: bool,
     #[ts(type = "number")]
     pub updated_at: i64,
+}
+
+/// `GET /api/admin/guides/{slug}`: a guide as it is being edited (#74).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct AdminGuide {
+    #[serde(flatten)]
+    pub guide: Guide,
+    /// Published, with edits members don't see yet.
+    pub changed: bool,
 }
 
 /// One thing wrong with a guide, naming the step when it is one step's.
@@ -648,4 +1109,92 @@ pub struct ErrorGuide {
 #[serde(deny_unknown_fields)]
 pub struct LinkGuide {
     pub guide: Option<String>,
+}
+
+/// How a member's personal messages reach them (#70).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MessagesVia {
+    /// CS:S's relay: they choose where and which in CS:S, and POP keeps no
+    /// address.
+    Relay,
+    /// POP's own email, to the address they confirm here.
+    Email,
+    /// POP sends none.
+    None,
+}
+
+/// `GET /api/me/messages`: how a member's messages reach them (#70).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct MyMessages {
+    pub via: MessagesVia,
+    /// With the relay, whose: "CS:S".
+    pub relay: Option<String>,
+    /// By email, the address they gave, if any.
+    pub email: Option<MyEmail>,
+    /// By email, each kind and whether they want it. Empty otherwise.
+    pub kinds: Vec<MessageKind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct MyEmail {
+    pub address: String,
+    /// They followed the link POP sent there; until then, nothing is sent.
+    pub confirmed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct MessageKind {
+    /// `print.done`.
+    pub kind: String,
+    /// "Your print is done".
+    pub label: String,
+    pub wanted: bool,
+}
+
+/// `PUT /api/me/messages/email`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct NewEmail {
+    pub address: String,
+}
+
+/// `POST /api/messages/confirm`: the token from the link POP emailed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct ConfirmEmail {
+    pub token: String,
+}
+
+/// `PUT /api/me/messages/kinds/{kind}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+pub struct WantKind {
+    pub wanted: bool,
+}
+
+/// `GET /api/push/key`: POP's key, for a phone to subscribe for alerts
+/// with (#70): uncompressed P-256, base64url.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct PushKey {
+    pub key: String,
+}
+
+/// `POST /api/me/push`: a phone's push subscription, as the browser's
+/// `PushSubscription.toJSON()` gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct PushSubscription {
+    pub endpoint: String,
+    pub keys: PushKeys,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct PushKeys {
+    /// The phone's P-256 key, base64url.
+    pub p256dh: String,
+    /// Its 16-byte auth secret, base64url.
+    pub auth: String,
+}
+
+/// `DELETE /api/me/push`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct PushUnsubscribe {
+    pub endpoint: String,
 }

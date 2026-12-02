@@ -22,7 +22,7 @@ use sqlx::SqlitePool;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    api::{Guide, GuideProblem, GuideStatus, GuideStep, GuideSummary, Then},
+    api::{AdminGuide, Guide, GuideProblem, GuideStatus, GuideStep, GuideSummary, Then},
     users::now,
 };
 
@@ -259,29 +259,94 @@ pub async fn image_ids(db: &SqlitePool, guide_id: i64) -> Result<BTreeSet<String
     Ok(ids.into_iter().collect())
 }
 
-/// Every guide, by title.
+/// Every guide, by title: as it is being edited, or, `only_published`,
+/// the published ones as members see them (#74).
 pub async fn list(db: &SqlitePool, only_published: bool) -> Result<Vec<GuideSummary>, sqlx::Error> {
-    let rows: Vec<(String, String, String, String, i64)> = sqlx::query_as(
-        "SELECT slug, title, status, body, updated_at FROM guides ORDER BY title COLLATE NOCASE",
+    type Row = (
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        i64,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT slug, title, status, body, live_title, live_body, updated_at FROM guides",
     )
     .fetch_all(db)
     .await?;
-    Ok(rows
+    let summary = |body: &str| {
+        serde_json::from_str::<StoredBody>(body)
+            .map(|b| b.summary)
+            .unwrap_or_default()
+    };
+    let mut out: Vec<GuideSummary> = rows
         .into_iter()
-        .map(|(slug, title, status, body, updated_at)| GuideSummary {
-            slug,
-            title,
-            summary: serde_json::from_str::<StoredBody>(&body)
-                .map(|b| b.summary)
-                .unwrap_or_default(),
-            status: status_from(&status),
-            updated_at,
-        })
-        .filter(|g| !only_published || g.status == GuideStatus::Published)
-        .collect())
+        .filter_map(
+            |(slug, title, status, body, live_title, live_body, updated_at)| {
+                let changed = live_body.as_deref().is_some_and(|l| l != body)
+                    || live_title.as_deref().is_some_and(|l| l != title);
+                if only_published {
+                    let (title, body) = (live_title?, live_body?);
+                    return Some(GuideSummary {
+                        slug,
+                        summary: summary(&body),
+                        title,
+                        status: GuideStatus::Published,
+                        changed: false,
+                        updated_at,
+                    });
+                }
+                Some(GuideSummary {
+                    slug,
+                    summary: summary(&body),
+                    title,
+                    status: status_from(&status),
+                    changed,
+                    updated_at,
+                })
+            },
+        )
+        .collect();
+    out.sort_by_key(|g| g.title.to_lowercase());
+    Ok(out)
 }
 
-/// The guide `slug` names exactly (not an old slug).
+/// The published guide `slug` names exactly, as members see it, however it
+/// is being edited (#74).
+pub async fn get_live(db: &SqlitePool, slug: &str) -> Result<Option<Guide>, sqlx::Error> {
+    let row: Option<(String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT slug, live_title, live_body FROM guides WHERE slug = ?")
+            .bind(slug)
+            .fetch_optional(db)
+            .await?;
+    Ok(row.and_then(|(slug, title, body)| {
+        let body: StoredBody = serde_json::from_str(&body?).ok()?;
+        Some(Guide {
+            slug,
+            title: title?,
+            status: GuideStatus::Published,
+            summary: body.summary,
+            start: body.start,
+            steps: body.steps,
+        })
+    }))
+}
+
+/// Whether the guide `slug` names exactly has edits members don't see yet.
+pub async fn changed(db: &SqlitePool, slug: &str) -> Result<bool, sqlx::Error> {
+    let c: Option<bool> = sqlx::query_scalar(
+        "SELECT live_body IS NOT NULL AND (live_body != body OR live_title != title) \
+         FROM guides WHERE slug = ?",
+    )
+    .bind(slug)
+    .fetch_optional(db)
+    .await?;
+    Ok(c.unwrap_or(false))
+}
+
+/// The guide `slug` names exactly (not an old slug), as it is being edited.
 pub async fn get(db: &SqlitePool, slug: &str) -> Result<Option<Guide>, sqlx::Error> {
     let row: Option<(String, String, String, String)> =
         sqlx::query_as("SELECT slug, title, status, body FROM guides WHERE slug = ?")
@@ -320,22 +385,26 @@ pub async fn create(db: &SqlitePool, guide: &Guide) -> Result<(), StoreError> {
         return Err(StoreError::SlugTaken);
     }
     let t = now();
+    let live = guide.status == GuideStatus::Published;
     sqlx::query(
-        "INSERT INTO guides (slug, title, status, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO guides (slug, title, status, body, live_title, live_body, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, CASE WHEN ?5 THEN ?2 END, CASE WHEN ?5 THEN ?4 END, ?6, ?6)",
     )
     .bind(&guide.slug)
     .bind(guide.title.trim())
     .bind(status_str(guide.status))
     .bind(body_json(guide))
-    .bind(t)
+    .bind(live)
     .bind(t)
     .execute(db)
     .await?;
     Ok(())
 }
 
-/// Replace the guide at `slug` with `guide`, which may rename it: the old
-/// slug is kept as a redirect.
+/// Replace the guide at `slug` with `guide` as it is being edited, which may
+/// rename it: the old slug is kept as a redirect. Published, it is what
+/// members see now; a draft, members see what they saw (#74), if anything.
+/// A slug is not edited apart: a rename is at once.
 pub async fn update(db: &SqlitePool, slug: &str, guide: &Guide) -> Result<(), StoreError> {
     let Some((id, current)) = find(db, slug).await? else {
         return Err(StoreError::NotFound);
@@ -364,19 +433,45 @@ pub async fn update(db: &SqlitePool, slug: &str, guide: &Guide) -> Result<(), St
             .execute(&mut *tx)
             .await?;
     }
+    let publish = guide.status == GuideStatus::Published;
     sqlx::query(
-        "UPDATE guides SET slug = ?, title = ?, status = ?, body = ?, updated_at = ? WHERE id = ?",
+        "UPDATE guides SET slug = ?1, title = ?2, body = ?3, updated_at = ?4, \
+         status = CASE WHEN ?5 THEN 'published' ELSE status END, \
+         live_title = CASE WHEN ?5 THEN ?2 ELSE live_title END, \
+         live_body = CASE WHEN ?5 THEN ?3 ELSE live_body END \
+         WHERE id = ?6",
     )
     .bind(&guide.slug)
     .bind(guide.title.trim())
-    .bind(status_str(guide.status))
     .bind(body_json(guide))
     .bind(now())
+    .bind(publish)
     .bind(id)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Take the guide `slug` names exactly back to a draft: members and the
+/// public no longer see it. What was being edited is kept. Whether it was
+/// published.
+pub async fn unpublish(db: &SqlitePool, slug: &str) -> Result<bool, StoreError> {
+    let Some((id, current)) = find(db, slug).await? else {
+        return Err(StoreError::NotFound);
+    };
+    if current != slug {
+        return Err(StoreError::NotFound);
+    }
+    let r = sqlx::query(
+        "UPDATE guides SET status = 'draft', live_title = NULL, live_body = NULL, updated_at = ? \
+         WHERE id = ? AND status = 'published'",
+    )
+    .bind(now())
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(r.rows_affected() > 0)
 }
 
 /// Why an image could not be kept.
@@ -550,11 +645,47 @@ pub async fn admin_list(State(state): State<AppState>) -> Response {
 
 /// `GET /api/admin/guides/{slug}`.
 pub async fn admin_get(State(state): State<AppState>, UrlPath(slug): UrlPath<String>) -> Response {
-    match get(&state.db, &slug).await {
+    let got = async {
+        let Some(guide) = get(&state.db, &slug).await? else {
+            return Ok(None);
+        };
+        let changed = changed(&state.db, &slug).await?;
+        Ok::<_, sqlx::Error>(Some(AdminGuide { guide, changed }))
+    }
+    .await;
+    match got {
         Ok(Some(g)) => Json(g).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, "no guide has that slug"),
         Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     }
+}
+
+/// `POST /api/admin/guides/{slug}/unpublish` (#74): members and the public
+/// no longer see it; what was being edited is kept.
+pub async fn admin_unpublish(
+    State(state): State<AppState>,
+    Extension(admin): Extension<User>,
+    UrlPath(slug): UrlPath<String>,
+) -> Response {
+    match unpublish(&state.db, &slug).await {
+        Ok(true) => {}
+        Ok(false) => return error(StatusCode::CONFLICT, "that guide isn't published"),
+        Err(e) => return store_error(e, &slug),
+    }
+    let title = match get(&state.db, &slug).await {
+        Ok(Some(g)) => g.title,
+        Ok(None) => slug.clone(),
+        Err(e) => return error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
+    };
+    let summary = format!(
+        "{} took the guide {} ({slug}) back to a draft",
+        admin.name,
+        title.trim()
+    );
+    if let Err(e) = record(&state, &admin, AuditKind::GuideEdited, summary).await {
+        return error(StatusCode::SERVICE_UNAVAILABLE, e);
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// `POST /api/admin/guides`.
@@ -606,8 +737,11 @@ pub async fn admin_update(
     }
     match (before.map(|b| b.status), guide.status) {
         (Some(GuideStatus::Draft), GuideStatus::Published) => said.push("published it".into()),
+        (Some(GuideStatus::Published), GuideStatus::Published) => {
+            said.push("published the edit".into())
+        }
         (Some(GuideStatus::Published), GuideStatus::Draft) => {
-            said.push("took it back to a draft".into())
+            said.push("kept the edit as a draft: members still see the published guide".into())
         }
         _ => {}
     }
@@ -828,7 +962,7 @@ pub async fn public_get(
         }
         Err(e) => return error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     }
-    let g = match get(&state.db, &slug).await {
+    let g = match get_live(&state.db, &slug).await {
         Ok(Some(g)) => g,
         Ok(None) => return error(StatusCode::NOT_FOUND, "no published guide has that slug"),
         Err(e) => return error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),

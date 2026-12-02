@@ -115,9 +115,9 @@ fn problems(conf: &str) -> Vec<String> {
                     r.method, r.path
                 ));
             }
-            (Reach::LocalOnly, true) => {
+            (Reach::ThisMachine, true) => {
                 out.push(format!(
-                    "{} {} is the space's only, but forwarded",
+                    "{} {} is for POP's own machine only, but forwarded",
                     r.method, r.path
                 ));
             }
@@ -165,6 +165,22 @@ fn problems(conf: &str) -> Vec<String> {
     let at = |p: &str| chosen(&locs, p).map(|l| l.body.clone()).unwrap_or_default();
     if !at("/api/events").contains("proxy_buffering off") {
         out.push("the live stream is buffered, so screens see nothing until it fills".into());
+    }
+    let upload = at("/api/files/local");
+    if !upload.contains("client_max_body_size 0;")
+        || !upload.contains("proxy_request_buffering off;")
+    {
+        out.push(
+            "the slicer's upload is held to nginx's body limit, or buffered whole, before POP's own limit".into(),
+        );
+    }
+    let browser = at("/api/prints");
+    if !browser.contains("client_max_body_size 0;")
+        || !browser.contains("proxy_request_buffering off;")
+    {
+        out.push(
+            "the browser's upload is held to nginx's body limit, or buffered whole, before POP's own limit".into(),
+        );
     }
     if !at("/api/printers/x1/camera/mse").contains("Upgrade $http_upgrade") {
         out.push("the camera's WebSocket is not upgraded".into());
@@ -235,6 +251,24 @@ fn the_check_fails_an_example_that_forwards_too_much_or_forges_nothing() {
     assert_ne!(stale, conf);
     let found = problems(&stale);
     assert!(found.iter().any(|p| p.contains("/api/gone")), "{found:#?}");
+    let limited = conf.replacen("        client_max_body_size 0;\n", "", 1);
+    assert_ne!(limited, conf);
+    let found = problems(&limited);
+    assert!(
+        found.iter().any(|p| p.contains("slicer's upload")),
+        "{found:#?}"
+    );
+    let buffered = conf.replacen(
+        "location = /api/prints {\n        client_max_body_size 0;\n        proxy_request_buffering off;\n",
+        "location = /api/prints {\n        client_max_body_size 0;\n",
+        1,
+    );
+    assert_ne!(buffered, conf);
+    let found = problems(&buffered);
+    assert!(
+        found.iter().any(|p| p.contains("browser's upload")),
+        "{found:#?}"
+    );
 }
 
 #[test]

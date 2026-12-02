@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TowerPrinter } from '../generated/TowerPrinter';
 import type { PrinterState } from '../generated/PrinterState';
-import { byNeed, card, clock, countLabels, duration, firstName, jobName, list } from './need';
+import { byNeed, card, clock, countLabels, duration, firstName, jobName, lineWords, list, need } from './need';
 
 const state = (s: Partial<PrinterState> & Pick<PrinterState, 'status'>): PrinterState => ({
   progress: null,
@@ -10,6 +10,7 @@ const state = (s: Partial<PrinterState> & Pick<PrinterState, 'status'>): Printer
   job: null,
   error: null,
   held: false,
+  position: null,
   ...s,
 });
 const printer = (name: string, s: PrinterState, more: Partial<TowerPrinter> = {}): TowerPrinter => ({
@@ -18,7 +19,10 @@ const printer = (name: string, s: PrinterState, more: Partial<TowerPrinter> = {}
   state: s,
   watched: true,
   materials: [],
-  training: null, camera: false,
+  training: null,
+  camera: false,
+  // As the server sends a finished print (#36): on the bed until cleared.
+  on_bed: s.status === 'done' ? { job: s.job, since: 0 } : null, line: null, drawing: null,
   ...more,
 });
 
@@ -165,3 +169,39 @@ describe('the words', () => {
     expect(list(['PLA', 'PETG', 'TPU'])).toBe('PLA, PETG and TPU');
   });
 });
+
+describe('what is on the bed (#36)', () => {
+  const job = { name: 'gear_housing.gcode', owner: 'Sam Lee' };
+  it('is done while the last print is on the bed, though the printer has gone idle', () => {
+    const p = printer('Voron 2.4', state({ status: 'idle' }), { on_bed: { job, since: 0 } });
+    expect(need(p)).toBe('done');
+    expect(card(p, NOW)).toEqual({ state: 'Done', job: 'Sam’s gear_housing', left: 'Finished', right: 'still on the bed' });
+  });
+
+  it('is free once the bed is cleared, though the printer still says done', () => {
+    const p = printer('Voron 2.4', state({ status: 'done', job }), { on_bed: null });
+    expect(need(p)).toBe('free');
+    expect(card(p, NOW).state).toBe('Free');
+    expect(card(p, NOW).job).toBe('');
+  });
+
+  it('follows the printer while it prints, whatever is said of the bed', () => {
+    const p = printer('Voron 2.4', state({ status: 'printing', job: { name: 'b.gcode', owner: null } }), { on_bed: { job, since: 0 } });
+    expect(need(p)).toBe('printing');
+    expect(card(p, NOW).job).toBe('b');
+  });
+});
+
+describe('who waits for a printer (#46)', () => {
+  const busy = state({ status: 'printing' });
+  it('says whose turn it is and how many wait, and nothing when no one does', () => {
+    expect(lineWords(printer('V', busy))).toBeNull();
+    expect(lineWords(printer('V', busy, { line: { waiting: 0, turn: null } }))).toBeNull();
+    expect(lineWords(printer('V', busy, { line: { waiting: 3, turn: null } }))).toBe('3 in line');
+    expect(lineWords(printer('V', busy, { line: { waiting: 0, turn: { owner: 'Sam Lee', until: 1 } } }))).toBe('Sam’s turn');
+    expect(lineWords(printer('V', busy, { line: { waiting: 2, turn: { owner: 'Sam Lee', until: 1 } } }))).toBe('Sam’s turn · 2 in line');
+    // A screen that may not see names still sees it is held.
+    expect(lineWords(printer('V', busy, { line: { waiting: 0, turn: { owner: '', until: 1 } } }))).toBe('Someone’s turn');
+  });
+});
+

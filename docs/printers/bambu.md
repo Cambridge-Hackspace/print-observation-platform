@@ -1,7 +1,7 @@
 # Bambu printers
 
-POP watches Bambu printers over the network, in LAN mode (#31). Sending
-prints to them comes in Phase 2 (#32).
+POP watches Bambu printers over the network, in LAN mode (#31), and sends
+them prints (#32).
 
 ## What the printer needs
 
@@ -14,6 +14,32 @@ prints to them comes in Phase 2 (#32).
   access code; it changes when the printer's network settings are reset.
 - **A fixed address on the space's network**, by a DHCP reservation, so POP
   finds it after a restart.
+
+## Sending a print
+
+A Bambu printer is sent a sliced `.gcode.3mf` whole, never plain G-code:
+export the plate from Bambu Studio or OrcaSlicer. POP refuses any other file
+for a Bambu printer, in words, before anything is sent.
+
+1. **The file**, over the printer's own file server: FTP over implicit TLS
+   on port 990, signed in to as `bblp` with the LAN access code, with the
+   same pinned certificate as below. The printer's server asks that the
+   file's connection resume the TLS session of the first, as POP's does.
+2. **Start**: POP asks the printer, over MQTT, to print the plate the member
+   chose (the `project_file` command), named by its file name, which the
+   printer then reports it by.
+3. **The answer**: POP waits up to 30 seconds for the printer to say it took
+   the command. If it refuses, or says nothing, the member is told so, and
+   that the printer needs LAN-only mode with Developer Mode on. POP takes the
+   file off the printer again.
+
+It prints from the external spool: POP doesn't know which AMS slot holds
+which filament, so it doesn't ask for the AMS.
+
+What is not proven yet: that a real printer answers the start command as the
+fake does. The fake follows OpenBambuAPI; how a printer without Developer
+Mode refuses an unsigned command comes from community reports, and POP reads
+the answer from either section of the report it may come in.
 
 ## The printer's certificate
 

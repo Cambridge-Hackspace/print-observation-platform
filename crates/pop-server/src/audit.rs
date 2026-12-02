@@ -36,6 +36,23 @@ impl Actor {
         }
     }
 
+    /// A provider's sign-in acting on its configured roles (#14): "the CS:S
+    /// sign-in".
+    pub fn sign_in_with(label: &str) -> Self {
+        Self {
+            id: None,
+            name: Some(format!("the {label} sign-in")),
+        }
+    }
+
+    /// POP itself, deleting prints that waited too long (#40).
+    pub fn expiry() -> Self {
+        Self {
+            id: None,
+            name: Some("POP, as prints expire".to_owned()),
+        }
+    }
+
     /// The updater service (#148).
     pub fn updater() -> Self {
         Self {
@@ -65,6 +82,13 @@ pub fn kind_str(k: AuditKind) -> &'static str {
         AuditKind::AccessCodeSet => "access_code_set",
         AuditKind::CameraLoginSet => "camera_login_set",
         AuditKind::CameraLoginCleared => "camera_login_cleared",
+        AuditKind::PrinterLoginSet => "printer_login_set",
+        AuditKind::PrinterLoginCleared => "printer_login_cleared",
+        AuditKind::ApiKeyCreated => "api_key_created",
+        AuditKind::ApiKeyRevoked => "api_key_revoked",
+        AuditKind::KioskEnrolled => "kiosk_enrolled",
+        AuditKind::KioskRevoked => "kiosk_revoked",
+        AuditKind::KioskReaderSet => "kiosk_reader_set",
         AuditKind::UpdateChecked => "update_checked",
         AuditKind::UpdateWaited => "update_waited",
         AuditKind::UpdateDownloaded => "update_downloaded",
@@ -87,6 +111,16 @@ pub fn kind_str(k: AuditKind) -> &'static str {
         AuditKind::TrainingChanged => "training_changed",
         AuditKind::FeedbackFiled => "feedback_filed",
         AuditKind::ProblemReported => "problem_reported",
+        AuditKind::PrintStored => "print_stored",
+        AuditKind::PrintDeleted => "print_deleted",
+        AuditKind::PrintExpired => "print_expired",
+        AuditKind::ModelAliasAdded => "model_alias_added",
+        AuditKind::ModelAliasRemoved => "model_alias_removed",
+        AuditKind::BedCleared => "bed_cleared",
+        AuditKind::CheckModeSet => "check_mode_set",
+        AuditKind::ChecksOverridden => "checks_overridden",
+        AuditKind::PrintSent => "print_sent",
+        AuditKind::SettingChanged => "setting_changed",
         AuditKind::Other => "other",
     }
 }
@@ -104,6 +138,13 @@ fn kind_from(s: &str) -> AuditKind {
         AuditKind::AccessCodeSet,
         AuditKind::CameraLoginSet,
         AuditKind::CameraLoginCleared,
+        AuditKind::PrinterLoginSet,
+        AuditKind::PrinterLoginCleared,
+        AuditKind::ApiKeyCreated,
+        AuditKind::ApiKeyRevoked,
+        AuditKind::KioskEnrolled,
+        AuditKind::KioskRevoked,
+        AuditKind::KioskReaderSet,
         AuditKind::UpdateChecked,
         AuditKind::UpdateWaited,
         AuditKind::UpdateDownloaded,
@@ -126,6 +167,16 @@ fn kind_from(s: &str) -> AuditKind {
         AuditKind::TrainingChanged,
         AuditKind::FeedbackFiled,
         AuditKind::ProblemReported,
+        AuditKind::PrintStored,
+        AuditKind::PrintDeleted,
+        AuditKind::PrintExpired,
+        AuditKind::ModelAliasAdded,
+        AuditKind::ModelAliasRemoved,
+        AuditKind::BedCleared,
+        AuditKind::CheckModeSet,
+        AuditKind::ChecksOverridden,
+        AuditKind::PrintSent,
+        AuditKind::SettingChanged,
     ]
     .into_iter()
     .find(|k| kind_str(*k) == s)

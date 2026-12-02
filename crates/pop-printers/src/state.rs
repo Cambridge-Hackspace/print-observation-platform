@@ -59,6 +59,12 @@ pub struct PrinterState {
     /// screens say which, and POP never resumes either.
     #[serde(default)]
     pub held: bool,
+    /// How far into the print's file the printer has read, in bytes, when it
+    /// says: Klipper's file position, or the lines POP's own USB host has had
+    /// done (#95). What the printer has made of what it read, it does not say.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub position: Option<u64>,
 }
 
 impl PrinterState {
@@ -72,6 +78,7 @@ impl PrinterState {
             job: None,
             error: None,
             held: false,
+            position: None,
         }
     }
 

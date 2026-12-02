@@ -16,6 +16,7 @@ const state = (s: Partial<PrinterState> & Pick<PrinterState, 'status'>): Printer
   job: null,
   error: null,
   held: false,
+  position: null,
   ...s,
 });
 const printer = (name: string, s: PrinterState, more: Partial<TowerPrinter> = {}): TowerPrinter => ({
@@ -24,7 +25,10 @@ const printer = (name: string, s: PrinterState, more: Partial<TowerPrinter> = {}
   state: s,
   watched: true,
   materials: [],
-  training: null, camera: false,
+  training: null,
+  camera: false,
+  // As the server sends a finished print (#36): on the bed until cleared.
+  on_bed: s.status === 'done' ? { job: s.job, since: 0 } : null, line: null, drawing: null,
   ...more,
 });
 const screen = (printers: TowerPrinter[], public_url: string | null = null): ScreenState => ({
@@ -54,6 +58,19 @@ describe('the tower', () => {
     expect(cards.map((c) => c.dataset.need)).toEqual(['needs_hand', 'printing', 'done', 'free']);
   });
 
+  it('draws a printing card’s print as it builds, from above, and the printer for the rest (#95)', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('none', { status: 404 })));
+    const drawn = TOWER.map((p) => (p.name === 'Mk4 Left' ? { ...p, drawing: { layer: 3, layers: 10, fraction: 0.5, nozzle: null, approximate: false, stopped: false } } : p));
+    const { getAllByTestId } = render(TowerView, { screen: screen(drawn), connection: 'live', now: NOW });
+    const figs = getAllByTestId('print-drawing');
+    expect(figs).toHaveLength(1);
+    expect(figs[0]!.closest('[data-testid="printer"]')!.querySelector('h2')!.textContent).toBe('Mk4 Left');
+    expect(figs[0]!.dataset.layer).toBe('3');
+    // Until its drawing arrives, or when there is none, the printer is drawn.
+    expect(figs[0]!.querySelector('svg')).not.toBeNull();
+    vi.unstubAllGlobals();
+  });
+
   it('says each card in words, with the owner by first name', () => {
     const { getAllByTestId } = render(TowerView, { screen: screen(TOWER), connection: 'live', now: NOW });
     const mk4 = getAllByTestId('printer')[1]!;
@@ -65,15 +82,22 @@ describe('the tower', () => {
     expect(ender.textContent).toContain('Stopped at 37% · The filament ran out');
   });
 
-  it('opens a printer that needs a hand when it is tapped, and only that one', async () => {
+  it('opens a printer that needs a hand, or one with a print on its bed, when it is tapped, and only those', async () => {
     const onopen = vi.fn();
-    const { getAllByTestId } = render(TowerView, { screen: screen(TOWER), connection: 'live', now: NOW, onopen });
+    const onbed = vi.fn();
+    const { getAllByTestId } = render(TowerView, { screen: screen(TOWER), connection: 'live', now: NOW, onopen, onbed });
     const cards = getAllByTestId('printer');
-    expect(cards.map((c) => within(c).queryAllByRole('button').length)).toEqual([1, 0, 0, 0]);
-    for (const c of cards.slice(1)) await fireEvent.click(c);
+    // Needs a hand, printing, done, free.
+    expect(cards.map((c) => within(c).queryAllByRole('button').length)).toEqual([1, 0, 1, 0]);
+    for (const c of [cards[1]!, cards[3]!]) await fireEvent.click(c);
     expect(onopen).not.toHaveBeenCalled();
+    expect(onbed).not.toHaveBeenCalled();
     await fireEvent.click(within(cards[0]!).getByRole('button', { name: 'See what Ender 3 needs' }));
     expect(onopen).toHaveBeenCalledWith('id-Ender 3');
+    // The done one opens its bed (#47), not what it needs.
+    await fireEvent.click(within(cards[2]!).getByRole('button', { name: "Clear Mini+'s bed" }));
+    expect(onbed).toHaveBeenCalledWith('id-Mini+');
+    expect(onopen).toHaveBeenCalledTimes(1);
   });
 
   it('counts each state in the header', () => {
@@ -90,9 +114,9 @@ describe('the tower', () => {
   it('offers a printer’s camera, full screen, only for one that has a camera', async () => {
     const oncamera = vi.fn();
     const printers = [
-      printer('Voron 2.4', state({ status: 'printing', progress: 0.4 }), { camera: true }),
+      printer('Voron 2.4', state({ status: 'printing', progress: 0.4 }), { camera: true, on_bed: null }),
       printer('Mk4', state({ status: 'idle' })),
-      printer('Ender 3', state({ status: 'needs_hand', progress: 0.3 }), { camera: true }),
+      printer('Ender 3', state({ status: 'needs_hand', progress: 0.3 }), { camera: true, on_bed: null }),
     ];
     const r = render(TowerView, { screen: screen(printers), connection: 'live', now: NOW, oncamera });
     expect(r.queryByRole('button', { name: "Watch Mk4's camera" })).toBeNull();

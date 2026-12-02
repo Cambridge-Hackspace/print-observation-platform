@@ -32,6 +32,71 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/files/local",
+        "tests/slicer_uploads.rs: each_slicers_upload_is_stored_as_its_owners_print",
+    ),
+    (
+        "POST",
+        "/api/files/local/{id}",
+        "tests/slicer_uploads.rs: curas_queued_upload_is_stored_and_its_select_changes_nothing (records nothing: it changes nothing)",
+    ),
+    (
+        "POST",
+        "/api/prints",
+        "tests/prints.rs: the_browser_uploads_a_print_and_sees_what_pop_read",
+    ),
+    (
+        "POST",
+        "/api/printers/{bam_id}/line",
+        "tests/lines.rs: the_first_in_line_has_their_turn_when_the_printer_frees_up (records nothing: a place in line)",
+    ),
+    (
+        "DELETE",
+        "/api/printers/{bam_id}/line",
+        "tests/lines.rs: the_first_in_line_has_their_turn_when_the_printer_frees_up (records nothing: a place in line)",
+    ),
+    (
+        "POST",
+        "/api/prints/{id}/send",
+        "tests/send.rs: a_member_at_the_kiosk_sends_a_print_and_it_runs_named_as_theirs",
+    ),
+    (
+        "POST",
+        "/api/printers/{bam_id}/bed-cleared",
+        "tests/bed_cleared.rs: a_member_at_the_kiosk_says_the_bed_is_cleared",
+    ),
+    (
+        "PUT",
+        "/api/admin/settings/{key}",
+        "tests/settings.rs: the_desk_sets_the_kiosks_settings_over_the_files_and_back",
+    ),
+    (
+        "PUT",
+        "/api/admin/checks/{check}",
+        "tests/checks.rs: an_admin_sets_each_check_tower_wide_and_for_a_printer",
+    ),
+    (
+        "PUT",
+        "/api/admin/printers/{bam_id}/checks/{check}",
+        "tests/checks.rs: an_admin_sets_each_check_tower_wide_and_for_a_printer",
+    ),
+    (
+        "POST",
+        "/api/admin/model-aliases",
+        "tests/models.rs: an_admins_alias_joins_a_model_until_it_is_taken_away",
+    ),
+    (
+        "DELETE",
+        "/api/admin/model-aliases/{id}",
+        "tests/models.rs: an_admins_alias_joins_a_model_until_it_is_taken_away",
+    ),
+    (
+        "DELETE",
+        "/api/prints/{id}",
+        "tests/prints.rs: deleting_a_print_deletes_its_files_and_is_recorded",
+    ),
+    (
+        "POST",
         "/api/feedback",
         "tests/feedback.rs: a_report_becomes_an_issue_that_shows_its_screenshot",
     ),
@@ -113,6 +178,11 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/admin/guides/{slug}/unpublish",
+        "tests/guides.rs: editing_a_published_guide_changes_nothing_members_see_until_it_is_published",
+    ),
+    (
+        "POST",
         "/api/admin/guides/{slug}/images",
         "tests/guides.rs: writing_editing_publishing_and_renaming_are_recorded",
     ),
@@ -125,6 +195,96 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/admin/printers/{bam_id}/camera-login",
         "tests/printers.rs: a_camera_login_is_entered_kept_sealed_recorded_and_removed",
+    ),
+    (
+        "POST",
+        "/api/keys",
+        "tests/api_keys.rs: a_key_is_shown_once_and_kept_only_as_a_hash",
+    ),
+    (
+        "DELETE",
+        "/api/keys/{id}",
+        "tests/api_keys.rs: a_key_works_at_the_slicers_route_and_once_revoked_is_refused",
+    ),
+    (
+        "PUT",
+        "/api/admin/printers/{bam_id}/printer-login",
+        "tests/printers.rs: a_prusalink_login_is_entered_kept_sealed_bound_recorded_and_removed",
+    ),
+    (
+        "DELETE",
+        "/api/admin/printers/{bam_id}/printer-login",
+        "tests/printers.rs: a_prusalink_login_is_entered_kept_sealed_bound_recorded_and_removed",
+    ),
+    (
+        "POST",
+        "/api/admin/kiosks",
+        "tests/kiosks.rs: an_admin_enrolls_a_kiosk_whose_credential_pop_keeps_only_as_a_hash",
+    ),
+    (
+        "DELETE",
+        "/api/admin/kiosks/{id}",
+        "tests/kiosks.rs: a_revoked_kiosk_vouches_for_nothing_at_once",
+    ),
+    // #19: a card tap's sign-in is recorded as any sign-in is; its card
+    // reader's setting is recorded; a tap set aside is deliberately not.
+    (
+        "POST",
+        "/api/kiosk/tap",
+        "tests/card_sign_in.rs: a_tap_at_a_kiosks_reader_signs_the_member_in_there",
+    ),
+    (
+        "DELETE",
+        "/api/kiosk/tap",
+        "tests/card_sign_in.rs: a_refusal_is_shown_and_set_aside",
+    ),
+    (
+        "PUT",
+        "/api/admin/kiosks/{id}/card-reader",
+        "tests/card_sign_in.rs: a_card_reader_belongs_to_one_kiosk_and_is_recorded",
+    ),
+    // #70: a member's own address and choices, recorded nowhere: who they
+    // want email from is theirs, not the space's.
+    (
+        "PUT",
+        "/api/me/messages/email",
+        "tests/messages_email.rs: a_member_confirms_their_address_and_is_emailed_what_they_want (records nothing: a member's own address)",
+    ),
+    (
+        "DELETE",
+        "/api/me/messages/email",
+        "tests/messages_email.rs: a_member_who_forgets_their_address_is_emailed_nothing_more (records nothing: a member's own address)",
+    ),
+    (
+        "PUT",
+        "/api/me/messages/kinds/{kind}",
+        "tests/messages_email.rs: a_member_confirms_their_address_and_is_emailed_what_they_want (records nothing: a member's own choice)",
+    ),
+    (
+        "POST",
+        "/api/messages/confirm",
+        "tests/messages_email.rs: a_member_confirms_their_address_and_is_emailed_what_they_want (records nothing: a member's own address)",
+    ),
+    (
+        "POST",
+        "/api/me/push",
+        "tests/push.rs: a_phone_that_allows_alerts_is_sent_each_message_encrypted_for_it (records nothing: a member's own phone)",
+    ),
+    (
+        "DELETE",
+        "/api/me/push",
+        "tests/push.rs: a_phone_that_stops_alerts_or_whose_push_service_says_it_has_gone_is_sent_no_more (records nothing: a member's own phone)",
+    ),
+    (
+        "PUT",
+        "/api/prints/{id}/tell-me",
+        "tests/send.rs: a_member_who_asked_is_told_when_their_print_needs_a_hand_and_when_its_done (records nothing: a member's wish about their own print)",
+    ),
+    // A check-in every half minute is deliberately NOT an audit entry.
+    (
+        "POST",
+        "/api/kiosk/checkin",
+        "tests/kiosks.rs: a_checkin_is_not_an_audit_entry",
     ),
     (
         "PUT",
@@ -274,7 +434,9 @@ async fn signing_in_is_recorded() {
     let e = pop.newest("signed_in").await;
     assert_eq!(e["actor_id"], pop.grace);
     assert_eq!(e["actor_name"], "Grace");
-    assert_eq!(e["summary"], "Grace signed in");
+    // No kiosk here, so this harness is outside the space (#12); a sign-in
+    // at the space is tests/kiosks.rs: a_kiosks_checkin_makes_its_own_network_local.
+    assert_eq!(e["summary"], "Grace signed in from outside the space");
 }
 
 #[tokio::test]

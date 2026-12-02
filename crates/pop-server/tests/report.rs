@@ -158,6 +158,11 @@ async fn pop_with(webhook: bool) -> Pop {
     let state = AppState::new(db.clone(), Arc::new(Embedded)).with_secrets(secrets.clone());
     let (tower_rx, _) = run::spawn(run::Runner {
         db: db.clone(),
+        beds: pop_server::bed::Beds::new(db.clone()),
+        senders: Default::default(),
+        sent: Default::default(),
+        lines: pop_server::line::Lines::new(db.clone()),
+        files_dir: None,
         secrets: secrets.clone(),
         fields: FieldMap::default(),
         view,
@@ -276,8 +281,17 @@ async fn a_report_tells_the_group_and_is_recorded() {
 #[tokio::test]
 async fn a_report_never_touches_the_printer() {
     let pop = pop().await;
+    // The precondition: the driver is talking to the printer. On the tower
+    // is not yet connected, so give it the time a driver takes.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while pop.printer.asked().is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the driver never talked to the printer"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     let before = pop.printer.asked();
-    assert!(!before.is_empty(), "the driver is talking to the printer");
     pop.report(&pop.voron, Some(&pop.kim), "it looks stuck")
         .await;
     pop.discord_has(1).await;

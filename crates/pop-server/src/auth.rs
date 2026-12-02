@@ -59,7 +59,7 @@ fn body<T>(b: Result<Json<T>, JsonRejection>) -> Result<T, BadBody> {
     b.map(|Json(v)| v).map_err(|e| BadBody(e.body_text()))
 }
 
-fn session_cookie(token: &str, max_age: i64) -> HeaderValue {
+pub(crate) fn session_cookie(token: &str, max_age: i64) -> HeaderValue {
     // HttpOnly: no script reads it. SameSite=Lax: another site's requests do
     // not carry it, except plain navigation. Secure is for a deployment
     // behind HTTPS, and arrives with the remote access guide (#93).
@@ -69,9 +69,13 @@ fn session_cookie(token: &str, max_age: i64) -> HeaderValue {
     .expect("a cookie of base64url and fixed text is a valid header")
 }
 
-/// `POST /api/session`: sign in.
+/// `POST /api/session`: sign in. One from outside the space says so in the
+/// audit log, and an admin's is told to the group chat as well (#12): an admin
+/// online holds every class, so the group should know when one arrives.
 pub async fn sign_in(
     State(state): State<AppState>,
+    connect: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    headers: HeaderMap,
     b: Result<Json<SignIn>, JsonRejection>,
 ) -> Response {
     let b = match body(b) {
@@ -89,15 +93,63 @@ pub async fn sign_in(
         }
         Err(e) => return e.into_response(),
     };
-    match users::start_session(&state.db, &user).await {
+    let peer = connect.map(|Extension(c)| c.0.ip());
+    match begin(&state, peer, &headers, &user, None).await {
         Ok(token) => {
             let mut res = Json(user).into_response();
             res.headers_mut()
                 .insert(header::SET_COOKIE, session_cookie(&token, SESSION_SECS));
             res
         }
-        Err(e) => e.into_response(),
+        Err(r) => *r,
     }
+}
+
+/// A session for `user`, however they proved who they are (`via`: the
+/// provider's label, for one signed in through it, #14): a kiosk session at
+/// an enrolled kiosk (#12), an admin from outside told to the group chat.
+pub(crate) async fn begin(
+    state: &AppState,
+    peer: Option<std::net::IpAddr>,
+    headers: &HeaderMap,
+    user: &User,
+    via: Option<&str>,
+) -> Result<String, Box<Response>> {
+    let outside = !crate::access::is_local(state, peer, headers);
+    // At an enrolled kiosk, a kiosk session: it ends with the screen left
+    // alone (#12), so nobody walks away signed in.
+    let at_kiosk = match crate::kiosks::kiosk_of(&state.db, headers).await {
+        Ok(k) => k.is_some(),
+        Err(e) => {
+            tracing::error!("kiosks: {e}");
+            return Err(Box::new(error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "sign-in is not working right now",
+            )));
+        }
+    };
+    let idle = if at_kiosk {
+        Some(
+            crate::settings::kiosk(&state.db, &state.kiosk)
+                .await
+                .idle_secs,
+        )
+    } else {
+        None
+    };
+    let token = users::start_session_via(&state.db, user, outside, idle, via)
+        .await
+        .map_err(|e| Box::new(e.into_response()))?;
+    if outside
+        && user.role == crate::api::Role::Admin
+        && let Some(n) = &state.notifier
+    {
+        n.post(format!(
+            "{} signed in to POP as an admin from outside the space.",
+            user.name
+        ));
+    }
+    Ok(token)
 }
 
 /// `DELETE /api/session`: sign out.
@@ -115,6 +167,27 @@ pub async fn sign_out(
     res.headers_mut()
         .insert(header::SET_COOKIE, session_cookie("", 0));
     res
+}
+
+/// `GET /api/session`: who is signed in, and, at a kiosk, how long the
+/// session lasts left alone (#12). Using it, like any request, is activity.
+pub async fn session(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    headers: HeaderMap,
+) -> Response {
+    let idle = match session_token(&headers) {
+        Some(t) => match users::session_idle_secs(&state.db, &t).await {
+            Ok(i) => i,
+            Err(e) => return e.into_response(),
+        },
+        None => None,
+    };
+    Json(crate::api::SessionInfo {
+        user,
+        idle_secs: idle,
+    })
+    .into_response()
 }
 
 /// `GET /api/me`: who is signed in.

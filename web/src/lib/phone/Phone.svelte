@@ -1,8 +1,13 @@
 <script lang="ts">
+  import Keys from './Keys.svelte';
+  import Messages from './Messages.svelte';
+  import Prints from './Prints.svelte';
+  import SlicerHelp from './SlicerHelp.svelte';
   // The phone app's shell (#60): the space's printers, live; the guides; and
   // who you are signed in as. Installable as a web app (index.html's
   // manifest). Watching a print (#61), being told when it is done (#62) and
-  // reporting a problem (#63) arrive as screens inside this shell.
+  // reporting a problem (#63) arrive as screens inside this shell. Your prints
+  // (#41): send one, and see those waiting for you at the tower.
   import { sensitive } from '../feedback/sensitive';
   import { onDestroy, onMount } from 'svelte';
   import { Logo, ProgressBar, StatusSquare, Version } from '../design';
@@ -12,15 +17,20 @@
   import { byNeed, card, need, type Need } from '../tower/need';
   import type { User } from '../generated/User';
   import SignIn from '../admin/SignIn.svelte';
-  import { tabFrom, watchHash, watching, type Tab } from './tabs';
+  import { confirming, tabFrom, watchHash, watching, type Tab } from './tabs';
   import Watch from './Watch.svelte';
 
   let connection: Connection = $state('connecting');
   let screen = $state(empty());
   let now = $state(new Date());
   let me: User | null = $state(null);
-  let signingIn = $state(false);
-  let tab: Tab = $state(tabFrom(location.hash));
+  // Back from a provider without a sign-in (#14): the form says why.
+  let signingIn = $state(new URLSearchParams(location.search).has('sign_in'));
+  // An emailed link to confirm an address (#70) opens on the You tab, and
+  // confirms it once the member is signed in.
+  let token = confirming(location.hash);
+  let tab: Tab = $state(token ? 'you' : tabFrom(location.hash));
+  let confirmed: { ok: boolean; words: string } | null = $state(null);
   let watched: string | null = $state(watching(location.hash));
 
   const printers = $derived(byNeed(screen.printers));
@@ -44,14 +54,32 @@
   };
   onMount(async () => {
     window.addEventListener('hashchange', onHash);
+    // Off the address at once, so a reload doesn't send it again.
+    if (token) history.replaceState(null, '', '#you');
     const a = await call<User>('GET', '/api/me');
     if (a.ok) me = a.data;
+    await confirm();
   });
   onDestroy(() => {
     stop();
     clearInterval(tick);
     window.removeEventListener('hashchange', onHash);
   });
+
+  /** Confirm the emailed address the page was opened for, once signed in. */
+  async function confirm() {
+    if (!token) return;
+    if (!me) {
+      confirmed = { ok: false, words: 'Sign in to confirm your email address.' };
+      return;
+    }
+    const t = token;
+    token = null;
+    const c = await call<unknown>('POST', '/api/messages/confirm', { token: t });
+    confirmed = c.ok
+      ? { ok: true, words: 'Your email address is confirmed. POP will email you about your prints.' }
+      : { ok: false, words: c.error };
+  }
 
   async function signOut() {
     await call('DELETE', '/api/session');
@@ -61,10 +89,12 @@
 
 {#if signingIn}
   <SignIn
+    then="/"
     subtitle="Sign in"
     onsignedin={(u) => {
       me = u;
       signingIn = false;
+      void confirm();
     }}
     oncancel={() => (signingIn = false)}
   />
@@ -118,12 +148,26 @@
             <li class="muted">No printers yet: an admin adds them from BAM!.</li>
           {/each}
         </ul>
+      {:else if tab === 'prints'}
+        <h1>Your prints</h1>
+        {#if me}
+          <Prints />
+        {:else}
+          <p class="muted">Sign in to send a print to the tower and see the ones waiting for you.</p>
+          <button type="button" class="action" onclick={() => (signingIn = true)}>Sign in</button>
+        {/if}
       {:else}
         <h1>You</h1>
+        {#if confirmed}
+          <p class:problem={!confirmed.ok} role={confirmed.ok ? 'status' : 'alert'} data-testid="confirmed">{confirmed.words}</p>
+        {/if}
         {#if me}
           <p>Signed in as <strong use:sensitive={'name'}>{me.name}</strong> (<span use:sensitive={'name'}>{me.username}</span>).</p>
           {#if me.role === 'admin'}<p><a href="/admin">Open the admin desk</a></p>{/if}
           <button type="button" class="action" onclick={signOut}>Sign out</button>
+          <Messages />
+          <Keys address={screen.status?.public_url ?? location.origin} />
+          <SlicerHelp address={screen.status?.public_url ?? location.origin} />
         {:else}
           <p class="muted">Sign in to send prints and hear when they’re done.</p>
           <button type="button" class="action" onclick={() => (signingIn = true)}>Sign in</button>
@@ -147,6 +191,7 @@
 
     <nav aria-label="Sections">
       <a href="#printers" aria-current={tab === 'printers' ? 'page' : undefined}>Printers</a>
+      <a href="#prints" aria-current={tab === 'prints' ? 'page' : undefined}>Prints</a>
       <a href="/guides">Guides</a>
       <a href="#you" aria-current={tab === 'you' ? 'page' : undefined}>You</a>
     </nav>
@@ -260,6 +305,9 @@
   }
   .job {
     font-size: 15px;
+  }
+  .problem {
+    color: var(--pop-coral);
   }
   .action {
     align-self: flex-start;

@@ -36,7 +36,7 @@ use crate::{
 /// "the filament ran out at layer 112" from "The filament ran out at layer
 /// 112.": the catalog's words, to go mid-sentence. A leading acronym ("PLA")
 /// keeps its capitals.
-fn mid_sentence(words: &str) -> String {
+pub(crate) fn mid_sentence(words: &str) -> String {
     let w = words.trim().trim_end_matches('.');
     let mut chars = w.chars();
     match (chars.next(), chars.next()) {
@@ -55,6 +55,16 @@ fn without_owner(p: &TowerPrinter) -> TowerPrinter {
         j.owner = None;
     }
     p
+}
+
+/// "5 minutes", "1 minute": a hold of `secs`, rounded to the minute.
+pub fn minutes(secs: u32) -> String {
+    let m = (secs + 30) / 60;
+    if m == 1 {
+        "1 minute".into()
+    } else {
+        format!("{m} minutes")
+    }
 }
 
 /// "Sam" from "Sam Lee".
@@ -304,6 +314,9 @@ mod tests {
             materials: vec![],
             training: None,
             camera: false,
+            on_bed: None,
+            line: None,
+            drawing: None,
         }
     }
 

@@ -202,7 +202,8 @@ pub enum Names {
 
 /// Whose names this request may see.
 async fn names_for(state: &AppState, peer: Option<std::net::IpAddr>, headers: &HeaderMap) -> Names {
-    if crate::access::is_local(&state.access, peer, headers) {
+    // Visibility-class (#12): local, or signed in.
+    if crate::access::is_local(state, peer, headers) {
         return Names::All;
     }
     if let Some(token) = crate::access::session_token(headers)
@@ -223,16 +224,21 @@ pub fn named(event: &ServerEvent, names: Names) -> ServerEvent {
         ps.iter()
             .cloned()
             .map(|mut p| {
-                if let Some(j) = p.state.job.as_mut() {
-                    j.owner = match names {
-                        Names::All => j.owner.take(),
-                        Names::First => j
-                            .owner
-                            .as_deref()
-                            .and_then(crate::notices::first_name)
-                            .map(str::to_owned),
-                        Names::None => None,
-                    };
+                let named = |owner: Option<String>| match names {
+                    Names::All => owner,
+                    Names::First => owner
+                        .as_deref()
+                        .and_then(crate::notices::first_name)
+                        .map(str::to_owned),
+                    Names::None => None,
+                };
+                let on_bed = p.on_bed.as_mut().and_then(|b| b.job.as_mut());
+                for j in p.state.job.as_mut().into_iter().chain(on_bed) {
+                    j.owner = named(j.owner.take());
+                }
+                // Whose turn it is (#46): unnamed, it is still held.
+                if let Some(t) = p.line.as_mut().and_then(|l| l.turn.as_mut()) {
+                    t.owner = named(Some(std::mem::take(&mut t.owner))).unwrap_or_default();
                 }
                 p
             })

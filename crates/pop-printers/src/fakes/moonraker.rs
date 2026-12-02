@@ -1,31 +1,42 @@
-//! A fake Moonraker (#26): JSON-RPC over a real WebSocket on a real port.
+//! A fake Moonraker (#26): its JSON-RPC WebSocket and the HTTP API a print
+//! is sent through (#28), on one real port, as Moonraker serves both.
 //!
 //! It answers `printer.objects.subscribe` with the fields asked for, as
 //! Moonraker does, and sends `notify_status_update` with what changed when a
-//! test changes its printer. Faults, each as a real Moonraker can show them:
-//! the connection dropped, the answer slow, a message that is not JSON, the
-//! subscription refused, and an API key required.
+//! test changes its printer. It takes an upload (`POST /server/files/upload`)
+//! and a start (`POST /printer/print/start`), and the print then runs on it.
+//! Faults, each as a real Moonraker can show them: the connection dropped,
+//! the answer slow, a message that is not JSON, the subscription refused, an
+//! API key required, and a start refused.
 
 use std::{
+    collections::BTreeMap,
     net::SocketAddr,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-use futures_util::{SinkExt, StreamExt};
+use axum::{
+    Json, Router,
+    extract::{
+        Multipart, Path, Query, State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
+    },
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{any, delete, post},
+};
+use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
 use tokio::{net::TcpListener, sync::broadcast, task::JoinHandle};
-use tokio_tungstenite::tungstenite::{
-    Message,
-    handshake::server::{Callback, ErrorResponse, Request, Response},
-    http::StatusCode,
-};
 
 #[derive(Default)]
 struct Faults {
     slow_answer: Option<Duration>,
     refuse: bool,
     api_key: Option<String>,
+    /// Refuse a start, with Klipper's words.
+    refuse_start: Option<String>,
 }
 
 #[derive(Clone)]
@@ -40,8 +51,11 @@ struct Shared {
     objects: Mutex<Map<String, Value>>,
     faults: Mutex<Faults>,
     connections: Mutex<u32>,
-    /// Every method a client asked for, in order.
+    /// Every method a client asked for, in order: JSON-RPC methods by name,
+    /// HTTP requests as "POST /printer/print/start".
     asked: Mutex<Vec<String>>,
+    /// The files uploaded, by name.
+    files: Mutex<BTreeMap<String, Vec<u8>>>,
     pushes: broadcast::Sender<Push>,
 }
 
@@ -80,14 +94,19 @@ impl FakeMoonraker {
             faults: Mutex::new(Faults::default()),
             connections: Mutex::new(0),
             asked: Mutex::new(Vec::new()),
+            files: Mutex::new(BTreeMap::new()),
             pushes: broadcast::channel(256).0,
         });
-        let s = shared.clone();
+        let app = Router::new()
+            .route("/websocket", any(websocket))
+            .route("/server/info", axum::routing::get(server_info))
+            .route("/server/files/upload", post(upload))
+            .route("/printer/print/start", post(start_print))
+            .route("/server/files/gcodes/{name}", delete(delete_file))
+            .layer(axum::extract::DefaultBodyLimit::disable())
+            .with_state(shared.clone());
         let task = tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                let s = s.clone();
-                tokio::spawn(async move { serve(stream, s).await });
-            }
+            let _ = axum::serve(listener, app).await;
         });
         Self { addr, shared, task }
     }
@@ -141,9 +160,24 @@ impl FakeMoonraker {
         self.shared.faults.lock().unwrap().refuse = refuse;
     }
 
-    /// Accept only connections carrying this X-Api-Key.
+    /// Accept only connections and requests carrying this X-Api-Key.
     pub fn require_api_key(&self, key: &str) {
         self.shared.faults.lock().unwrap().api_key = Some(key.into());
+    }
+
+    /// Refuse every start with Klipper's `words`, or stop refusing.
+    pub fn refuse_starts(&self, words: Option<&str>) {
+        self.shared.faults.lock().unwrap().refuse_start = words.map(str::to_owned);
+    }
+
+    /// The files uploaded and still there, by name, with what they hold.
+    pub fn files(&self) -> BTreeMap<String, Vec<u8>> {
+        self.shared.files.lock().unwrap().clone()
+    }
+
+    /// The HTTP address the WebSocket's is beside.
+    pub fn http_url(&self) -> String {
+        format!("http://{}", self.addr)
     }
 }
 
@@ -161,31 +195,166 @@ fn merge(objects: &mut Map<String, Value>, update: &Value) {
     }
 }
 
-/// Refuses an upgrade without the API key, when one is required: a trait
-/// implementation, whose signature is tungstenite's to set.
-struct KeyCheck(Option<String>);
-
-impl Callback for KeyCheck {
-    fn on_request(self, req: &Request, res: Response) -> Result<Response, ErrorResponse> {
-        match &self.0 {
-            Some(k)
-                if req.headers().get("x-api-key").and_then(|v| v.to_str().ok())
-                    != Some(k.as_str()) =>
-            {
-                let mut e = ErrorResponse::new(Some("Unauthorized".into()));
-                *e.status_mut() = StatusCode::UNAUTHORIZED;
-                Err(e)
-            }
-            _ => Ok(res),
-        }
+fn keyed(s: &Shared, headers: &HeaderMap) -> bool {
+    match &s.faults.lock().unwrap().api_key {
+        Some(k) => headers.get("x-api-key").and_then(|v| v.to_str().ok()) == Some(k.as_str()),
+        None => true,
     }
 }
 
-async fn serve(stream: tokio::net::TcpStream, s: Arc<Shared>) {
-    let check = KeyCheck(s.faults.lock().unwrap().api_key.clone());
-    let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(stream, check).await else {
-        return;
+/// Moonraker's error, as its HTTP API sends one.
+fn moonraker_error(code: StatusCode, message: &str) -> Response {
+    (
+        code,
+        Json(json!({"error": {"code": code.as_u16(), "message": message}})),
+    )
+        .into_response()
+}
+
+fn unauthorized() -> Response {
+    moonraker_error(StatusCode::UNAUTHORIZED, "Unauthorized")
+}
+
+async fn websocket(
+    State(s): State<Arc<Shared>>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if !keyed(&s, &headers) {
+        return unauthorized();
+    }
+    ws.on_upgrade(move |socket| serve(socket, s))
+}
+
+/// `GET /server/info`: whether Klipper is connected and ready.
+async fn server_info(State(s): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    s.asked.lock().unwrap().push("GET /server/info".into());
+    if !keyed(&s, &headers) {
+        return unauthorized();
+    }
+    let state = s
+        .objects
+        .lock()
+        .unwrap()
+        .get("webhooks")
+        .and_then(|w| w.get("state"))
+        .and_then(Value::as_str)
+        .unwrap_or("ready")
+        .to_owned();
+    Json(json!({"result": {"klippy_connected": state != "startup", "klippy_state": state}}))
+        .into_response()
+}
+
+/// `POST /server/files/upload`: a multipart form, the file as `file`.
+async fn upload(State(s): State<Arc<Shared>>, headers: HeaderMap, mut form: Multipart) -> Response {
+    s.asked
+        .lock()
+        .unwrap()
+        .push("POST /server/files/upload".into());
+    if !keyed(&s, &headers) {
+        return unauthorized();
+    }
+    let mut root = "gcodes".to_owned();
+    let mut file = None;
+    while let Ok(Some(field)) = form.next_field().await {
+        match field.name() {
+            Some("file") => {
+                let name = field.file_name().unwrap_or_default().to_owned();
+                let Ok(bytes) = field.bytes().await else {
+                    return moonraker_error(StatusCode::BAD_REQUEST, "the upload broke off");
+                };
+                file = Some((name, bytes.to_vec()));
+            }
+            Some("root") => root = field.text().await.unwrap_or_default(),
+            _ => {}
+        }
+    }
+    let Some((name, bytes)) = file else {
+        return moonraker_error(StatusCode::BAD_REQUEST, "No file in the upload");
     };
+    if root != "gcodes" || name.is_empty() {
+        return moonraker_error(StatusCode::BAD_REQUEST, "Invalid root or file name");
+    }
+    s.files.lock().unwrap().insert(name.clone(), bytes);
+    Json(json!({"result": {"item": {"path": name, "root": root}, "action": "create_file"}}))
+        .into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct Start {
+    filename: String,
+}
+
+/// `POST /printer/print/start?filename=`: start a file that is there, on a
+/// printer that is not busy.
+async fn start_print(
+    State(s): State<Arc<Shared>>,
+    headers: HeaderMap,
+    Query(start): Query<Start>,
+) -> Response {
+    s.asked
+        .lock()
+        .unwrap()
+        .push("POST /printer/print/start".into());
+    if !keyed(&s, &headers) {
+        return unauthorized();
+    }
+    if let Some(words) = s.faults.lock().unwrap().refuse_start.clone() {
+        return moonraker_error(StatusCode::BAD_REQUEST, &words);
+    }
+    if !s.files.lock().unwrap().contains_key(&start.filename) {
+        return moonraker_error(
+            StatusCode::BAD_REQUEST,
+            &format!("File not found: {}", start.filename),
+        );
+    }
+    let busy = matches!(
+        s.objects
+            .lock()
+            .unwrap()
+            .get("print_stats")
+            .and_then(|p| p.get("state"))
+            .and_then(Value::as_str),
+        Some("printing" | "paused")
+    );
+    if busy {
+        return moonraker_error(StatusCode::BAD_REQUEST, "Print already in progress");
+    }
+    let update = json!({
+        "print_stats": {"state": "printing", "filename": start.filename, "print_duration": 0.0},
+        "display_status": {"progress": 0.0},
+    });
+    merge(&mut s.objects.lock().unwrap(), &update);
+    let _ = s.pushes.send(Push::Update(update));
+    Json(json!({"result": "ok"})).into_response()
+}
+
+/// `DELETE /server/files/gcodes/{name}`.
+async fn delete_file(
+    State(s): State<Arc<Shared>>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Response {
+    s.asked
+        .lock()
+        .unwrap()
+        .push("DELETE /server/files/gcodes".into());
+    if !keyed(&s, &headers) {
+        return unauthorized();
+    }
+    match s.files.lock().unwrap().remove(&name) {
+        Some(_) => Json(
+            json!({"result": {"item": {"path": name, "root": "gcodes"}, "action": "delete_file"}}),
+        )
+        .into_response(),
+        None => moonraker_error(
+            StatusCode::NOT_FOUND,
+            &format!("File {name} does not exist"),
+        ),
+    }
+}
+
+async fn serve(mut ws: WebSocket, s: Arc<Shared>) {
     *s.connections.lock().unwrap() += 1;
     let mut pushes = s.pushes.subscribe();
     let mut subscribed = false;
@@ -193,7 +362,7 @@ async fn serve(stream: tokio::net::TcpStream, s: Arc<Shared>) {
         tokio::select! {
             m = ws.next() => {
                 let Some(Ok(Message::Text(t))) = m else { return };
-                let Ok(req) = serde_json::from_str::<Value>(&t) else { continue };
+                let Ok(req) = serde_json::from_str::<Value>(t.as_str()) else { continue };
                 if let Some(method) = req.get("method").and_then(Value::as_str) {
                     s.asked.lock().unwrap().push(method.to_owned());
                 }

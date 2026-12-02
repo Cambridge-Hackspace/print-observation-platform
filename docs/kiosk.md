@@ -27,6 +27,28 @@ What it installs: `/etc/systemd/system/pop-kiosk@.service`
 (packaging/kiosk/pam-pop-kiosk), and `/etc/pop/kiosk.env`, which names the
 address the screen opens.
 
+## Making it the kiosk (once)
+
+POP counts the space's network as the space only while an enrolled kiosk
+checks in from it (#12). Until this is done, nobody signed out at the space
+sees names or cameras, and no member there can control a printer.
+
+1. Plug a keyboard into the kiosk box, and on its screen open POP's admin desk
+   (`/admin`). Sign in as an admin.
+2. Under **Kiosks**, name it ("The tower") and press **Make this screen a
+   kiosk**. That browser, and only it, now holds the kiosk's credential: a
+   cookie no page can read, kept by POP only as a hash.
+3. Go back to `/kiosk`, sign out of the desk, and unplug the keyboard.
+
+From then on the kiosk checks in every half minute; the desk's **Kiosks**
+list shows when and from where it last did, and **Revoke** ends its word at
+once. Check it: from a phone on the space's Wi-Fi, signed out, a printer's
+camera plays; off the Wi-Fi, it asks you to sign in.
+
+A kiosk vouches for its own network only, and for two minutes after its last
+check-in: switch it off, and within two minutes the space's network is like
+anywhere else.
+
 ## What the screen does
 
 - **Starts on boot** and lands on the tower's home screen.
@@ -44,8 +66,15 @@ full screen, through POP, and the tower comes back after five minutes or a
 tap on Back (#58). The space's own network may watch without signing in, so
 the kiosk needs no session for it.
 
-Signing in at the kiosk needs a keyboard until kiosk sessions start by a card
-tap (#12): plug one in to sign in as an admin there.
+**Signing in at the kiosk** (#12): **Sign in**, top right, opens an on-screen
+keyboard for a username and password; a card tap will do the same once the
+reader is wired (#19). At an enrolled kiosk every sign-in is a kiosk session:
+the bar across the top says who, counts down ("Signs you out in 0:45 if the
+screen is left alone"), and offers **Tag out**. Touching the screen keeps it
+going; left alone, it signs out by itself after `[kiosk] idle_secs` (90
+seconds unless set, 15 to 3600), and POP ends it on its side too, so a session
+left at the kiosk is over whatever the screen does. An admin signing in at the
+kiosk to enrol it, or to fix something, gets the same.
 
 ## Looking after it
 
@@ -67,3 +96,64 @@ programs the unit starts are where it says, and has systemd check the unit
 that touch lands where it is tapped, that it never blanks over a day, and
 that it comes back after the browser is killed (`sudo pkill chromium`), are
 for the tower's own box: check each once when it is set up.
+
+## Clearing a bed
+
+A printer with a print still on its bed shows as done, "still on the bed",
+even once the printer itself has gone back to idle (#36). Tap its card to
+see whose print it is. Once it is off and the bed is clean, someone signed in
+at the kiosk taps **I've cleared the bed**, and the printer is free for the
+next print (#47). It is recorded in the audit log.
+
+Who may say so is `[kiosk] bed_cleared_by`: `member` (any member signed in
+at the kiosk, the default) or `admin` (only an admin). An admin can also say
+so from anywhere, having seen the bed through its camera.
+
+
+## Waiting in line
+
+A member can join a busy printer's line, at the kiosk or from their phone
+(#46). When the printer is free (idle, its bed clear), the first in line has
+their turn: the group chat is told, by first name, and the printer is held
+for them for `[kiosk] turn_hold_secs` (five minutes unless set, 60 to 3600).
+While it is held, no one else can send it a print. They send theirs, or
+leave the line, or their time runs out; then the next in line has theirs.
+
+The tower shows whose turn it is and how many wait, named as a print's
+owner is: a screen that may not see names sees "Someone's turn".
+
+## Signed in
+
+A member who taps in (or signs in) lands on their own screen (#50, #51):
+their prints running now, each with its progress, time left, its camera and
+"Something's wrong", which tells the group chat; a print of theirs that is
+done goes to its bed, to clear it. "Every printer" shows the tower's list,
+and "Back" in the bar returns to their screen. The bar says who, counts down
+to signing out, and tags out.
+
+
+## Starting a print
+
+From their screen, **Start a new print** lists the member's prints waiting
+(#52): each with what POP read from it (the printer it was sliced for, time,
+filament) and which printers on the tower it was sliced for. **Choose a
+printer** shows every printer for it (#53), free printers the checks pass
+first, each with its state and, where it can't be used, why:
+
+- **Print here:** sent and started (#45); the member's screen then shows it.
+- **Print here?** for one the checks warn about: the warning is shown, and
+  **Print here anyway** sends it, which is recorded.
+- **Wait for this one** for a busy printer: a place in its line (#46).
+- **I've cleared the bed** for a printer with a print still on it (#47).
+- **See what happened** for one that needs a hand.
+- **Can't print here**, with the reason, for one a check blocks (training,
+  say), and **Offline** for one POP can't reach.
+
+## Settings on the desk
+
+The kiosk session's length (`[kiosk] idle_secs`), the line hold
+(`turn_hold_secs`) and who may clear a bed (`bed_cleared_by`) can also be set
+on the desk's **Settings** (#89): set there, they win over the configuration
+file's, at once, and **Use the file's** takes them back to it. Each change is
+in the audit log. The same section says what each adapter is (BAM!, go2rtc,
+sign-in, cards, training, the group chat, feedback), set where it is set.

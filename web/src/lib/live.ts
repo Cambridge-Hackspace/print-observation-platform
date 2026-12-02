@@ -15,6 +15,10 @@ import type { TowerPrinter } from './generated/TowerPrinter';
 import type { PrinterState } from './generated/PrinterState';
 import type { PrinterStatus } from './generated/PrinterStatus';
 import type { GroupNotice } from './generated/GroupNotice';
+import type { Job } from './generated/Job';
+import type { OnBed } from './generated/OnBed';
+import type { Line } from './generated/Line';
+import type { DrawingNow } from './generated/DrawingNow';
 
 export type Connection = 'connecting' | 'live' | 'reconnecting';
 
@@ -62,6 +66,32 @@ function nullable<T>(v: unknown, read: (v: unknown) => T | null): T | null | und
   return r === null ? undefined : r;
 }
 
+function readJob(j: unknown): Job | null {
+  const x = obj(j);
+  if (!x || !str(x.name)) return null;
+  const owner = nullable(x.owner, (w) => (str(w) ? w : null));
+  return owner === undefined ? null : { name: x.name, owner };
+}
+
+/** Who waits for a printer (#46). */
+function readLine(v: unknown): Line | null {
+  const x = obj(v);
+  if (!x || !num(x.waiting)) return null;
+  const turn = nullable(x.turn, (t) => {
+    const y = obj(t);
+    return y && str(y.owner) && num(y.until) ? { owner: y.owner, until: y.until } : null;
+  });
+  return turn === undefined ? null : { waiting: x.waiting, turn };
+}
+
+/** What is on a printer's bed (#36). */
+function onBed(v: unknown): OnBed | null {
+  const x = obj(v);
+  if (!x || !num(x.since)) return null;
+  const job = nullable(x.job, readJob);
+  return job === undefined ? null : { job, since: x.since };
+}
+
 function printerState(v: unknown): PrinterState | null {
   const o = obj(v);
   if (!o || !STATUSES.includes(o.status as PrinterStatus)) return null;
@@ -73,12 +103,7 @@ function printerState(v: unknown): PrinterState | null {
     const total = nullable(x.total, (t) => (num(t) ? t : null));
     return total === undefined ? null : { current: x.current, total };
   });
-  const job = nullable(o.job, (j) => {
-    const x = obj(j);
-    if (!x || !str(x.name)) return null;
-    const owner = nullable(x.owner, (w) => (str(w) ? w : null));
-    return owner === undefined ? null : { name: x.name, owner };
-  });
+  const job = nullable(o.job, readJob);
   const error = nullable(o.error, (e) => {
     const x = obj(e);
     if (!x || !str(x.words) || !str(x.raw) || typeof x.known !== 'boolean') return null;
@@ -92,9 +117,12 @@ function printerState(v: unknown): PrinterState | null {
   // than it, which never said so.
   if (o.held !== undefined && typeof o.held !== 'boolean') return null;
   const held = o.held ?? false;
+  // How far into its file it is (#95); absent from a server older than it.
+  const position = o.position === undefined ? null : nullable(o.position, (n) => (num(n) && n >= 0 ? n : null));
+  if (position === undefined) return null;
   // Built field by field, with no cast, so a field the server adds fails the
   // type check here until it is read.
-  const state: PrinterState = { status: o.status as PrinterStatus, progress, seconds_left, layer, job, error, held };
+  const state: PrinterState = { status: o.status as PrinterStatus, progress, seconds_left, layer, job, error, held, position };
   return state;
 }
 
@@ -109,7 +137,30 @@ function printer(v: unknown): TowerPrinter | null {
   // it, which had none.
   if (o.camera !== undefined && typeof o.camera !== 'boolean') return null;
   const camera = o.camera ?? false;
-  return { id: o.id, name: o.name, state, watched: o.watched, materials: [...o.materials], training, camera };
+  // What is on its bed (#36); absent from a server older than it, which
+  // never said.
+  const on_bed = o.on_bed === undefined ? null : nullable(o.on_bed, onBed);
+  if (on_bed === undefined) return null;
+  // Who waits for it (#46); absent from a server older than it.
+  const line = o.line === undefined ? null : nullable(o.line, readLine);
+  if (line === undefined) return null;
+  // Where it is on its print's drawing (#95); absent from a server older
+  // than it.
+  const drawing = o.drawing === undefined ? null : nullable(o.drawing, drawingNow);
+  if (drawing === undefined) return null;
+  return { id: o.id, name: o.name, state, watched: o.watched, materials: [...o.materials], training, camera, on_bed, line, drawing };
+}
+
+function drawingNow(v: unknown): DrawingNow | null {
+  const o = obj(v);
+  if (!o || !num(o.layer) || !num(o.layers) || !num(o.fraction)) return null;
+  if (typeof o.approximate !== 'boolean' || typeof o.stopped !== 'boolean') return null;
+  if (o.layers < 1 || o.layer < 0 || o.layer >= o.layers || o.fraction < 0 || o.fraction > 1) return null;
+  const nozzle = nullable(o.nozzle, (n) =>
+    Array.isArray(n) && n.length === 2 && num(n[0]) && num(n[1]) ? ([n[0], n[1]] as [number, number]) : null,
+  );
+  if (nozzle === undefined) return null;
+  return { layer: o.layer, layers: o.layers, fraction: o.fraction, nozzle, approximate: o.approximate, stopped: o.stopped };
 }
 
 /** Every printer, or null if any is not one. */

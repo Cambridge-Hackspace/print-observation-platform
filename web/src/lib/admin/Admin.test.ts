@@ -25,6 +25,8 @@ const printer = (name: string, more: Partial<AdminPrinter> = {}): AdminPrinter =
   access_code: false,
   camera_login_fits: false,
   camera_login: false,
+  printer_login_fits: false,
+  printer_login: false,
   ...more,
 });
 
@@ -85,12 +87,28 @@ function pop(start: { me: User | null; printers: AdminPrinter[]; refuse?: string
       if (me?.role !== 'admin') return json({ error: 'admins only' }, 403);
       if (url === '/api/admin/printers') return json(printers);
       if (url === '/api/admin/users' && method === 'GET') return json([]);
+      if (url === '/api/admin/kiosks' && method === 'GET') return json([]);
+      if (url === '/api/admin/models' && method === 'GET') return json({ aliases: [], printers: [], unmatched: [] });
+      if (url.startsWith('/api/admin/numbers') && method === 'GET') {
+        const n = { started: 9, needed_hand: 1, grams: 1400 };
+        return json({ today: n, week: n });
+      }
+      if (url === '/api/admin/guides' && method === 'GET') return json([]);
+      if (url === '/api/admin/settings' && method === 'GET')
+        return json({
+          idle_secs: { value: '90', on_desk: false },
+          turn_hold_secs: { value: '300', on_desk: false },
+          bed_cleared_by: { value: 'member', on_desk: false },
+          adapters: { bam: true, go2rtc: false, sign_in: [], cards: false, training: 'local', group_chat: false, feedback: false, messages: null },
+        });
+      if (url === '/api/admin/checks' && method === 'GET')
+        return json({ tower: [{ check: 'training', mode: 'block' }], overrides: [] });
       if (url === '/api/admin/updater') return json({ running: '0.2.0', last: { at: 1, kind: 'rolled_back', version: 'v0.3.0', summary: 'v0.3.0 failed its health check: back to v0.2.0' } });
-      const kept = /^\/api\/admin\/printers\/([^/]+)\/(access-code|camera-login)$/.exec(url);
+      const kept = /^\/api\/admin\/printers\/([^/]+)\/(access-code|camera-login|printer-login)$/.exec(url);
       if (kept) {
         if (start.refuse) return json({ error: start.refuse }, 403);
         const id = decodeURIComponent(kept[1]!);
-        const field = kept[2] === 'access-code' ? 'access_code' : 'camera_login';
+        const field = { 'access-code': 'access_code', 'camera-login': 'camera_login', 'printer-login': 'printer_login' }[kept[2]!]!;
         printers = printers.map((p) =>
           p.bam_id === id ? { ...p, [field]: method === 'PUT', ready: field === 'access_code' ? true : p.ready, problems: [] } : p,
         );
@@ -129,6 +147,13 @@ describe('the admin desk', () => {
     await fireEvent.submit(r.getByTestId('signin'));
     await waitFor(() => r.getByTestId('desk'));
     expect(r.getByTestId('desk').textContent).toContain('Signed in as Ash');
+    // The desk's sections, each asking POP for its own (#24's printer models).
+    await waitFor(() => expect(r.getByTestId('models').textContent).toContain('Printer models'));
+    await waitFor(() => expect(r.getAllByTestId('check')).toHaveLength(1));
+    await waitFor(() => expect(r.getAllByTestId('filament')[0]!.textContent).toBe('1.4 kg'));
+    await waitFor(() => expect(r.getByTestId('adapters').textContent).toContain('Printers (BAM!)set up'));
+    await waitFor(() => expect(r.getByTestId('guides').textContent).toContain('No guides yet.'));
+    expect(calls.some((c) => c.url === '/api/admin/models')).toBe(true);
     const signIn = calls.find((c) => c.url === '/api/session' && c.method === 'POST')!;
     expect(signIn.type).toBe('application/json');
   });
@@ -168,10 +193,11 @@ describe('the admin desk', () => {
         job: { name: 'gear.gcode', owner: 'Alex Kim' },
         error: null,
         held: false,
+        position: null,
       },
       watched: true,
       materials: [],
-      training: null, camera: false,
+      training: null, camera: false, on_bed: null, line: null, drawing: null,
     };
     pop({ me: ASH, printers: [printer('Voron 2.4')], live: [voron] });
     const r = render(Admin);
@@ -182,10 +208,10 @@ describe('the admin desk', () => {
     const stuck: TowerPrinter = {
       id: 'id-Ender 3',
       name: 'Ender 3',
-      state: { status: 'needs_hand', progress: 0.4, layer: null, seconds_left: null, job: null, error: null, held: false },
+      state: { status: 'needs_hand', progress: 0.4, layer: null, seconds_left: null, job: null, error: null, held: false, position: null },
       watched: true,
       materials: [],
-      training: null, camera: false,
+      training: null, camera: false, on_bed: null, line: null, drawing: null,
     };
     pop({ me: ASH, printers: [printer('Ender 3')], live: [stuck] });
     const r = render(Admin);
@@ -306,6 +332,57 @@ describe('the admin desk', () => {
     await fireEvent.click(r.getByRole('button', { name: 'Remove the login for Voron 2.4’s camera' }));
     await waitFor(() => expect(r.getAllByTestId('kept')[0]!.textContent).toContain('Camera login: none'));
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toContain('/api/admin/printers/id-Voron%202.4/camera-login');
+  });
+
+  it('enters a PrusaLink login as user and password, or a key for one on a Pi, and removes it (#30)', async () => {
+    const calls = pop({
+      me: ASH,
+      printers: [printer('MK4', { connection: 'prusalink', printer_login_fits: true })],
+    });
+    const r = render(Admin);
+    await waitFor(() => expect(r.getAllByTestId('kept')[0]!.textContent).toContain('Printer login: none'));
+    await fireEvent.click(r.getByRole('button', { name: 'Enter the login for MK4' }));
+    // On the printer, its user is usually "maker": filled in.
+    expect((r.getByLabelText('Username') as HTMLInputElement).value).toBe('maker');
+    expect(r.queryByLabelText('API key')).toBeNull();
+    await fireEvent.input(r.getByLabelText('Password'), { target: { value: 's3cret' } });
+    await fireEvent.submit(r.getByTestId('secret-form'));
+    await waitFor(() => expect(r.getAllByTestId('kept')[0]!.textContent).toContain('Printer login: entered'));
+    expect(calls.find((c) => c.method === 'PUT')).toMatchObject({
+      url: '/api/admin/printers/id-MK4/printer-login',
+      body: { username: 'maker', password: 's3cret' },
+    });
+    // On a Raspberry Pi, a key instead (once the first save has closed its form).
+    await waitFor(() => expect(r.queryByTestId('secret-form')).toBeNull());
+    await fireEvent.click(r.getByRole('button', { name: 'Change the login for MK4' }));
+    await fireEvent.click(r.getByLabelText('On a Raspberry Pi'));
+    expect(r.queryByLabelText('Password')).toBeNull();
+    await fireEvent.input(r.getByLabelText('API key'), { target: { value: 'ABC123' } });
+    await fireEvent.submit(r.getByTestId('secret-form'));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2));
+    expect(calls.filter((c) => c.method === 'PUT')[1]).toMatchObject({ body: { api_key: 'ABC123' } });
+    await fireEvent.click(r.getByRole('button', { name: 'Remove the login for MK4' }));
+    await waitFor(() => expect(r.getAllByTestId('kept')[0]!.textContent).toContain('Printer login: none'));
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toContain('/api/admin/printers/id-MK4/printer-login');
+  });
+
+  it('asks an OctoPrint printer for its API key only (#29)', async () => {
+    const calls = pop({
+      me: ASH,
+      printers: [printer('Ender 3', { connection: 'octoprint', printer_login_fits: true })],
+    });
+    const r = render(Admin);
+    await waitFor(() => expect(r.getAllByTestId('kept')[0]!.textContent).toContain('API key: none'));
+    await fireEvent.click(r.getByRole('button', { name: 'Enter the login for Ender 3' }));
+    expect(r.queryByLabelText('Username')).toBeNull();
+    expect(r.queryByLabelText('On a Raspberry Pi')).toBeNull();
+    await fireEvent.input(r.getByLabelText('API key'), { target: { value: ' A1B2C3 ' } });
+    await fireEvent.submit(r.getByTestId('secret-form'));
+    await waitFor(() => expect(r.getAllByTestId('kept')[0]!.textContent).toContain('API key: entered'));
+    expect(calls.find((c) => c.method === 'PUT')).toMatchObject({
+      url: '/api/admin/printers/id-Ender%203/printer-login',
+      body: { api_key: 'A1B2C3' },
+    });
   });
 
   it('keeps the form open and says why when POP refuses a secret', async () => {

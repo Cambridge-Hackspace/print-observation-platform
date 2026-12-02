@@ -51,10 +51,11 @@ test('the server reports its health, naming the database', async ({ request }) =
 
 test('the phone app passes an accessibility check at phone width, on each section', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const at of ['/', '/#you']) {
+  for (const at of ['/', '/#prints', '/#you']) {
     await page.goto(at);
     await expect(page.getByTestId('phone')).toBeVisible();
     if (at === '/') await expect(page.getByText(/an admin adds them from BAM!/)).toBeVisible();
+    else if (at === '/#prints') await expect(page.getByText(/Sign in to send a print/)).toBeVisible();
     else await expect(page.getByTestId('connection')).toHaveText('Live');
     const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
     expect(results.violations, `${at}: ${JSON.stringify(results.violations, null, 1)}`).toEqual([]);

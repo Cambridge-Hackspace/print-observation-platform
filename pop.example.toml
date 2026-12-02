@@ -29,10 +29,11 @@ level = "info"
 format = "text"
 
 [access]
-# The space's own networks, in CIDR notation. Requests from these, or from a
-# kiosk session, may control printers; requests from anywhere else can watch,
-# report a problem and upload, but never touch a printer. Empty means only
-# this machine is local.
+# The space's own networks, in CIDR notation. A request from one of these is
+# LOCAL while an enrolled kiosk has checked in from that same network in the
+# last two minutes (#12): signed out it sees everything, a member controls
+# printers. Online, a member only watches and a stranger sees nothing. Admins
+# hold every class from anywhere. Empty: nothing is local.
 #
 # local_networks = ["192.168.1.0/24"]
 local_networks = []
@@ -58,8 +59,8 @@ category = ""
 [bam.fields]
 # Which field of the printer category, by its key, gives each printer's
 # connection (moonraker, octoprint, prusalink, bambu or usb_serial), address,
-# camera, model, materials (comma-separated), training level, and a Bambu
-# printer's serial number.
+# camera, model, materials (comma-separated), training level, a Bambu
+# printer's serial number, and the CS:S tool whose training it needs.
 connection = "connection"
 address = "address"
 camera = "camera"
@@ -67,6 +68,7 @@ model = "model"
 materials = "materials"
 training = "training"
 serial = "serial"
+css_tool = "css_tool"
 
 [go2rtc]
 # The go2rtc that serves the printers' cameras, as its own service
@@ -91,6 +93,28 @@ key = ""
 license = ""
 # Whether search engines may index the public guides at /guides.
 indexable = false
+
+[kiosk]
+# How long a session started at the kiosk lasts with the screen left alone, in
+# seconds (#12): the countdown it shows. 15 to 3600.
+idle_secs = 90
+# Who may say a printer's bed is cleared at the kiosk (#47): "member", any
+# member signed in there, or "admin", only an admin.
+bed_cleared_by = "member"
+# How long a free printer is held for the first in its line (#46), in seconds:
+# no one else may send it a print meanwhile. 60 to 3600.
+turn_hold_secs = 300
+
+[prints]
+# Prints waiting to be sent (#40), kept under the data directory's files/prints.
+# The largest one file may be, in MB. 1 to 4000.
+max_file_mb = 200
+# All of one member's waiting prints together, in MB: at least max_file_mb.
+member_mb = 1000
+# How many prints one member may have waiting. 1 to 1000.
+max_waiting = 20
+# Days a print waits unsent before it is deleted and its owner told. 1 to 365.
+keep_days = 14
 
 [public]
 # What the live stream (/api/events) carries to anyone who is neither signed
@@ -117,3 +141,65 @@ branch = "feedback-attachments"
 roles = ["admin"]
 # Reports one person may file in an hour.
 per_hour = 10
+
+# Signing in through OpenID Connect providers (#14), CS:S first (#16):
+# docs/integrations/sign-in.md. None by default; each is a table like this:
+#
+# [[sign_in.providers]]
+# id = "css"                              # in POP's addresses; keep it fixed
+# label = "CS:S"                          # "Sign in with CS:S"
+# issuer = "https://css.example.org"
+# client_id = "pop"
+# # client_secret: give it as POP_SIGN_IN_CSS_CLIENT_SECRET, not here.
+# scopes = ["profile", "roles"]           # beside "openid"
+# roles_claim = "roles"                   # the ID token claim listing roles
+# admin_roles = []                        # any of these makes a POP admin
+
+# A card tap at a kiosk's reader signs the member in (#18): POP is a CS:S
+# device, registered once with `popctl css-device register`, and needs the
+# secrets key to keep that identity: docs/integrations/card-sign-in.md. Off
+# while broker is empty. Each kiosk's card reader is set on the admin desk.
+[card_sign_in]
+# The [[sign_in.providers]] whose accounts taps sign in to, by its id, as "css".
+provider = ""
+# The space's broker, where CS:S's edge leases its devices:
+# mqtt://host[:port] (1883) or mqtts://host[:port] (8883).
+broker = ""
+# POP's login on the broker, if it asks for one.
+username = ""
+# password: give it as POP_CARD_SIGN_IN_PASSWORD, not here.
+
+# Where training comes from (#17): docs/integrations/training.md.
+[training]
+# "local": admins tick each account's training on POP's desk, and a printer
+# needs its BAM! training level. "css": CS:S says, asked at each use, and a
+# printer needs its BAM! CS:S tool.
+source = "local"
+# With source = "css": the [[sign_in.providers]] that is CS:S, by its id. It
+# needs a client secret, and the training:members scope in CS:S.
+provider = ""
+
+# Personal messages to one member (#70): docs/integrations/messages.md.
+[messages]
+# Personal messages to a member about their own print: done, needing a hand,
+# their turn in a line. The [[sign_in.providers]] that is CS:S, by its id: it
+# delivers each as the member chose in CS:S, and POP never knows where. It
+# needs a client secret, and the notify:members scope in CS:S. Empty: none.
+provider = ""
+
+[messages.email]
+# Without CS:S: POP emails a member who gave it their address and confirmed
+# it, the kinds they chose. Not beside provider above: with CS:S, CS:S
+# delivers, and POP keeps no address. Needs server.public_url, for the link
+# each member confirms their address by. Empty host: no email.
+host = ""
+port = 587
+# "starttls" (port 587), "tls" (465), or "none", only to a server on this
+# machine.
+security = "starttls"
+# POP's login on the server, if it asks for one. The password is a secret:
+# give it as POP_MESSAGES_EMAIL_PASSWORD, not here.
+username = ""
+password = ""
+# Who the messages are from, as "POP <pop@example.org>".
+from = ""

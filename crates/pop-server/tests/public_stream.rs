@@ -16,7 +16,10 @@ use http_body_util::BodyExt;
 use pop_printers::{Job, Layer, PrinterError, PrinterState, PrinterStatus};
 use pop_server::{
     AppState,
-    api::{GroupNotice, Role, ServerEvent, Snapshot, Status, TowerPrinter},
+    api::{
+        DrawingNow, GroupNotice, Line, OnBed, Role, ServerEvent, Snapshot, Status, TowerPrinter,
+        Turn,
+    },
     assets::Embedded,
     audit::Actor,
     config::{Access, Public},
@@ -51,11 +54,38 @@ fn printer(owner: &str) -> TowerPrinter {
                 key: Some("klipper.clog".into()),
             }),
             held: true,
+            position: Some(4096),
         },
         watched: true,
         materials: vec!["PLA".into()],
         training: Some("basic".into()),
         camera: true,
+        // The last print, still on the bed (#36): its owner named as the
+        // job's is.
+        on_bed: Some(OnBed {
+            job: Some(Job {
+                name: "bracket.gcode".into(),
+                owner: Some(owner.into()),
+            }),
+            since: 1_700_000_000,
+        }),
+        // Held for someone's turn (#46), named as an owner is.
+        line: Some(Line {
+            waiting: 2,
+            turn: Some(Turn {
+                owner: owner.into(),
+                until: 1_700_000_300,
+            }),
+        }),
+        // Where it is on its print's drawing (#95).
+        drawing: Some(DrawingNow {
+            layer: 3,
+            layers: 10,
+            fraction: 0.5,
+            nozzle: Some([110.0, 95.5]),
+            approximate: false,
+            stopped: false,
+        }),
     }
 }
 
@@ -120,6 +150,8 @@ const REVIEWED: &[&str] = &[
     "data.printers[].state.layer.total",
     "data.printers[].state.seconds_left",
     "data.printers[].state.held",
+    // How far into its file it is (#95): what its progress says, in bytes.
+    "data.printers[].state.position",
     "data.printers[].state.job",
     "data.printers[].state.job.name",
     // Whose print it is: named only as [public] owner_names says.
@@ -129,6 +161,28 @@ const REVIEWED: &[&str] = &[
     "data.printers[].state.error.raw",
     "data.printers[].state.error.known",
     "data.printers[].state.error.key",
+    // The print on its bed (#36), named as the job is.
+    "data.printers[].on_bed",
+    "data.printers[].on_bed.since",
+    "data.printers[].on_bed.job",
+    "data.printers[].on_bed.job.name",
+    "data.printers[].on_bed.job.owner",
+    // Who waits for it (#46), named as an owner is.
+    "data.printers[].line",
+    "data.printers[].line.waiting",
+    "data.printers[].line.turn",
+    "data.printers[].line.turn.owner",
+    "data.printers[].line.turn.until",
+    // Where it is on its print's drawing (#95): its progress, by layer, and
+    // the nozzle's place on the bed. No one is named; the drawing itself is
+    // the visibility class's (GET /api/printers/{id}/drawing).
+    "data.printers[].drawing",
+    "data.printers[].drawing.layer",
+    "data.printers[].drawing.layers",
+    "data.printers[].drawing.fraction",
+    "data.printers[].drawing.nozzle",
+    "data.printers[].drawing.approximate",
+    "data.printers[].drawing.stopped",
     // What the group chat was told.
     "data.told",
     "data.told[].printer",
@@ -299,8 +353,10 @@ async fn with_owner_names_off_the_public_sees_nobody_named() {
         assert!(!t.contains("Sam"), "{what}: {t}");
         assert!(!t.contains("Lee"), "{what}: {t}");
     }
-    // The precondition: what it is sent does carry the job and the notice.
+    // The precondition: what it is sent does carry the job, what is on the
+    // bed, and the notice.
     assert!(snapshot.contains("benchy.gcode"), "{snapshot}");
+    assert!(snapshot.contains("bracket.gcode"), "{snapshot}");
     assert!(
         snapshot.contains("Voron 2.4 needs a hand: the nozzle is clogged."),
         "{snapshot}"
@@ -324,6 +380,11 @@ async fn signed_in_or_at_the_space_names_are_seen_either_way() {
     for owner_names in [false, true] {
         let pop = pop(owner_names).await;
         let member = pop.member.clone();
+        // The space's network before a kiosk has vouched for it is the
+        // public (#12); after, it is the space.
+        let (before, _) = pop.watch(LOCAL, None).await;
+        assert!(!before.contains("Sam Lee"), "{before}");
+        pop.state.kiosks.saw(1, "192.168.1.5".parse().unwrap());
         for (who, from, cookie) in [
             ("a member from anywhere", REMOTE, Some(member.as_str())),
             ("the space's own network", LOCAL, None),

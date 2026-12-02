@@ -17,6 +17,12 @@ use pop_server::api::{
     NotifySettings, PublicGuide, PublicGuideList, ReportTaken, Role, ServerEvent, SignIn, Snapshot,
     Status, TowerPrinter, TowerState, UpdaterStatus, User,
 };
+use pop_server::api::{
+    ApiKey, CheckSettings, CheckVerdict, CreatedApiKey, Kiosk, KioskCardReader, NewApiKey,
+    NewCheckMode, NewKiosk, NewModelAlias, Print, PrintPrinter, PrinterModels, PrinterTraining,
+    SessionInfo,
+};
+use pop_server::card_sign_in::{KioskTap, TapView};
 use ts_rs::TS;
 
 fn generated_dir() -> PathBuf {
@@ -35,6 +41,7 @@ fn export(dir: &Path) {
     AuditKind::export_all_to(dir).unwrap();
     AuditEntry::export_all_to(dir).unwrap();
     AdminPrinter::export_all_to(dir).unwrap();
+    PrinterTraining::export_all_to(dir).unwrap();
     // "Something looks wrong" (#63).
     NewReport::export_all_to(dir).unwrap();
     ReportTaken::export_all_to(dir).unwrap();
@@ -67,6 +74,36 @@ fn export(dir: &Path) {
     pop_printers::PrinterState::export_all_to(dir).unwrap();
     pop_printers::Capabilities::export_all_to(dir).unwrap();
     User::export_all_to(dir).unwrap();
+    // Signing in through a provider (#14).
+    pop_server::sign_in::SignInProvider::export_all_to(dir).unwrap();
+    // Personal API keys (#13).
+    // Prints waiting to be sent (#40).
+    Print::export_all_to(dir).unwrap();
+    PrintPrinter::export_all_to(dir).unwrap();
+    PrinterModels::export_all_to(dir).unwrap();
+    NewModelAlias::export_all_to(dir).unwrap();
+    CheckSettings::export_all_to(dir).unwrap();
+    CheckVerdict::export_all_to(dir).unwrap();
+    pop_server::api::TodaysNumbers::export_all_to(dir).unwrap();
+    pop_server::settings::AdminSettings::export_all_to(dir).unwrap();
+    pop_server::settings::NewSetting::export_all_to(dir).unwrap();
+    pop_server::prints::TellMe::export_all_to(dir).unwrap();
+    // Personal messages by email (#70).
+    pop_server::api::MyMessages::export_all_to(dir).unwrap();
+    pop_server::api::NewEmail::export_all_to(dir).unwrap();
+    pop_server::api::ConfirmEmail::export_all_to(dir).unwrap();
+    pop_server::api::WantKind::export_all_to(dir).unwrap();
+    pop_server::api::PushKey::export_all_to(dir).unwrap();
+    pop_server::api::PushSubscription::export_all_to(dir).unwrap();
+    pop_server::api::PushUnsubscribe::export_all_to(dir).unwrap();
+    pop_server::api::AdminGuide::export_all_to(dir).unwrap();
+    NewCheckMode::export_all_to(dir).unwrap();
+    pop_server::send::SendPrint::export_all_to(dir).unwrap();
+    pop_server::send::SendRefused::export_all_to(dir).unwrap();
+    pop_server::send::Sent::export_all_to(dir).unwrap();
+    ApiKey::export_all_to(dir).unwrap();
+    NewApiKey::export_all_to(dir).unwrap();
+    CreatedApiKey::export_all_to(dir).unwrap();
     SignIn::export_all_to(dir).unwrap();
     NewUser::export_all_to(dir).unwrap();
     NewPassword::export_all_to(dir).unwrap();
@@ -77,6 +114,13 @@ fn export(dir: &Path) {
     NewTraining::export_all_to(dir).unwrap();
     // Automatic upgrades (#148).
     UpdaterStatus::export_all_to(dir).unwrap();
+    // Kiosks (#12).
+    Kiosk::export_all_to(dir).unwrap();
+    NewKiosk::export_all_to(dir).unwrap();
+    KioskCardReader::export_all_to(dir).unwrap();
+    KioskTap::export_all_to(dir).unwrap();
+    TapView::export_all_to(dir).unwrap();
+    SessionInfo::export_all_to(dir).unwrap();
 }
 
 fn read_dir(dir: &Path) -> BTreeMap<String, String> {

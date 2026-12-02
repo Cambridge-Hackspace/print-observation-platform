@@ -9,8 +9,9 @@
   import type { ReportTaken } from '../generated/ReportTaken';
   import { sensitive } from '../feedback/sensitive';
   import type { TowerPrinter } from '../generated/TowerPrinter';
-  import { card, need, type Need } from '../tower/need';
+  import { card, lineWords, need, type Need } from '../tower/need';
   import CameraView from './CameraView.svelte';
+  import PrintDrawing from '../drawing/PrintDrawing.svelte';
 
   let {
     printer,
@@ -24,6 +25,24 @@
     signedIn: boolean;
     onsignin?: () => void;
   } = $props();
+
+  /** Our place in its line (#46), once joined here. */
+  let place: number | null = $state(null);
+  let lineProblem: string | null = $state(null);
+
+  async function joinLine(id: string) {
+    lineProblem = null;
+    const r = await call<{ place: number }>('POST', `/api/printers/${encodeURIComponent(id)}/line`);
+    if (r.ok) place = r.data.place;
+    else lineProblem = r.error;
+  }
+
+  async function leaveLine(id: string) {
+    lineProblem = null;
+    const r = await call('DELETE', `/api/printers/${encodeURIComponent(id)}/line`);
+    if (r.ok || r.status === 404) place = null;
+    else lineProblem = r.error;
+  }
 
   let reporting = $state(false);
   let note = $state('');
@@ -67,6 +86,10 @@
       <CameraView printer={printer.id} {signedIn} {onsignin} />
     {/if}
     {#if w.job}<p class="job" use:sensitive={'file'}>{w.job}</p>{/if}
+    {#if printer.drawing}
+      <!-- The print as it builds (#95): what the file says, beside the camera's what happened. -->
+      <PrintDrawing printer={printer.id} now={printer.drawing} size={240} />
+    {/if}
     {#if printer.state.progress !== null && (n === 'printing' || n === 'needs_hand' || n === 'done')}
       <ProgressBar
         value={n === 'done' ? 1 : printer.state.progress}
@@ -81,6 +104,21 @@
       {#if w.right}<div><dt>Then</dt><dd data-testid="watch-right">{w.right}</dd></div>{/if}
     </dl>
     <p class="muted small">Watching only: a print is paused or stopped at the printer.</p>
+    {#if n !== 'free' && n !== 'offline'}
+      {@const id = printer.id}
+      <section class="line" aria-label="Waiting in line">
+        {#if lineWords(printer)}<p data-testid="line" use:sensitive={'name'}>{lineWords(printer)}</p>{/if}
+        {#if !signedIn}
+          <p class="muted small">Want it next? <button type="button" class="link" onclick={onsignin}>Sign in</button> to join its line.</p>
+        {:else if place !== null}
+          <p role="status" data-testid="place">You’re number {place} in line. POP tells the group chat when it’s your turn.</p>
+          <Button size="sm" onclick={() => leaveLine(id)}>Leave the line</Button>
+        {:else}
+          <Button size="sm" onclick={() => joinLine(id)}>Join the line</Button>
+        {/if}
+        {#if lineProblem}<p class="problem" role="alert">{lineProblem}</p>{/if}
+      </section>
+    {/if}
     <section class="report" aria-label="Something looks wrong?">
       {#if reported}
         <p role="status" data-testid="reported">{reported}</p>

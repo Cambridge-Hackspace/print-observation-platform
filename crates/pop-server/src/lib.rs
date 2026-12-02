@@ -7,21 +7,39 @@ pub mod assets;
 pub mod audit;
 pub mod auth;
 pub mod backup;
+pub mod bed;
 pub mod cameras;
+pub mod card_sign_in;
+pub mod checks;
 pub mod config;
+pub mod css_device;
 pub mod db;
+pub mod drawings;
 pub mod events;
 pub mod feedback;
 pub mod guides;
 pub mod health;
+pub mod keys;
+pub mod kiosks;
+pub mod line;
+pub mod messages;
+pub mod models;
 pub mod notices;
 pub mod notify;
 pub mod pins;
 pub mod printers;
+pub mod prints;
+pub mod push;
 pub mod report;
 pub mod run;
 pub mod secrets;
+pub mod send;
+pub mod settings;
+pub mod sign_in;
+pub mod slicer_upload;
+pub mod tell;
 pub mod tower;
+pub mod training;
 pub mod updater;
 pub mod users;
 
@@ -38,7 +56,7 @@ use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
 use crate::{
-    access::{Effect, Reach, Route, Who},
+    access::{Class, Effect, Need, Reach, Route},
     api::Status,
     assets::Assets,
     events::Events,
@@ -55,6 +73,9 @@ pub struct AppState {
     pub checks: Arc<Vec<Arc<dyn HealthCheck>>>,
     /// Which requests are local (#7).
     pub access: config::Access,
+    /// Where each enrolled kiosk last checked in from (#12): what makes a
+    /// network the space's.
+    pub kiosks: kiosks::Sightings,
     /// Where the printers come from (#20, #21), when BAM! is configured.
     pub bam: Option<Arc<printers::BamSource>>,
     /// Seals the secrets POP keeps for printers (#21).
@@ -87,13 +108,42 @@ pub struct AppState {
     pub jpegs: cameras::Jpegs,
     /// What the public live stream carries (#134).
     pub public: config::Public,
+    /// How kiosk sessions behave (#12).
+    pub kiosk: config::Kiosk,
+    /// How large, how many and how long prints wait (#40).
+    pub prints: config::Prints,
     /// Feedback, filed as GitHub issues, when configured (#96).
     pub feedback: Option<Arc<feedback::Feedback>>,
+    /// The providers members may sign in with, when any are configured (#14).
+    pub sign_ins: Option<sign_in::SignIns>,
+    /// Card taps at kiosks' readers, when card sign-in is configured (#19).
+    pub card_sign_ins: Option<card_sign_in::CardSignIns>,
+    /// Where training comes from (#17).
+    pub training: config::Training,
+    /// Whose relay sends members their messages (#70), by its name; or
+    /// "email" when POP emails them itself.
+    pub messages: Option<String>,
+    /// POP's own email to members (#70), when it runs without CS:S.
+    pub email: Option<messages::Mailer>,
+    /// Alerts on members' phones (#70), where POP sends messages.
+    pub push: Option<push::Pusher>,
+    /// What is on each printer's bed (#36).
+    pub beds: bed::Beds,
+    /// How to send each running printer a print (#45), kept by the runner.
+    pub senders: run::Senders,
+    /// Told when a print is sent (#45), so the runner names its owner.
+    pub sent: Arc<tokio::sync::Notify>,
+    /// Who waits for which printer (#46).
+    pub lines: line::Lines,
 }
 
 impl AppState {
     pub fn new(db: SqlitePool, assets: Arc<dyn Assets>) -> Self {
         Self {
+            beds: bed::Beds::new(db.clone()),
+            senders: run::Senders::default(),
+            sent: Arc::new(tokio::sync::Notify::new()),
+            lines: line::Lines::new(db.clone()),
             checks: Arc::new(vec![Arc::new(Database(db.clone()))]),
             db,
             events: Events::new(),
@@ -105,6 +155,7 @@ impl AppState {
             tower: tokio::sync::watch::channel(Vec::new()).1,
             told: tokio::sync::watch::channel(Vec::new()).1,
             decided: Arc::new(tokio::sync::Notify::new()),
+            kiosks: kiosks::Sightings::default(),
             public_url: None,
             notifier: None,
             http: reqwest::Client::new(),
@@ -115,7 +166,15 @@ impl AppState {
             viewers: Arc::new(tokio::sync::Semaphore::new(cameras::MAX_VIEWERS)),
             jpegs: cameras::Jpegs::default(),
             public: config::Public::default(),
+            kiosk: config::Kiosk::default(),
+            prints: config::Prints::default(),
             feedback: None,
+            sign_ins: None,
+            card_sign_ins: None,
+            training: config::Training::default(),
+            messages: None,
+            email: None,
+            push: None,
         }
     }
 
@@ -133,12 +192,66 @@ impl AppState {
     }
 
     /// File feedback through this (#96).
+    /// Sign in through these providers (#14).
+    /// Where training comes from (#17). Without this, POP's desk.
+    pub fn with_training(mut self, training: config::Training) -> Self {
+        self.training = training;
+        self
+    }
+
+    /// Say messages go through this provider's relay (#70).
+    pub fn with_messages(mut self, provider: impl Into<String>) -> Self {
+        self.messages = Some(provider.into());
+        self
+    }
+
+    /// Say POP pushes alerts to members' phones (#70).
+    pub fn with_push(mut self, p: push::Pusher) -> Self {
+        self.push = Some(p);
+        self
+    }
+
+    /// Say POP emails members their messages itself (#70).
+    pub fn with_email(mut self, m: messages::Mailer) -> Self {
+        self.messages = Some("email".to_owned());
+        self.email = Some(m);
+        self
+    }
+
+    pub fn with_sign_ins(mut self, s: sign_in::SignIns) -> Self {
+        self.sign_ins = Some(s);
+        self
+    }
+
+    /// Sign members in by card at kiosks' readers (#19), and say on /healthz
+    /// whether POP hears the broker.
+    pub fn with_card_sign_ins(
+        mut self,
+        c: card_sign_in::CardSignIns,
+        hearing: pop_integrations::css_device::Hearing,
+    ) -> Self {
+        self.card_sign_ins = Some(c);
+        self.with_check(card_sign_in::BrokerHealth(hearing))
+    }
+
     pub fn with_feedback(mut self, feedback: Arc<feedback::Feedback>) -> Self {
         self.feedback = Some(feedback);
         self
     }
 
     /// Carry the public live stream under these settings (#134).
+    /// Kiosk sessions as configured (#12).
+    pub fn with_kiosk(mut self, kiosk: config::Kiosk) -> Self {
+        self.kiosk = kiosk;
+        self
+    }
+
+    /// Keep prints within these limits (#40).
+    pub fn with_prints(mut self, prints: config::Prints) -> Self {
+        self.prints = prints;
+        self
+    }
+
     pub fn with_public(mut self, public: config::Public) -> Self {
         self.public = public;
         self
@@ -243,24 +356,24 @@ pub fn routes() -> Vec<Route> {
             method: Method::GET,
             path: "/healthz",
             effect: Effect::Read,
+            need: Need::Anyone,
             reach: Reach::Anywhere,
-            who: Who::Anyone,
             handler: get(health::healthz),
         },
         Route {
             method: Method::GET,
             path: "/api/status",
             effect: Effect::Read,
+            need: Need::Anyone,
             reach: Reach::Anywhere,
-            who: Who::Anyone,
             handler: get(status),
         },
         Route {
             method: Method::GET,
             path: "/api/events",
             effect: Effect::Read,
+            need: Need::Anyone,
             reach: Reach::Anywhere,
-            who: Who::Anyone,
             handler: get(events::stream),
         },
         // ---- signing in and out (#11) ----
@@ -268,57 +381,452 @@ pub fn routes() -> Vec<Route> {
             method: Method::POST,
             path: "/api/session",
             effect: Effect::Account,
+            need: Need::Anyone,
             reach: Reach::Anywhere,
-            who: Who::Anyone,
             handler: post(auth::sign_in),
         },
         Route {
             method: Method::DELETE,
             path: "/api/session",
             effect: Effect::Account,
+            need: Need::Account,
             reach: Reach::Anywhere,
-            who: Who::Member,
             handler: delete(auth::sign_out),
+        },
+        Route {
+            method: Method::GET,
+            path: "/api/session",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(auth::session),
+        },
+        // ---- signing in through a provider (#14) ----
+        // Anyone, from anywhere: they are how someone signs in. The callback
+        // starts a session only for an ID token the provider signed.
+        Route {
+            method: Method::GET,
+            path: "/api/sign-in/providers",
+            effect: Effect::Read,
+            need: Need::Anyone,
+            reach: Reach::Anywhere,
+            handler: get(sign_in::providers),
+        },
+        Route {
+            method: Method::GET,
+            path: "/api/sign-in/{id}",
+            effect: Effect::Account,
+            need: Need::Anyone,
+            reach: Reach::Anywhere,
+            handler: get(sign_in::start),
+        },
+        Route {
+            method: Method::GET,
+            path: "/api/sign-in/{id}/callback",
+            effect: Effect::Account,
+            need: Need::Anyone,
+            reach: Reach::Anywhere,
+            handler: get(sign_in::callback),
+        },
+        // ---- personal API keys (#13) ----
+        // Each person's own: made, listed and revoked signed in, from
+        // anywhere, as their other account settings are.
+        Route {
+            method: Method::GET,
+            path: "/api/keys",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(keys::list),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/keys",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: post(keys::create),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/keys/{id}",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: delete(keys::revoke),
+        },
+        // ---- prints waiting to be sent (#40) ----
+        // Each member's own, from anywhere they are signed in; someone
+        // else's is not found. Admins see and delete everyone's.
+        Route {
+            method: Method::GET,
+            path: "/api/prints",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(prints::mine),
+        },
+        Route {
+            method: Method::GET,
+            path: "/api/prints/{id}",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(prints::one),
+        },
+        Route {
+            method: Method::GET,
+            path: "/api/prints/{id}/plates/{index}/thumbnail",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(prints::thumbnail),
+        },
+        // The browser's upload (#41): the file is the body, not JSON
+        // (access::FILE_BODIES), bounded by [prints].max_file_mb as it
+        // streams, as the slicer's is. The handler reads the body as a
+        // stream, which axum's default limit does not reach.
+        Route {
+            method: Method::POST,
+            path: "/api/prints",
+            effect: Effect::Upload,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: post(prints::upload),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/prints/{id}",
+            effect: Effect::Upload,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: delete(prints::delete),
+        },
+        // ---- a member's personal messages by email (#70): their own ----
+        Route {
+            method: Method::GET,
+            path: "/api/me/messages",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(messages::mine),
+        },
+        Route {
+            method: Method::PUT,
+            path: "/api/me/messages/email",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: put(messages::set_email),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/me/messages/email",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: delete(messages::drop_email),
+        },
+        Route {
+            method: Method::PUT,
+            path: "/api/me/messages/kinds/{kind}",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: put(messages::want),
+        },
+        // ---- alerts on a member's phone (#70) ----
+        Route {
+            method: Method::GET,
+            path: "/api/push/key",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(push::key),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/me/push",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: post(push::subscribe),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/me/push",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: delete(push::unsubscribe),
+        },
+        // The emailed link's token, and the member signed in whose it is:
+        // no public route changes anything but a sign-in.
+        Route {
+            method: Method::POST,
+            path: "/api/messages/confirm",
+            effect: Effect::Account,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: post(messages::confirm),
+        },
+        // "Tell me when it's done" (#62): the owner's own switch.
+        Route {
+            method: Method::PUT,
+            path: "/api/prints/{id}/tell-me",
+            effect: Effect::Upload,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: put(prints::tell_me),
+        },
+        // Which printers on the tower a print was sliced for (#24).
+        Route {
+            method: Method::GET,
+            path: "/api/prints/{id}/printers",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(models::for_print),
+        },
+        // Settings (#89): the kiosk's, set on the desk over the file's, and
+        // what each adapter is.
+        Route {
+            method: Method::GET,
+            path: "/api/admin/settings",
+            effect: Effect::Read,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: get(settings::list),
+        },
+        Route {
+            method: Method::PUT,
+            path: "/api/admin/settings/{key}",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: put(settings::set),
+        },
+        // Today's numbers (#88): an admin's.
+        Route {
+            method: Method::GET,
+            path: "/api/admin/numbers",
+            effect: Effect::Read,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: get(send::today),
+        },
+        // ---- the checks that can stop a print (#43) ----
+        // How each behaves, tower-wide and for each printer: an admin's.
+        Route {
+            method: Method::GET,
+            path: "/api/admin/checks",
+            effect: Effect::Read,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: get(checks::list),
+        },
+        Route {
+            method: Method::PUT,
+            path: "/api/admin/checks/{check}",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: put(checks::set_tower),
+        },
+        Route {
+            method: Method::PUT,
+            path: "/api/admin/printers/{bam_id}/checks/{check}",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: put(checks::set_printer),
+        },
+        // Waiting in line for a busy printer (#46): a member's own place,
+        // from the kiosk or a phone, as their own prints are.
+        Route {
+            method: Method::POST,
+            path: "/api/printers/{bam_id}/line",
+            effect: Effect::Upload,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: post(line::join),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/printers/{bam_id}/line",
+            effect: Effect::Upload,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: delete(line::leave),
+        },
+        // Sending a print (#45): at the kiosk, a member's own, to a free
+        // printer on the tower, past the checks.
+        Route {
+            method: Method::POST,
+            path: "/api/prints/{id}/send",
+            effect: Effect::ControlsPrinter,
+            need: Need::Class(Class::Printer),
+            reach: Reach::Anywhere,
+            handler: post(send::send),
+        },
+        // "I've cleared the bed" (#47): at the kiosk, by a member, or an
+        // admin where [kiosk] bed_cleared_by says.
+        Route {
+            method: Method::POST,
+            path: "/api/printers/{bam_id}/bed-cleared",
+            effect: Effect::ControlsPrinter,
+            need: Need::Class(Class::Printer),
+            reach: Reach::Anywhere,
+            handler: post(bed::cleared),
+        },
+        // Every check for sending a print to a printer (#44): its owner's,
+        // from anywhere, to see before going to the tower.
+        Route {
+            method: Method::GET,
+            path: "/api/prints/{id}/printers/{bam_id}/checks",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(checks::check),
+        },
+        // ---- printer models (#24) ----
+        // What slicers call the printers, as admins join them to BAM!'s.
+        Route {
+            method: Method::GET,
+            path: "/api/admin/models",
+            effect: Effect::Read,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: get(models::list),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/admin/model-aliases",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: post(models::add),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/admin/model-aliases/{id}",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: delete(models::remove),
+        },
+        Route {
+            method: Method::GET,
+            path: "/api/admin/prints",
+            effect: Effect::Read,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: get(prints::everyone),
+        },
+        // What a slicer asks first, with a key, to test the connection
+        // (OctoPrint's; #37).
+        Route {
+            method: Method::GET,
+            path: "/api/version",
+            effect: Effect::Read,
+            need: Need::Key,
+            reach: Reach::Anywhere,
+            handler: get(keys::version),
+        },
+        // The slicer's upload (#37): with a key, from anywhere, as a slicer
+        // at home sends it. Its body is the print, so it is bounded by
+        // [prints].max_file_mb as it streams, not by the default limit.
+        Route {
+            method: Method::POST,
+            path: "/api/files/local",
+            effect: Effect::Upload,
+            need: Need::Key,
+            reach: Reach::Anywhere,
+            handler: post(slicer_upload::upload).layer(axum::extract::DefaultBodyLimit::disable()),
+        },
+        // What Cura's OctoPrint plugin reads besides (#37; slicer_upload):
+        // its key check, and the printer and job it polls, read-only.
+        Route {
+            method: Method::GET,
+            path: "/api/settings",
+            effect: Effect::Read,
+            need: Need::Key,
+            reach: Reach::Anywhere,
+            handler: get(slicer_upload::settings),
+        },
+        Route {
+            method: Method::GET,
+            path: "/api/printer",
+            effect: Effect::Read,
+            need: Need::Key,
+            reach: Reach::Anywhere,
+            handler: get(slicer_upload::printer),
+        },
+        Route {
+            method: Method::GET,
+            path: "/api/job",
+            effect: Effect::Read,
+            need: Need::Key,
+            reach: Reach::Anywhere,
+            handler: get(slicer_upload::job),
+        },
+        // And its select, after a queued upload: taken, and nothing done.
+        Route {
+            method: Method::POST,
+            path: "/api/files/local/{id}",
+            effect: Effect::Read,
+            need: Need::Key,
+            reach: Reach::Anywhere,
+            handler: post(slicer_upload::select),
         },
         Route {
             method: Method::GET,
             path: "/api/me",
             effect: Effect::Read,
+            need: Need::Account,
             reach: Reach::Anywhere,
-            who: Who::Member,
             handler: get(auth::me),
+        },
+        // The signed-in member's prints running now (#51).
+        Route {
+            method: Method::GET,
+            path: "/api/me/printing",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(send::mine),
         },
         // ---- managing accounts (#11) ----
         Route {
             method: Method::GET,
             path: "/api/admin/users",
             effect: Effect::Read,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: get(auth::list),
         },
         Route {
             method: Method::POST,
             path: "/api/admin/users",
             effect: Effect::Account,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: post(auth::create),
         },
         Route {
             method: Method::PUT,
             path: "/api/admin/users/{id}/password",
             effect: Effect::Account,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: put(auth::reset_password),
         },
         Route {
             method: Method::PUT,
             path: "/api/admin/users/{id}/role",
             effect: Effect::Account,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: put(auth::set_role),
         },
         // ---- managing local users (#90) ----
@@ -326,24 +834,24 @@ pub fn routes() -> Vec<Route> {
             method: Method::PUT,
             path: "/api/admin/users/{id}/name",
             effect: Effect::Account,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: put(auth::set_name),
         },
         Route {
             method: Method::PUT,
             path: "/api/admin/users/{id}/active",
             effect: Effect::Account,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: put(auth::set_active),
         },
         Route {
             method: Method::PUT,
             path: "/api/admin/users/{id}/training",
             effect: Effect::Account,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: put(auth::set_training),
         },
         // ---- printers from BAM! (#21) ----
@@ -351,8 +859,8 @@ pub fn routes() -> Vec<Route> {
             method: Method::GET,
             path: "/api/admin/printers",
             effect: Effect::Read,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: get(printers::list),
         },
         // ---- feedback from any screen (#96) ----
@@ -360,8 +868,8 @@ pub fn routes() -> Vec<Route> {
             method: Method::GET,
             path: "/api/feedback",
             effect: Effect::Read,
+            need: Need::Account,
             reach: Reach::Anywhere,
-            who: Who::Member,
             handler: get(feedback::settings),
         },
         Route {
@@ -370,69 +878,89 @@ pub fn routes() -> Vec<Route> {
             // A report: it reaches GitHub, never a printer. The role check,
             // feedback.file, is the handler's, from [feedback] roles.
             effect: Effect::Report,
+            need: Need::Account,
             reach: Reach::Anywhere,
-            who: Who::Member,
             handler: post(feedback::file).layer(axum::extract::DefaultBodyLimit::max(8 << 20)),
         },
         Route {
             method: Method::GET,
             path: "/api/feedback/{id}",
             effect: Effect::Read,
+            need: Need::Account,
             reach: Reach::Anywhere,
-            who: Who::Member,
             handler: get(feedback::status),
+        },
+        // ---- whether a member may use a printer, by their training (#17) ----
+        // Their own answer, asked now: from anywhere, as /api/me is.
+        Route {
+            method: Method::GET,
+            path: "/api/printers/{bam_id}/training",
+            effect: Effect::Read,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: get(training::check),
         },
         // ---- "something looks wrong" (#63): told to the group, never the printer ----
         Route {
             method: Method::POST,
             path: "/api/printers/{bam_id}/report",
             effect: Effect::Report,
+            need: Need::Account,
             reach: Reach::Anywhere,
-            who: Who::Member,
             handler: post(report::report),
         },
-        // ---- watching a camera (#67, #58): members, and anyone at the space ----
+        // ---- the drawing of a print as it builds (#95): visibility-class,
+        // as the tower's printers are ----
+        Route {
+            method: Method::GET,
+            path: "/api/printers/{bam_id}/drawing",
+            effect: Effect::Read,
+            need: Need::Class(Class::Visibility),
+            reach: Reach::Anywhere,
+            handler: get(drawings::drawing),
+        },
+        // ---- watching a camera (#67, #58): visibility-class ----
         Route {
             method: Method::GET,
             path: "/api/printers/{bam_id}/camera/mse",
             effect: Effect::Read,
+            need: Need::Class(Class::Visibility),
+            // Visibility-class: anyone at the space, any member online (#12).
             reach: Reach::Anywhere,
-            // Members from anywhere; and at the space, the kiosk (#58).
-            who: Who::MemberOrLocal,
             handler: get(cameras::watch_mse),
         },
         Route {
             method: Method::GET,
             path: "/api/printers/{bam_id}/camera/mjpeg",
             effect: Effect::Read,
+            need: Need::Class(Class::Visibility),
+            // Visibility-class: anyone at the space, any member online (#12).
             reach: Reach::Anywhere,
-            // Members from anywhere; and at the space, the kiosk (#58).
-            who: Who::MemberOrLocal,
             handler: get(cameras::watch_mjpeg),
         },
         Route {
             method: Method::GET,
             path: "/api/admin/cameras",
             effect: Effect::Read,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: get(cameras::list),
         },
         Route {
             method: Method::POST,
             path: "/api/admin/printers/{bam_id}/add",
-            // Which printers the tower runs: from inside the space only.
+            // Which printers the tower runs: admin-class, from anywhere (#12).
             effect: Effect::ControlsPrinter,
-            reach: Reach::LocalOnly,
-            who: Who::Admin,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
             handler: post(printers::add),
         },
         Route {
             method: Method::POST,
             path: "/api/admin/printers/{bam_id}/decline",
             effect: Effect::ControlsPrinter,
-            reach: Reach::LocalOnly,
-            who: Who::Admin,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
             handler: post(printers::decline),
         },
         // Published guides, for anyone, from anywhere (#94): read-only, like
@@ -441,48 +969,48 @@ pub fn routes() -> Vec<Route> {
             method: Method::GET,
             path: "/api/public/guides",
             effect: Effect::Read,
+            need: Need::Anyone,
             reach: Reach::Anywhere,
-            who: Who::Anyone,
             handler: get(guides::public_list),
         },
         Route {
             method: Method::GET,
             path: "/api/public/guides/{slug}",
             effect: Effect::Read,
+            need: Need::Anyone,
             reach: Reach::Anywhere,
-            who: Who::Anyone,
             handler: get(guides::public_get),
         },
         Route {
             method: Method::GET,
             path: "/api/public/guides/{slug}/images/{id}",
             effect: Effect::Read,
+            need: Need::Anyone,
             reach: Reach::Anywhere,
-            who: Who::Anyone,
             handler: get(guides::public_image),
         },
         Route {
             method: Method::GET,
             path: "/api/public/error-guides",
             effect: Effect::Read,
+            need: Need::Anyone,
             reach: Reach::Anywhere,
-            who: Who::Anyone,
             handler: get(guides::public_error_guides),
         },
         Route {
             method: Method::GET,
             path: "/api/admin/error-guides",
             effect: Effect::Read,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: get(guides::admin_error_guides),
         },
         Route {
             method: Method::PUT,
             path: "/api/admin/error-guides/{key}",
             effect: Effect::Content,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: put(guides::admin_link_error_guide),
         },
         // Guides (#71): written by admins, from anywhere; nothing here
@@ -491,109 +1019,134 @@ pub fn routes() -> Vec<Route> {
             method: Method::GET,
             path: "/api/admin/guides",
             effect: Effect::Read,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: get(guides::admin_list),
         },
         Route {
             method: Method::POST,
             path: "/api/admin/guides",
             effect: Effect::Content,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: post(guides::admin_create),
         },
         Route {
             method: Method::GET,
             path: "/api/admin/guides/{slug}",
             effect: Effect::Read,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: get(guides::admin_get),
         },
         Route {
             method: Method::PUT,
             path: "/api/admin/guides/{slug}",
             effect: Effect::Content,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: put(guides::admin_update),
+        },
+        // Editing guides (#74): take one back to a draft.
+        Route {
+            method: Method::POST,
+            path: "/api/admin/guides/{slug}/unpublish",
+            effect: Effect::Content,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: post(guides::admin_unpublish),
         },
         Route {
             method: Method::POST,
             path: "/api/admin/guides/{slug}/images",
             effect: Effect::Content,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: post(guides::admin_add_image),
         },
         Route {
             method: Method::GET,
             path: "/api/admin/guides/{slug}/images/{id}",
             effect: Effect::Read,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: get(guides::admin_image),
         },
         Route {
             method: Method::GET,
             path: "/api/admin/notify",
             effect: Effect::Read,
-            reach: Reach::LocalOnly,
-            who: Who::Admin,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
             handler: get(notify::settings),
         },
         Route {
             method: Method::PUT,
             path: "/api/admin/notify/discord",
-            // Where notices go, and a secret: from inside the space only.
+            // Where notices go, and a secret: admin-class, from anywhere (#12).
             effect: Effect::Settings,
-            reach: Reach::LocalOnly,
-            who: Who::Admin,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
             handler: put(notify::set_webhook),
         },
         Route {
             method: Method::DELETE,
             path: "/api/admin/notify/discord",
             effect: Effect::Settings,
-            reach: Reach::LocalOnly,
-            who: Who::Admin,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
             handler: delete(notify::clear_webhook),
         },
         Route {
             method: Method::POST,
             path: "/api/admin/notify/discord/test",
             effect: Effect::Settings,
-            reach: Reach::LocalOnly,
-            who: Who::Admin,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
             handler: post(notify::test_webhook),
         },
         Route {
             method: Method::PUT,
             path: "/api/admin/printers/{bam_id}/access-code",
-            // A printer's settings: from inside the space only (#7).
+            // A printer's settings: admin-class, from anywhere (#12).
             effect: Effect::ControlsPrinter,
-            reach: Reach::LocalOnly,
-            who: Who::Admin,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
             handler: put(printers::set_access_code),
         },
         Route {
             method: Method::PUT,
             path: "/api/admin/printers/{bam_id}/camera-login",
-            // A printer's settings: from inside the space only, as its
-            // access code is (#150).
+            // A printer's settings: admin-class, as its access code (#150).
             effect: Effect::ControlsPrinter,
-            reach: Reach::LocalOnly,
-            who: Who::Admin,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
             handler: put(printers::set_camera_login),
         },
         Route {
             method: Method::DELETE,
             path: "/api/admin/printers/{bam_id}/camera-login",
             effect: Effect::ControlsPrinter,
-            reach: Reach::LocalOnly,
-            who: Who::Admin,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
             handler: delete(printers::clear_camera_login),
+        },
+        Route {
+            method: Method::PUT,
+            path: "/api/admin/printers/{bam_id}/printer-login",
+            // A printer's settings: admin-class, as its access code (#29, #30).
+            effect: Effect::ControlsPrinter,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: put(printers::set_printer_login),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/admin/printers/{bam_id}/printer-login",
+            effect: Effect::ControlsPrinter,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: delete(printers::clear_printer_login),
         },
         // ---- automatic upgrades (#148) ----
         Route {
@@ -602,25 +1155,96 @@ pub fn routes() -> Vec<Route> {
             effect: Effect::Read,
             // For the updater, on this machine: it says which printers are
             // printing, and nothing more.
-            reach: Reach::LocalOnly,
-            who: Who::Anyone,
+            need: Need::Anyone,
+            reach: Reach::ThisMachine,
             handler: get(updater::quiet),
         },
         Route {
             method: Method::GET,
             path: "/api/admin/updater",
             effect: Effect::Read,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: get(updater::status),
+        },
+        // ---- kiosks (#12): the print stations, and their word ----
+        Route {
+            method: Method::POST,
+            path: "/api/kiosk/checkin",
+            // Its credential is its need: a kiosk that is not enrolled is
+            // refused by the handler, and what it vouches for is where the
+            // request came from, never anything in it.
+            effect: Effect::Read,
+            need: Need::Anyone,
+            reach: Reach::Anywhere,
+            handler: post(kiosks::checkin),
+        },
+        // ---- a card tap at a kiosk's reader (#19) ----
+        // Each needs the kiosk's own credential: a tap is for the kiosk whose
+        // reader it was, and for nobody else.
+        Route {
+            method: Method::GET,
+            path: "/api/kiosk/tap",
+            effect: Effect::Read,
+            need: Need::Kiosk,
+            reach: Reach::Anywhere,
+            handler: get(card_sign_in::waiting),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/kiosk/tap",
+            effect: Effect::Account,
+            need: Need::Kiosk,
+            reach: Reach::Anywhere,
+            handler: post(card_sign_in::take),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/kiosk/tap",
+            effect: Effect::Account,
+            need: Need::Kiosk,
+            reach: Reach::Anywhere,
+            handler: delete(card_sign_in::dismiss),
+        },
+        Route {
+            method: Method::PUT,
+            path: "/api/admin/kiosks/{id}/card-reader",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: put(kiosks::set_card_reader),
+        },
+        Route {
+            method: Method::GET,
+            path: "/api/admin/kiosks",
+            effect: Effect::Read,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: get(kiosks::list),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/admin/kiosks",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: post(kiosks::enroll),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/admin/kiosks/{id}",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: delete(kiosks::revoke),
         },
         // ---- the audit log (#8) ----
         Route {
             method: Method::GET,
             path: "/api/admin/audit",
             effect: Effect::Read,
+            need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
-            who: Who::Admin,
             handler: get(auth::audit_log),
         },
     ]
