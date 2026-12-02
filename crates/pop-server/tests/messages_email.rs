@@ -336,7 +336,11 @@ async fn a_member_confirms_their_address_and_is_emailed_what_they_want() {
     assert_eq!(pop.smtp.mail().len(), 1);
 
     // A wrong token confirms nothing; the right one, once.
-    let wrong = format!("{}0", &token[..63]);
+    // Its last character changed: always to another one, since a token
+    // that already ends in "0" would make "0" the right one.
+    let last = if token.ends_with('0') { '1' } else { '0' };
+    let wrong = format!("{}{last}", &token[..63]);
+    assert_ne!(wrong, token);
     assert_eq!(
         pop.send(
             Method::POST,
