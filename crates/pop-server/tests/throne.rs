@@ -101,6 +101,7 @@ async fn pop() -> Pop {
         webhook: true,
         public_key: public,
         tolerance_secs: 300,
+        wishlist_url: String::new(),
     })
     .unwrap();
     let state = AppState::new(db.clone(), Arc::new(Embedded)).with_throne(throne);

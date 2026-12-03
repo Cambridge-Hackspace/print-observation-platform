@@ -90,6 +90,8 @@ pub struct AppState {
     /// Where members' personal messages are handed (#70), when POP sends
     /// them: for telling a request's backers it came (#85).
     pub outbox: Option<messages::Messages>,
+    /// The space's wishlist on Throne, where members chip in (#57).
+    pub wishlist: Option<String>,
     /// The filament category as BAM! last said, kept in sync (#76), when
     /// `[filament]` is set.
     pub filament: Option<filament::FilamentSource>,
@@ -166,6 +168,7 @@ impl AppState {
             filament: None,
             throne: None,
             outbox: None,
+            wishlist: None,
             tower: tokio::sync::watch::channel(Vec::new()).1,
             told: tokio::sync::watch::channel(Vec::new()).1,
             decided: Arc::new(tokio::sync::Notify::new()),
@@ -326,6 +329,12 @@ impl AppState {
         let check = filament::FilamentLiveHealth(source.view.clone());
         self.filament = Some(source);
         self.with_check(check)
+    }
+
+    /// Show members this wishlist to chip in on (#57).
+    pub fn with_wishlist(mut self, url: &str) -> Self {
+        self.wishlist = (!url.is_empty()).then(|| url.to_owned());
+        self
     }
 
     /// Hand members' personal messages here (#70, #85).
@@ -962,6 +971,14 @@ pub fn routes() -> Vec<Route> {
             need: Need::Class(Class::Visibility),
             reach: Reach::Anywhere,
             handler: get(requests::get_all),
+        },
+        Route {
+            method: Method::GET,
+            path: "/api/wishlist",
+            effect: Effect::Read,
+            need: Need::Class(Class::Visibility),
+            reach: Reach::Anywhere,
+            handler: get(requests::wishlist),
         },
         Route {
             method: Method::POST,

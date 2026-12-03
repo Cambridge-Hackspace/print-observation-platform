@@ -348,6 +348,8 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .with_public(config.public.clone())
         .with_kiosk(config.kiosk.clone())
         .with_prints(config.prints.clone());
+    // Where members chip in (#57).
+    state = state.with_wishlist(&config.throne.wishlist_url);
     // The space's Throne wishlist (#83), when POP takes its webhooks.
     if config.throne.webhook {
         state = state.with_throne(

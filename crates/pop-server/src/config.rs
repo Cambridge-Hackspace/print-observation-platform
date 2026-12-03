@@ -54,6 +54,10 @@ pub struct Throne {
     /// How far a webhook's timestamp may be from now, either way, in
     /// seconds: older is taken for a replay.
     pub tolerance_secs: u64,
+    /// The space's wishlist on Throne, as members open it to chip in:
+    /// `https://throne.com/...`. The tower shows it as a QR code (#57).
+    /// Empty: none.
+    pub wishlist_url: String,
 }
 
 impl Default for Throne {
@@ -62,6 +66,7 @@ impl Default for Throne {
             webhook: false,
             public_key: String::new(),
             tolerance_secs: 300,
+            wishlist_url: String::new(),
         }
     }
 }
@@ -950,6 +955,7 @@ impl Config {
             };
         }
         set("POP_THRONE_PUBLIC_KEY", &mut self.throne.public_key);
+        set("POP_THRONE_WISHLIST_URL", &mut self.throne.wishlist_url);
         if let Some(v) = env("POP_PUBLIC_OWNER_NAMES") {
             self.public.owner_names = match v.as_str() {
                 "true" => true,
@@ -1052,6 +1058,13 @@ impl Config {
     /// Checks across keys, once the environment's overrides are in: a file
     /// may leave a secret to the environment.
     fn validate_whole(&self) -> Result<(), ConfigError> {
+        let w = &self.throne.wishlist_url;
+        if !w.is_empty() && !(w.starts_with("https://") && w.len() > "https://".len()) {
+            return Err(err(
+                "throne.wishlist_url",
+                "is the wishlist's address, as https://...",
+            ));
+        }
         if self.throne.webhook {
             if let Err(e) = crate::throne::key_from(&self.throne.public_key) {
                 return Err(err("throne.public_key", e));

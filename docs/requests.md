@@ -4,6 +4,16 @@ Black and white PLA are bought by the space. Other colors are bought
 together: a member asks for one, others back it, and once it is fully
 chipped in, a printer admin orders it.
 
+## At the tower (#57)
+
+The tower's **Filament** screen shows, beside the shelf, what members are
+asking for: each color, who backs it, and what is chipped in against its
+goal. Requests that have come are left off. Signed in at the tower, a
+member backs one ("Me too") or asks for a color on the tower's keyboard;
+signed out, the screen says to tap a card first. Where `[throne]
+wishlist_url` is set, the space's wishlist is there as a QR code, to open
+on a phone and chip in.
+
 ## Asking (#81)
 
 On a phone, under the filament on the shelf, **Members are asking for**

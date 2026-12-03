@@ -72,6 +72,7 @@ mkdir -p "$ROOT/web/.e2e"
       POP_BAM_URL="$(field bam)" POP_BAM_TOKEN="$(field token)" POP_BAM_CATEGORY="$(field category)" \
       POP_FILAMENT_CATEGORY="$(field filament)" \
       POP_THRONE_WEBHOOK=true POP_THRONE_PUBLIC_KEY="MCowBQYDK2VwAyEA4dqDiGfMPPCJOXTUkypHOuVtZWW4mq04Mmg+1N9poII=" \
+      POP_THRONE_WISHLIST_URL="https://throne.com/pop-e2e" \
       POP_FEEDBACK_APP_ID=12345 POP_FEEDBACK_INSTALLATION_ID=678 POP_FEEDBACK_REPO=acme/pop \
       POP_FEEDBACK_API="$(field github)" POP_FEEDBACK_PRIVATE_KEY_FILE="$fleet/github-app.pem" \
       ./pop >"$fleet/server.log" 2>&1) &
