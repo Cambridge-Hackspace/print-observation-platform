@@ -57,7 +57,7 @@
   });
 </script>
 
-<div class="bar" data-testid="kiosk-session">
+<section class="bar" aria-label="Signed in here" data-testid="kiosk-session">
   <span class="who">
     {#if onhome}<Button size="md" variant="secondary" aria-label="Back to your prints" onclick={onhome}>‹ Back</Button>{/if}
     Hi, <span use:sensitive={'name'}>{session.user.name}</span>
@@ -68,7 +68,7 @@
     {/if}
     <Button size="md" onclick={tagOut}>Tag out</Button>
   </span>
-</div>
+</section>
 
 <style>
   .bar {

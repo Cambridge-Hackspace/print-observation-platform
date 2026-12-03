@@ -17,6 +17,7 @@ pub mod db;
 pub mod drawings;
 pub mod events;
 pub mod feedback;
+pub mod filament;
 pub mod guides;
 pub mod health;
 pub mod keys;
@@ -31,6 +32,7 @@ pub mod printers;
 pub mod prints;
 pub mod push;
 pub mod report;
+pub mod requests;
 pub mod run;
 pub mod secrets;
 pub mod send;
@@ -38,6 +40,7 @@ pub mod settings;
 pub mod sign_in;
 pub mod slicer_upload;
 pub mod tell;
+pub mod throne;
 pub mod tower;
 pub mod training;
 pub mod updater;
@@ -82,6 +85,16 @@ pub struct AppState {
     pub secrets: secrets::Secrets,
     /// The printer category as BAM! last said, kept in sync (#22).
     pub bam_view: Option<tokio::sync::watch::Receiver<pop_integrations::sync::View>>,
+    /// How Throne's webhooks are checked (#83), when POP takes them.
+    pub throne: Option<throne::Throne>,
+    /// Where members' personal messages are handed (#70), when POP sends
+    /// them: for telling a request's backers it came (#85).
+    pub outbox: Option<messages::Messages>,
+    /// The space's wishlist on Throne, where members chip in (#57).
+    pub wishlist: Option<String>,
+    /// The filament category as BAM! last said, kept in sync (#76), when
+    /// `[filament]` is set.
+    pub filament: Option<filament::FilamentSource>,
     /// The tower's printers, as every screen is sent them (#49).
     pub tower: tokio::sync::watch::Receiver<Vec<api::TowerPrinter>>,
     /// What the group chat was told about printers needing a hand (#55).
@@ -152,6 +165,10 @@ impl AppState {
             bam: None,
             secrets: secrets::Secrets::none(),
             bam_view: None,
+            filament: None,
+            throne: None,
+            outbox: None,
+            wishlist: None,
             tower: tokio::sync::watch::channel(Vec::new()).1,
             told: tokio::sync::watch::channel(Vec::new()).1,
             decided: Arc::new(tokio::sync::Notify::new()),
@@ -304,6 +321,32 @@ impl AppState {
     ) -> Self {
         self.bam_view = Some(view.clone());
         self.with_check(printers::BamLiveHealth(view))
+    }
+
+    /// Read the filament from this sync of BAM!'s filament category (#76),
+    /// and check its live connection on /healthz.
+    pub fn with_filament(mut self, source: filament::FilamentSource) -> Self {
+        let check = filament::FilamentLiveHealth(source.view.clone());
+        self.filament = Some(source);
+        self.with_check(check)
+    }
+
+    /// Show members this wishlist to chip in on (#57).
+    pub fn with_wishlist(mut self, url: &str) -> Self {
+        self.wishlist = (!url.is_empty()).then(|| url.to_owned());
+        self
+    }
+
+    /// Hand members' personal messages here (#70, #85).
+    pub fn with_outbox(mut self, outbox: messages::Messages) -> Self {
+        self.outbox = Some(outbox);
+        self
+    }
+
+    /// Take Throne's webhooks, checked as this says (#83).
+    pub fn with_throne(mut self, throne: throne::Throne) -> Self {
+        self.throne = Some(throne);
+        self
     }
 
     /// Read printers from this BAM!, and check it on /healthz.
@@ -908,6 +951,139 @@ pub fn routes() -> Vec<Route> {
             need: Need::Account,
             reach: Reach::Anywhere,
             handler: post(report::report),
+        },
+        // ---- the filament in BAM! (#76): visibility-class, as the tower's
+        // printers are: what is on the shelf is no secret at the space ----
+        Route {
+            method: Method::GET,
+            path: "/api/filament",
+            effect: Effect::Read,
+            need: Need::Class(Class::Visibility),
+            reach: Reach::Anywhere,
+            handler: get(filament::list),
+        },
+        // ---- requesting a color (#81): seen as the shelf is; asked for and
+        // backed by any member, from anywhere ----
+        Route {
+            method: Method::GET,
+            path: "/api/requests",
+            effect: Effect::Read,
+            need: Need::Class(Class::Visibility),
+            reach: Reach::Anywhere,
+            handler: get(requests::get_all),
+        },
+        Route {
+            method: Method::GET,
+            path: "/api/wishlist",
+            effect: Effect::Read,
+            need: Need::Class(Class::Visibility),
+            reach: Reach::Anywhere,
+            handler: get(requests::wishlist),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/requests",
+            effect: Effect::Content,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: post(requests::ask),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/requests/{id}",
+            effect: Effect::Content,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: delete(requests::withdraw),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/requests/{id}/support",
+            effect: Effect::Content,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: post(requests::back),
+        },
+        Route {
+            method: Method::DELETE,
+            path: "/api/requests/{id}/support",
+            effect: Effect::Content,
+            need: Need::Account,
+            reach: Reach::Anywhere,
+            handler: delete(requests::unback),
+        },
+        // ---- Throne's webhooks (#83): signed with Throne's key, and nothing
+        // else lets them in ----
+        Route {
+            method: Method::POST,
+            path: "/api/throne/webhook",
+            effect: Effect::Content,
+            need: Need::Throne,
+            reach: Reach::Anywhere,
+            handler: post(throne::receive),
+        },
+        // ---- Throne's events that matched no request (#84): an admin's ----
+        Route {
+            method: Method::GET,
+            path: "/api/admin/throne/unmatched",
+            effect: Effect::Read,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: get(throne::unmatched),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/admin/throne/unmatched/link",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: post(throne::link_unmatched),
+        },
+        // ---- from funded to on the shelf (#85): an admin's ----
+        Route {
+            method: Method::POST,
+            path: "/api/admin/requests/{id}/ordered",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: post(requests::ordered),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/admin/requests/{id}/received",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: post(requests::received),
+        },
+        // ---- linking a request to the Throne wishlist (#82): an admin's ----
+        Route {
+            method: Method::PUT,
+            path: "/api/admin/requests/{id}/throne",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: put(requests::link),
+        },
+        // ---- weighing a spool back in (#79): printer-class, as a member's
+        // hand at the space is ----
+        Route {
+            method: Method::POST,
+            path: "/api/filament/{spool}/weigh",
+            effect: Effect::Stock,
+            need: Need::Class(Class::Printer),
+            reach: Reach::Anywhere,
+            handler: post(filament::weigh),
+        },
+        // ---- the spool on a printer (#78): visibility-class, as the
+        // printer is; it names no one ----
+        Route {
+            method: Method::GET,
+            path: "/api/printers/{bam_id}/spool",
+            effect: Effect::Read,
+            need: Need::Class(Class::Visibility),
+            reach: Reach::Anywhere,
+            handler: get(filament::on_printer),
         },
         // ---- the drawing of a print as it builds (#95): visibility-class,
         // as the tower's printers are ----

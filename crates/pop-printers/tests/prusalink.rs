@@ -57,6 +57,18 @@ async fn until(fleet: &Fleet, ok: impl Fn(&PrinterState) -> bool, what: &str) ->
     }
 }
 
+/// Wait until `ok` holds. For a count of requests: the claim is how many
+/// were made, not how soon, so a slow start (a loaded test machine) is
+/// waited out instead of read as the driver not trying. The deadline only
+/// bounds how long a real failure takes to say so.
+async fn eventually(what: &str, ok: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !ok() {
+        assert!(tokio::time::Instant::now() < deadline, "never {what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 fn printing(fake: &FakePrusaLink) {
     fake.set_status(json!({
         "printer": {"state": "PRINTING", "temp_nozzle": 215.0, "temp_bed": 60.0},
@@ -86,11 +98,17 @@ async fn the_job_is_asked_for_once_per_job_not_every_time() {
     let fleet = fleet_for(&fake, None).await;
     printing(&fake);
     until(&fleet, |s| s.job.is_some(), "a job").await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    let statuses = || {
+        fake.asked()
+            .iter()
+            .filter(|(p, _)| p == "/api/v1/status")
+            .count()
+    };
+    // Time for it to ask again, counted in reads of the status: five more.
+    let before = statuses();
+    eventually("five more status reads", || statuses() >= before + 5).await;
     let asked = fake.asked();
-    let statuses = asked.iter().filter(|(p, _)| p == "/api/v1/status").count();
     let jobs = asked.iter().filter(|(p, _)| p == "/api/v1/job").count();
-    assert!(statuses >= 5, "status asked {statuses} times");
     assert_eq!(jobs, 1, "{asked:?}");
 }
 
@@ -108,15 +126,16 @@ async fn it_signs_in_with_digest_as_the_printer_asks() {
     .await;
     // Each challenge is answered on later requests too, not asked for again
     // every time.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    eventually("let in four times", || {
+        fake.asked().iter().filter(|(_, ok)| *ok).count() >= 4
+    })
+    .await;
     let asked = fake.asked();
     let refused = asked.iter().filter(|(_, ok)| !ok).count();
-    let let_in = asked.iter().filter(|(_, ok)| *ok).count();
     assert_eq!(
         refused, 1,
         "only the first request is challenged: {asked:?}"
     );
-    assert!(let_in >= 4, "{asked:?}");
 }
 
 #[tokio::test]
@@ -128,7 +147,15 @@ async fn a_new_nonce_is_answered_without_a_break() {
     until(&fleet, |s| s.status == PrinterStatus::Printing, "printing").await;
     fake.new_nonce("e5f6a7b8");
     let before = fake.asked().len();
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // The refusal the new nonce costs, then let in three times after it.
+    eventually("refused once, then let in again", || {
+        let after: Vec<_> = fake.asked().into_iter().skip(before).collect();
+        after
+            .iter()
+            .position(|(_, ok)| !ok)
+            .is_some_and(|r| after[r..].iter().filter(|(_, ok)| *ok).count() >= 3)
+    })
+    .await;
     // Still printing, never offline in between, and let in again after the
     // one refusal the new nonce costs.
     assert_eq!(fleet.state("mk4").unwrap().status, PrinterStatus::Printing);
@@ -143,10 +170,9 @@ async fn a_wrong_password_is_never_let_in_and_reads_offline() {
     fake.require_digest("maker", "s3cret");
     printing(&fake);
     let fleet = fleet_for(&fake, digest("wrong")).await;
-    tokio::time::sleep(Duration::from_millis(600)).await;
     // The precondition: it did try, more than once (the fleet retries).
+    eventually("four tries", || fake.asked().len() >= 4).await;
     let asked = fake.asked();
-    assert!(asked.len() >= 4, "{asked:?}");
     assert!(asked.iter().all(|(_, ok)| !ok), "{asked:?}");
     assert_eq!(fleet.state("mk4").unwrap().status, PrinterStatus::Offline);
 }
@@ -156,8 +182,7 @@ async fn with_no_login_a_printer_that_asks_for_one_reads_offline() {
     let fake = FakePrusaLink::start().await;
     fake.require_digest("maker", "s3cret");
     let fleet = fleet_for(&fake, None).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!fake.asked().is_empty());
+    eventually("a try", || !fake.asked().is_empty()).await;
     assert!(fake.asked().iter().all(|(_, ok)| !ok));
     assert_eq!(fleet.state("mk4").unwrap().status, PrinterStatus::Offline);
 }

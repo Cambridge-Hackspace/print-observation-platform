@@ -303,7 +303,12 @@ async fn pop_names_its_kinds_and_hands_a_message_over_by_the_members_cs_s_id_alo
     assert_eq!(*pop.fake.css.kinds.lock().unwrap(), declared);
     assert_eq!(
         KINDS.map(|k| k.0),
-        ["print.done", "print.needs_hand", "queue.your_turn"]
+        [
+            "print.done",
+            "print.needs_hand",
+            "queue.your_turn",
+            "request.arrived"
+        ]
     );
 
     pop.messages.send(done(pop.bo, "done:1")).await.unwrap();

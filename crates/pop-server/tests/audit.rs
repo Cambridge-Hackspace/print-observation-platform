@@ -27,6 +27,56 @@ use tower::ServiceExt;
 const WRITE_ROUTES: &[(&str, &str, &str)] = &[
     (
         "POST",
+        "/api/admin/requests/{id}/ordered",
+        "tests/requests.rs: a_funded_request_is_ordered_and_received_and_its_backers_are_told",
+    ),
+    (
+        "POST",
+        "/api/admin/requests/{id}/received",
+        "tests/requests.rs: a_funded_request_is_ordered_and_received_and_its_backers_are_told",
+    ),
+    (
+        "POST",
+        "/api/admin/throne/unmatched/link",
+        "tests/throne.rs: an_admin_links_waiting_payments_to_a_request_and_none_is_lost",
+    ),
+    (
+        "POST",
+        "/api/throne/webhook",
+        "tests/throne.rs: a_contribution_adds_to_its_requests_funding (records each event whole in throne_events, not the audit log)",
+    ),
+    (
+        "PUT",
+        "/api/admin/requests/{id}/throne",
+        "tests/requests.rs: an_admin_links_a_request_to_its_throne_item_and_it_is_recorded",
+    ),
+    (
+        "POST",
+        "/api/requests",
+        "tests/requests.rs: a_member_asks_for_a_color_and_others_back_it (records nothing: the request says who and when)",
+    ),
+    (
+        "POST",
+        "/api/requests/{id}/support",
+        "tests/requests.rs: a_member_asks_for_a_color_and_others_back_it (records nothing: the request lists who backs it)",
+    ),
+    (
+        "DELETE",
+        "/api/requests/{id}/support",
+        "tests/requests.rs: a_member_asks_for_a_color_and_others_back_it (records nothing: the request lists who backs it)",
+    ),
+    (
+        "DELETE",
+        "/api/requests/{id}",
+        "tests/requests.rs: an_admin_withdraws_any_request_and_it_is_recorded (a member's own withdrawal records nothing: it was theirs)",
+    ),
+    (
+        "POST",
+        "/api/filament/{spool}/weigh",
+        "tests/filament.rs: a_spool_weighed_back_in_tells_bam_and_is_recorded",
+    ),
+    (
+        "POST",
         "/api/printers/{bam_id}/report",
         "tests/report.rs: a_report_tells_the_group_and_is_recorded",
     ),

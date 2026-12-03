@@ -39,6 +39,7 @@ choose per kind:
 | `queue.your_turn` | It's your turn on a printer | high |
 | `print.done` | Your print is done | normal |
 | `print.needs_hand` | Your print needs a hand | high |
+| `request.arrived` | A color you asked for is on the shelf | normal |
 
 Until a member chooses, CS:S delivers only high-urgency messages.
 

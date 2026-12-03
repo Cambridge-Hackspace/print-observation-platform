@@ -348,6 +348,15 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .with_public(config.public.clone())
         .with_kiosk(config.kiosk.clone())
         .with_prints(config.prints.clone());
+    // Where members chip in (#57).
+    state = state.with_wishlist(&config.throne.wishlist_url);
+    // The space's Throne wishlist (#83), when POP takes its webhooks.
+    if config.throne.webhook {
+        state = state.with_throne(
+            pop_server::throne::Throne::from_config(&config.throne)
+                .map_err(|e| format!("[throne] public_key {e}"))?,
+        );
+    }
     if !config.bam.url.is_empty() {
         let client = pop_integrations::bam::Bam::new(&config.bam.url, &config.bam.token)
             .map_err(|e| format!("BAM!: {e}"))?;
@@ -358,6 +367,30 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             config.bam.category.clone(),
             pop_integrations::sync::Options::default(),
         );
+        // The filament, followed the same way, with its subcategories (#76).
+        if !config.filament.category.is_empty() {
+            let (view, _sync) = pop_integrations::sync::spawn_watch(
+                client.clone(),
+                pop_integrations::sync::Watch::filament(config.filament.category.clone()),
+                pop_integrations::sync::Options::default(),
+            );
+            let source = pop_server::filament::FilamentSource {
+                view,
+                fields: config.filament.fields.clone(),
+                client: Some(client.clone()),
+            };
+            // What a print took while BAM! couldn't be asked, taken once it
+            // can (#78).
+            let _owed = pop_server::filament::spawn_owed(
+                source.clone(),
+                state.db.clone(),
+                std::time::Duration::from_secs(60),
+            );
+            // Every screen is told when the shelf changes (#77).
+            let _publisher =
+                pop_server::filament::spawn_publisher(source.clone(), state.events.clone());
+            state = state.with_filament(source);
+        }
         state = state
             .with_bam(pop_server::printers::BamSource {
                 client,
@@ -597,13 +630,16 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     let messages = messages.map(|(m, label)| {
         state = state.clone().with_messages(label);
-        match &pusher {
+        let m = match &pusher {
             Some(p) => {
                 state = state.clone().with_push(p.clone());
                 m.with_push(p.clone())
             }
             None => m,
-        }
+        };
+        // A request's backers are told it came (#85).
+        state = state.clone().with_outbox(m.clone());
+        m
     });
     let _messages = messages.clone().map(pop_server::messages::spawn);
     // "Tell me when it's done" (#62).

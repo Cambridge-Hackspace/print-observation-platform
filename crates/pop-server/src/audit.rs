@@ -121,6 +121,11 @@ pub fn kind_str(k: AuditKind) -> &'static str {
         AuditKind::ChecksOverridden => "checks_overridden",
         AuditKind::PrintSent => "print_sent",
         AuditKind::SettingChanged => "setting_changed",
+        AuditKind::SpoolWeighed => "spool_weighed",
+        AuditKind::RequestWithdrawn => "request_withdrawn",
+        AuditKind::RequestLinked => "request_linked",
+        AuditKind::RequestOrdered => "request_ordered",
+        AuditKind::RequestReceived => "request_received",
         AuditKind::Other => "other",
     }
 }
@@ -177,6 +182,11 @@ fn kind_from(s: &str) -> AuditKind {
         AuditKind::ChecksOverridden,
         AuditKind::PrintSent,
         AuditKind::SettingChanged,
+        AuditKind::SpoolWeighed,
+        AuditKind::RequestWithdrawn,
+        AuditKind::RequestLinked,
+        AuditKind::RequestOrdered,
+        AuditKind::RequestReceived,
     ]
     .into_iter()
     .find(|k| kind_str(*k) == s)

@@ -21,6 +21,9 @@ const SENSITIVE: RegExp[] = [
   /\btold\.text\b/,
   // People's confirmations name the account changed.
   /^said$/,
+  // Who asked for a color, and who backs it (#81). How many back it is a
+  // count, not a name.
+  /\.(asked_by|supporters)\b(?!\.length\b)/,
 ];
 
 interface Finding {
@@ -82,6 +85,8 @@ describe('member details on screen', () => {
     expect(unmarked('<td>{a.username}</td>').length).toBe(1);
     expect(unmarked('<span class="job">{w.job}</span>').length).toBe(1);
     expect(unmarked('<p>{told.text}</p>').length).toBe(1);
+    expect(unmarked('<p>Asked by {r.asked_by}</p>').length).toBe(1);
+    expect(unmarked('<span>{backers(r.supporters)}</span>').length).toBe(1);
     // Marked on an outer element only: still the inner one shows it.
     expect(unmarked('<div use:sensitive={"name"}><p>{me.name}</p></div>').length).toBe(1);
   });
@@ -89,6 +94,7 @@ describe('member details on screen', () => {
   it('passes what is marked, and what is not a member', () => {
     expect(unmarked(`<span use:sensitive={'name'}>{me.name}</span>`)).toEqual([]);
     expect(unmarked('<h2>{p.name}</h2><b>{printer.name}</b>')).toEqual([]);
+    expect(unmarked('<span>{r.supporters.length} backing</span>')).toEqual([]);
     // A printer's name in an attribute is not a member's in text.
     expect(unmarked('<button aria-label="See {p.name}">x</button>')).toEqual([]);
     expect(unmarked('<script>let x = me.name;</script><p>hi</p>')).toEqual([]);

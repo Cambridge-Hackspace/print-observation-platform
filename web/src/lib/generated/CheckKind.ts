@@ -3,4 +3,4 @@
 /**
  * A check that can stop a print being sent (#43, #44).
  */
-export type CheckKind = "training" | "material" | "model" | "bed_cleared";
+export type CheckKind = "training" | "material" | "model" | "bed_cleared" | "filament";

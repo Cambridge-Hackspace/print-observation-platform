@@ -21,6 +21,7 @@
     onopen = () => {},
     onbed = () => {},
     oncamera = () => {},
+    onfilament = () => {},
   }: {
     screen: ScreenState;
     connection: Connection;
@@ -32,6 +33,8 @@
     onbed?: (id: string) => void;
     /** Watch a printer's camera, full screen (#58). */
     oncamera?: (id: string) => void;
+    /** Open the filament on the shelf (#77). */
+    onfilament?: () => void;
   } = $props();
 
   const printers = $derived(byNeed(screen.printers));
@@ -99,7 +102,12 @@
         <li class="tag"><StatusSquare color={COLOR[t.need]} label={t.text} /></li>
       {/each}
     </ul>
-    <span class="clock muted" data-testid="clock">{clock(now)}</span>
+    <div class="right">
+      {#if screen.filament !== null}
+        <button type="button" class="shelf" onclick={onfilament}><Icon name="spool" size={22} />Filament</button>
+      {/if}
+      <span class="clock muted" data-testid="clock">{clock(now)}</span>
+    </div>
   </header>
 
   {#if connection !== 'live'}
@@ -225,6 +233,29 @@
     display: flex;
     align-items: center;
     gap: 14px;
+  }
+  .right {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+  .shelf {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    font: inherit;
+    font-size: 17px;
+    color: var(--pop-text);
+    background: var(--pop-panel-2);
+    border: 2px solid var(--pop-ink);
+    border-radius: var(--pop-radius);
+    box-shadow: 3px 3px 0 var(--pop-ink);
+    cursor: pointer;
+  }
+  .shelf:focus-visible {
+    outline: 3px solid var(--pop-butter);
+    outline-offset: 2px;
   }
   .name {
     font-size: 24px;

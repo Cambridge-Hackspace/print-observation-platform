@@ -18,6 +18,7 @@
     onnew,
     oncamera,
     onbed,
+    onfilament,
   }: {
     /** Every printer, as the live stream has them: what is shown of the
      *  member's own follows it. */
@@ -31,6 +32,8 @@
     oncamera: (id: string) => void;
     /** A printer with the member's print done on its bed. */
     onbed: (id: string) => void;
+    /** The filament on the shelf (#77, #79), where POP reads it. */
+    onfilament?: (() => void) | null;
   } = $props();
 
   /** The member's printers, by id, as POP last said. */
@@ -129,6 +132,12 @@
         <span class="mark" style:background="var(--pop-butter)" aria-hidden="true"></span>
         <span class="words"><span class="title">Every printer</span><span class="muted">What each is doing, and which are free</span></span>
       </button>
+      {#if onfilament}
+        <button type="button" class="tile" onclick={onfilament}>
+          <span class="mark" style:background="var(--pop-coral)" aria-hidden="true"></span>
+          <span class="words"><span class="title">Filament</span><span class="muted">What’s on the shelf, and weighing a spool back in</span></span>
+        </button>
+      {/if}
     </nav>
   </div>
 </div>

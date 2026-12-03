@@ -70,6 +70,25 @@ training = "training"
 serial = "serial"
 css_tool = "css_tool"
 
+[filament]
+# The id of the BAM! category the spools of filament are in, directly or in
+# its subcategories (docs/integrations/bam.md#filament). Read through [bam]'s
+# address and token. Empty: no filament.
+category = ""
+
+[filament.fields]
+# Which field of the filament category, by its key, gives each spool's
+# material (as slicers name it: PLA, PETG), color, brand, whether the space
+# bought it or it was bought together (space or communal), its color as
+# #RRGGBB, to draw it with, and what it weighs empty, in grams, so a spool
+# weighed back in on its reel is taken as its filament.
+material = "material"
+color = "color"
+brand = "brand"
+bought = "bought"
+swatch = "swatch"
+tare = "tare"
+
 [go2rtc]
 # The go2rtc that serves the printers' cameras, as its own service
 # (docs/integrations/go2rtc.md): its API address, http://127.0.0.1:1984.
@@ -203,3 +222,16 @@ username = ""
 password = ""
 # Who the messages are from, as "POP <pop@example.org>".
 from = ""
+
+[throne]
+# Take the space's Throne wishlist webhooks at /api/throne/webhook
+# (docs/requests.md): what members chip in for each request.
+webhook = false
+# Throne's Ed25519 public key, as PEM or the base64 inside it. Empty: the
+# key Throne publishes.
+public_key = ""
+# How far a webhook's timestamp may be from now, either way, in seconds.
+tolerance_secs = 300
+# The space's wishlist on Throne, as members open it to chip in
+# (https://throne.com/...). The tower shows it as a QR code. Empty: none.
+wishlist_url = ""

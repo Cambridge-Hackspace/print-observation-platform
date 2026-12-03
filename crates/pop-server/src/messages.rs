@@ -39,10 +39,11 @@ use crate::{
 };
 
 /// The kinds of message POP sends, with the labels members choose by.
-pub const KINDS: [(&str, &str); 3] = [
+pub const KINDS: [(&str, &str); 4] = [
     ("print.done", "Your print is done"),
     ("print.needs_hand", "Your print needs a hand"),
     ("queue.your_turn", "It's your turn on a printer"),
+    ("request.arrived", "A color you asked for is on the shelf"),
 ];
 
 /// How many times a message is handed over before POP gives up on it.

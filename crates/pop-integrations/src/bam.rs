@@ -1,4 +1,5 @@
-//! A client for BAM!'s REST API (#20), as of BAM! v0.20.0.
+//! A client for BAM!'s REST API (#20), as of BAM! v0.20.0, and its stock (#76)
+//! as of v0.20.1.
 //!
 //! POP reads printers from a BAM! category, never writes them, and never
 //! keeps an inventory of its own (ADR 0001). It holds an API token whose role
@@ -13,6 +14,8 @@
 //!   which gives only them.
 //! - Field values are strings, keyed by the field's key.
 //! - An asset the token may not read is a 404, and is left out of lists.
+//! - An asset counted by quantity has `stock`, `null` otherwise. A spool of
+//!   filament is one, in grams (#76).
 //! - An empty list can come as `null` rather than `[]`: the asset list does,
 //!   for a category with nothing in it and for one with nothing archived
 //!   (BAM!'s internal/api/assets.go). Every list and map POP reads takes
@@ -85,6 +88,27 @@ pub struct AssetCore {
     /// When it was archived; absent when it is not.
     #[serde(default)]
     pub archived_at: Option<String>,
+    /// Its stock, when BAM! counts it by quantity: a spool's grams (#76).
+    #[serde(default)]
+    pub stock: Option<Stock>,
+}
+
+/// An asset's stock, counted by quantity (BAM!'s docs/stock-and-lending.md).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Stock {
+    /// A whole number, 0 or more: grams, for a spool.
+    pub quantity: i64,
+    /// Its unit, "g" for a spool; may be empty.
+    #[serde(default)]
+    pub unit: String,
+    /// Below this it runs low; absent for no threshold.
+    #[serde(default)]
+    pub low_stock_threshold: Option<i64>,
+    /// Whether BAM! says it is running low. BAM! holds the flag off while a
+    /// pool the asset counts in still holds enough (its "quiet bins"), so
+    /// this is BAM!'s word, not quantity below threshold.
+    #[serde(default)]
+    pub is_running_low: bool,
 }
 
 /// An asset, as much of it as POP reads.
@@ -126,6 +150,24 @@ pub enum BamError {
     Unreachable(String),
     /// BAM! answered, but not with what POP expected.
     Unexpected(String),
+    /// A use of more than an asset has (#78): BAM! changed nothing.
+    NotEnough(String),
+}
+
+impl BamError {
+    /// How much is left, when BAM! refused a use for want of it: its words
+    /// are "not enough stock: 680 left".
+    pub fn left(&self) -> Option<i64> {
+        let Self::NotEnough(m) = self else {
+            return None;
+        };
+        m.rsplit_once(": ")?
+            .1
+            .strip_suffix(" left")?
+            .trim()
+            .parse()
+            .ok()
+    }
 }
 
 impl std::fmt::Display for BamError {
@@ -137,11 +179,12 @@ impl std::fmt::Display for BamError {
             ),
             Self::Permission(m) => write!(
                 f,
-                "BAM! says POP's token may not do this ({m}); its role needs assets.read and events.read"
+                "BAM! says POP's token may not do this ({m}); its role needs assets.read and events.read, and stock.record to use filament"
             ),
             Self::NotFound => write!(f, "BAM! has no such thing, or POP's token may not see it"),
             Self::Unreachable(m) => write!(f, "BAM! cannot be reached: {m}"),
             Self::Unexpected(m) => write!(f, "BAM! answered unexpectedly: {m}"),
+            Self::NotEnough(m) => write!(f, "BAM! says there isn't enough: {m}"),
         }
     }
 }
@@ -216,9 +259,20 @@ impl Bam {
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, BamError> {
-        let res = self
-            .http
-            .get(format!("{}{path}", self.base))
+        self.request(reqwest::Method::GET, path, None).await
+    }
+
+    async fn request<T: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<T, BamError> {
+        let mut req = self.http.request(method, format!("{}{path}", self.base));
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        let res = req
             .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
             .header(header::ACCEPT, "application/json")
             .send()
@@ -241,6 +295,9 @@ impl Bam {
             StatusCode::UNAUTHORIZED => Err(BamError::Token(said())),
             StatusCode::FORBIDDEN => Err(BamError::Permission(said())),
             StatusCode::NOT_FOUND => Err(BamError::NotFound),
+            StatusCode::CONFLICT if said().starts_with("not enough") => {
+                Err(BamError::NotEnough(said()))
+            }
             _ => Err(BamError::Unexpected(format!("{path}: {}", said()))),
         }
     }
@@ -298,6 +355,38 @@ impl Bam {
         Ok((e.events, e.more))
     }
 
+    /// Use `amount` of an asset counted by quantity, as a print does of a
+    /// spool's grams (#78): BAM! takes it under its inventory lock, or, when
+    /// there isn't that much, changes nothing and says how much is left
+    /// ([`BamError::NotEnough`]). The asset as it is after.
+    pub async fn use_up(&self, id: &str, amount: i64) -> Result<Asset, BamError> {
+        self.quantity(id, serde_json::json!({ "adjust": -amount }))
+            .await
+    }
+
+    /// Give back `amount`, as when a print taken from a spool never started.
+    pub async fn give_back(&self, id: &str, amount: i64) -> Result<Asset, BamError> {
+        self.quantity(id, serde_json::json!({ "adjust": amount }))
+            .await
+    }
+
+    /// Set an asset's quantity, as weighing a spool does (#79).
+    pub async fn set_quantity(&self, id: &str, quantity: i64) -> Result<Asset, BamError> {
+        self.quantity(id, serde_json::json!({ "set": quantity }))
+            .await
+    }
+
+    async fn quantity(&self, id: &str, body: Value) -> Result<Asset, BamError> {
+        Ok(self
+            .request::<One>(
+                reqwest::Method::POST,
+                &format!("/api/v1/assets/{}/quantity", enc(id)),
+                Some(body),
+            )
+            .await?
+            .asset)
+    }
+
     /// Whether BAM! answers, takes the token, and has the printer category.
     pub async fn check(&self, category: &str) -> Result<(), BamError> {
         let all = self.categories().await?;
@@ -312,7 +401,7 @@ impl Bam {
 }
 
 /// An id or name, made safe for a URL path or query.
-fn enc(s: &str) -> String {
+pub(crate) fn enc(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {

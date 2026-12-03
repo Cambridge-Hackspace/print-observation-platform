@@ -15,7 +15,7 @@ const printer = (name: string, status: 'idle' | 'printing'): TowerPrinter => ({
 });
 const snapshot = (n: number, printers: TowerPrinter[] = []): ServerEvent => ({
   type: 'snapshot',
-  data: { status: { version: '0.1.0', schema_version: n, public_url: null }, printers, told: [] },
+  data: { status: { version: '0.1.0', schema_version: n, public_url: null }, printers, told: [], filament: null },
 });
 
 describe('reduce', () => {
@@ -48,9 +48,23 @@ describe('reduce', () => {
     expect(s.told).toEqual([]);
     const fresh: ServerEvent = {
       type: 'snapshot',
-      data: { status: { version: '0.1.0', schema_version: 3, public_url: null }, printers: [], told },
+      data: { status: { version: '0.1.0', schema_version: 3, public_url: null }, printers: [], told, filament: null },
     };
     expect(reduce(empty(), fresh).told).toEqual(told);
+  });
+
+  it('replaces the filament on a filament event, and on a snapshot (#77)', () => {
+    const stock = {
+      live: true,
+      colors: [{ material: 'PLA', color: 'Coral', swatch: null, grams: 680, spools: 1, running_low: false, bought: null }],
+    };
+    let s = reduce(empty(), snapshot(1));
+    expect(s.filament).toBeNull();
+    s = reduce(s, { type: 'filament', data: stock });
+    expect(s.filament).toEqual(stock);
+    expect(s.status?.schema_version).toBe(1);
+    // A snapshot from a POP that reads no filament takes it away.
+    expect(reduce(s, snapshot(2)).filament).toBeNull();
   });
 
   it('never changes the state it is given', () => {

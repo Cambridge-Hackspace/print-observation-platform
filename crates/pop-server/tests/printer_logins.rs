@@ -139,6 +139,18 @@ async fn pop() -> Pop {
     }
 }
 
+/// Wait until `ok` holds. For a count of requests: the claim is how many
+/// were made, not how soon, so a slow start (a loaded test machine) is
+/// waited out instead of read as the driver not trying. The deadline only
+/// bounds how long a real failure takes to say so.
+async fn eventually(what: &str, ok: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !ok() {
+        assert!(tokio::time::Instant::now() < deadline, "never {what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 async fn until(
     rx: &watch::Receiver<Vec<TowerPrinter>>,
     what: &str,
@@ -221,10 +233,9 @@ async fn a_login_is_not_given_to_an_address_it_was_not_entered_for() {
         status(ps, "MK4").as_deref() == Some("offline")
     })
     .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let asked = other.asked();
     // The precondition: it was asked, so the driver did go there.
-    assert!(!asked.is_empty(), "the new address was never tried");
+    eventually("the new address tried", || !other.asked().is_empty()).await;
+    let asked = other.asked();
     assert!(
         asked.iter().all(|(_, ok)| !ok),
         "signed in at an address the login was not for: {asked:?}"
@@ -239,9 +250,8 @@ async fn a_login_is_not_given_to_an_address_it_was_not_entered_for() {
         status(ps, "Voron 2.4").as_deref() == Some("offline")
     })
     .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    eventually("the new address tried", || !other.asked().is_empty()).await;
     let asked = other.asked();
-    assert!(!asked.is_empty(), "the new address was never tried");
     assert!(
         asked.iter().all(|(_, ok)| !ok),
         "the key went to an address it was not for: {asked:?}"

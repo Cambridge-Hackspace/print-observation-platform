@@ -32,6 +32,8 @@ pub struct Snapshot {
     /// What the group chat was told about each printer that needs a hand
     /// (#55).
     pub told: Vec<GroupNotice>,
+    /// The filament on the shelf (#77), when POP reads it from BAM!.
+    pub filament: Option<FilamentStock>,
 }
 
 /// A notice Discord has from POP about a printer that needs a hand (#55), so
@@ -226,6 +228,8 @@ pub enum CheckKind {
     Model,
     /// Is the last print off the bed (#36)?
     BedCleared,
+    /// Does the shelf have enough of the print's filament (#78)?
+    Filament,
 }
 
 /// What a check does when it fails (#43).
@@ -344,6 +348,8 @@ pub enum ServerEvent {
     /// What the group chat has been told changed: every notice still standing,
     /// by printer (#55).
     Told(Vec<GroupNotice>),
+    /// The filament on the shelf changed (#77): all of it.
+    Filament(FilamentStock),
 }
 
 /// `GET /healthz`: whether each part POP depends on is working.
@@ -624,6 +630,17 @@ pub enum AuditKind {
     PrintSent,
     /// An admin set a setting on the desk, or set it back (#89).
     SettingChanged,
+    /// A spool was weighed back in, and BAM! told its weight (#79).
+    SpoolWeighed,
+    /// An admin withdrew a member's request for a color (#81).
+    RequestWithdrawn,
+    /// An admin linked a request to its Throne wishlist item, or unlinked
+    /// it (#82).
+    RequestLinked,
+    /// An admin ordered a funded request (#85).
+    RequestOrdered,
+    /// A request came, and is on the shelf (#85).
+    RequestReceived,
     /// A kind this build does not know, written by a newer POP. Shown, never
     /// hidden.
     Other,
@@ -820,6 +837,230 @@ pub struct PrintFilament {
     /// `#RRGGBB` or `#RRGGBBAA`.
     pub color: Option<String>,
     pub grams: Option<f64>,
+}
+
+/// `GET /api/filament`: the spools in BAM!'s filament category (#76), as
+/// BAM! last said. POP keeps no stock of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Filament {
+    /// Each spool weighed in grams, by material, then color, then name.
+    pub spools: Vec<Spool>,
+    /// What else is in the category: assets BAM! counts some other way, or
+    /// not at all (a spool holder; a spool weighed in metres). None of it is
+    /// filament POP can weigh. By name.
+    pub unweighed: Vec<String>,
+    /// Whether POP is following BAM! live now. When it is not, the spools
+    /// are as BAM! last said.
+    pub live: bool,
+    /// What went wrong reading BAM! last, if the last read did not work.
+    pub error: Option<String>,
+}
+
+/// One spool of filament, a BAM! asset whose stock is its grams (#76).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Spool {
+    /// Its BAM! asset id.
+    pub id: String,
+    pub name: String,
+    /// "PLA", "PETG": as BAM!'s field says it, as slicers name it.
+    pub material: Option<String>,
+    pub color: Option<String>,
+    pub brand: Option<String>,
+    pub bought: Option<Bought>,
+    /// Its color, `#RRGGBB`, to draw it with (#77).
+    pub swatch: Option<String>,
+    /// What the spool weighs empty, in grams (#79).
+    #[ts(type = "number | null")]
+    pub tare: Option<i64>,
+    #[ts(type = "number")]
+    pub grams: i64,
+    /// Whether BAM! says it is running low.
+    pub running_low: bool,
+}
+
+/// A spool too light for a print (#78): what the print needs and what the
+/// spool has, for the "not enough filament" screen (#54).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilamentShort {
+    /// Its BAM! id.
+    pub spool: String,
+    pub material: Option<String>,
+    pub color: Option<String>,
+    /// What the print needs, rounded up.
+    #[ts(type = "number")]
+    pub needed: i64,
+    /// What BAM! says is left on it.
+    #[ts(type = "number")]
+    pub left: i64,
+}
+
+/// `POST /api/filament/{spool}/weigh` (#79): what the scale says of a spool
+/// going back on the shelf.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct Weighed {
+    /// Grams, as the scale says them.
+    #[ts(type = "number")]
+    pub grams: i64,
+    /// Weighed on its reel: what the spool weighs empty is taken off.
+    #[serde(default)]
+    pub with_spool: bool,
+}
+
+/// A color members have asked the space for (#81), as `GET /api/requests`
+/// lists it: newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilamentRequest {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub material: String,
+    pub color: String,
+    pub note: String,
+    /// Who asked: their name then.
+    pub asked_by: String,
+    /// When, in seconds since 1970.
+    #[ts(type = "number")]
+    pub asked_at: i64,
+    /// Everyone backing it, the asker first, then in the order they joined.
+    pub supporters: Vec<String>,
+    /// Whether the member looking backs it; false for no one signed in.
+    pub mine: bool,
+    /// The item on the space's Throne wishlist it is for, by its exact name
+    /// (#82); none until an admin links it.
+    pub throne_item: Option<String>,
+    /// What that item costs, in cents: the funding goal.
+    #[ts(type = "number | null")]
+    pub goal_cents: Option<i64>,
+    /// What members have chipped in on Throne, in cents (#83).
+    #[ts(type = "number")]
+    pub raised_cents: i64,
+    /// When Throne said it was fully funded, in seconds since 1970.
+    #[ts(type = "number | null")]
+    pub funded_at: Option<i64>,
+    /// When an admin ordered it (#85).
+    #[ts(type = "number | null")]
+    pub ordered_at: Option<i64>,
+    /// When it came, and is on the shelf.
+    #[ts(type = "number | null")]
+    pub received_at: Option<i64>,
+}
+
+/// `POST /api/admin/requests/{id}/received` (#85): it came, as this spool,
+/// which an admin has added to BAM!'s filament (POP adds none). With
+/// `grams`, the spool was there already, and POP adds them to it in BAM!.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct Received {
+    /// The spool's BAM! id.
+    pub spool: String,
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub grams: Option<i64>,
+}
+
+/// Throne's events for one item that matched no request (#84), as an admin
+/// sees them: `GET /api/admin/throne/unmatched`, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct UnmatchedItem {
+    /// The item's name as Throne sent it; none for events that name none.
+    pub item_name: Option<String>,
+    /// How many events.
+    #[ts(type = "number")]
+    pub events: i64,
+    /// What they came to, in cents: contributions' amounts, gifts' prices.
+    #[ts(type = "number")]
+    pub cents: i64,
+    /// Whether one of them said the item was funded.
+    pub funded: bool,
+    /// The first and the last, in seconds since 1970.
+    #[ts(type = "number")]
+    pub first_at: i64,
+    #[ts(type = "number")]
+    pub last_at: i64,
+}
+
+/// `POST /api/admin/throne/unmatched/link` (#84): this item is that
+/// request's. The request is linked to the item's name, and every event
+/// that came for it is taken, in the order it came.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct LinkUnmatched {
+    pub item_name: String,
+    #[ts(type = "number")]
+    pub request: i64,
+}
+
+/// `PUT /api/admin/requests/{id}/throne`: link a request to its Throne
+/// wishlist item, or (`item` none or empty) unlink it (#82).
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct ThroneLink {
+    /// The item's name, exactly as Throne has it.
+    pub item: Option<String>,
+    /// What it costs, in cents.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub goal_cents: Option<i64>,
+}
+
+/// `GET /api/wishlist`: where members chip in for requests (#57).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Wishlist {
+    /// The space's wishlist on Throne; none where POP knows of none.
+    pub url: Option<String>,
+}
+
+/// `POST /api/requests`: ask for a color (#81).
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct NewFilamentRequest {
+    pub material: String,
+    pub color: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// `GET /api/printers/{bam_id}/spool`: the spool on a printer (#78), as
+/// the last print sent there said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PrinterSpool {
+    /// Its BAM! id; none when no print has said.
+    pub spool: Option<String>,
+}
+
+/// The filament on the shelf (#77), as every screen is sent it: by material
+/// and color, with no spool named. Which spools there are is
+/// `GET /api/filament`'s.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilamentStock {
+    /// By material, then color.
+    pub colors: Vec<StockColor>,
+    /// Whether POP follows BAM! live now; when not, this is as BAM! last
+    /// said.
+    pub live: bool,
+}
+
+/// One material in one color, all its spools together (#77).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StockColor {
+    pub material: Option<String>,
+    pub color: Option<String>,
+    /// `#RRGGBB`, the first of its spools that has one.
+    pub swatch: Option<String>,
+    /// Every spool's grams, added up.
+    #[ts(type = "number")]
+    pub grams: i64,
+    /// How many spools.
+    pub spools: u32,
+    /// Whether BAM! says any of its spools is running low.
+    pub running_low: bool,
+    /// Who paid, when every spool says the same.
+    pub bought: Option<Bought>,
+}
+
+/// Who paid for a spool (#80).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Bought {
+    /// From the space's funds: black and white PLA, say.
+    Space,
+    /// Bought together, through a request (#81).
+    Communal,
 }
 
 /// One of a person's API keys, as they see it (#13): never the key itself.

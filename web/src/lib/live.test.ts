@@ -67,15 +67,46 @@ describe('parse', () => {
       parse('{"type":"snapshot","data":{"status":{"version":"0.1.0","schema_version":1,"public_url":null},"printers":[]}}'),
     ).toEqual({
       type: 'snapshot',
-      data: { status: { version: '0.1.0', schema_version: 1, public_url: null }, printers: [], told: [] },
+      // From a server older than #77, which says nothing of filament: none.
+      data: { status: { version: '0.1.0', schema_version: 1, public_url: null }, printers: [], told: [], filament: null },
     });
   });
+  it('reads the filament on the shelf, in a snapshot and on its own (#77)', () => {
+    const status = { version: '0.1.0', schema_version: 1, public_url: null };
+    const coral = { material: 'PLA', color: 'Coral', swatch: '#ff7f50', grams: 680, spools: 1, running_low: false, bought: 'communal' };
+    const stock = { colors: [coral], live: true };
+    expect(parse(JSON.stringify({ type: 'filament', data: stock }))).toEqual({ type: 'filament', data: stock });
+    expect(parse(JSON.stringify({ type: 'snapshot', data: { status, printers: [], told: [], filament: stock } }))).toEqual({
+      type: 'snapshot',
+      data: { status, printers: [], told: [], filament: stock },
+    });
+    // POP reading no filament says so with null.
+    expect(parse(JSON.stringify({ type: 'snapshot', data: { status, printers: [], told: [], filament: null } }))).toEqual({
+      type: 'snapshot',
+      data: { status, printers: [], told: [], filament: null },
+    });
+    const bad = (c: Record<string, unknown>) => parse(JSON.stringify({ type: 'filament', data: { colors: [{ ...coral, ...c }], live: true } }));
+    expect(bad({ material: null, color: null, swatch: null, bought: null })).not.toBeNull();
+    // A swatch is drawn with, so it is only ever a plain color.
+    for (const swatch of ['red', '#FF7F50', '#ff7f5', '#ff7f50" onload="x', 'url(#a)']) {
+      expect(bad({ swatch })).toBeNull();
+    }
+    expect(bad({ grams: -1 })).toBeNull();
+    expect(bad({ grams: '680' })).toBeNull();
+    expect(bad({ spools: 0 })).toBeNull();
+    expect(bad({ bought: 'me' })).toBeNull();
+    expect(bad({ running_low: 'no' })).toBeNull();
+    expect(parse(JSON.stringify({ type: 'filament', data: { colors: [coral] } }))).toBeNull();
+    // A snapshot whose filament is not, is not a snapshot.
+    expect(parse(JSON.stringify({ type: 'snapshot', data: { status, printers: [], told: [], filament: { colors: 'x', live: true } } }))).toBeNull();
+  });
+
   it('reads what the group chat was told, in a snapshot and on its own', () => {
     const told = [{ printer: '642f57e2', text: 'Voron 2.4 needs a hand.', at: 1763300000 }];
     const status = { version: '0.1.0', schema_version: 1, public_url: null };
     expect(parse(JSON.stringify({ type: 'snapshot', data: { status, printers: [], told } }))).toEqual({
       type: 'snapshot',
-      data: { status, printers: [], told },
+      data: { status, printers: [], told, filament: null },
     });
     expect(parse(JSON.stringify({ type: 'told', data: told }))).toEqual({ type: 'told', data: told });
   });

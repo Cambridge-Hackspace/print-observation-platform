@@ -261,10 +261,12 @@ pub fn named(event: &ServerEvent, names: Names) -> ServerEvent {
             status: s.status.clone(),
             printers: printers(&s.printers),
             told: told(&s.told),
+            filament: s.filament.clone(),
         }),
         ServerEvent::Printers(ps) => ServerEvent::Printers(printers(ps)),
         ServerEvent::Told(ts) => ServerEvent::Told(told(ts)),
-        ServerEvent::Status(_) => event.clone(),
+        // No one is named in the stock.
+        ServerEvent::Status(_) | ServerEvent::Filament(_) => event.clone(),
     }
 }
 
@@ -328,6 +330,7 @@ async fn snapshot(state: &AppState, at: u64, names: Names) -> Result<Event, Infa
         status: state.status().await,
         printers: state.tower.borrow().clone(),
         told: state.told.borrow().clone(),
+        filament: state.filament.as_ref().map(|f| f.stock()),
     });
     frame(&state.events, at, &named(&snap, names))
 }

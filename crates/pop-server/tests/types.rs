@@ -22,6 +22,10 @@ use pop_server::api::{
     NewCheckMode, NewKiosk, NewModelAlias, Print, PrintPrinter, PrinterModels, PrinterTraining,
     SessionInfo,
 };
+use pop_server::api::{
+    Bought, Filament, FilamentRequest, FilamentShort, FilamentStock, NewFilamentRequest,
+    PrinterSpool, Spool, StockColor, Weighed,
+};
 use pop_server::card_sign_in::{KioskTap, TapView};
 use ts_rs::TS;
 
@@ -57,6 +61,30 @@ fn export(dir: &Path) {
     CameraHealth::export_all_to(dir).unwrap();
     TowerState::export_all_to(dir).unwrap();
     TowerPrinter::export_all_to(dir).unwrap();
+    // Filament from BAM! (#76).
+    Filament::export_all_to(dir).unwrap();
+    Spool::export_all_to(dir).unwrap();
+    Bought::export_all_to(dir).unwrap();
+    // The stock every screen is sent (#77).
+    FilamentStock::export_all_to(dir).unwrap();
+    StockColor::export_all_to(dir).unwrap();
+    // Using filament when a print is sent (#78).
+    FilamentShort::export_all_to(dir).unwrap();
+    PrinterSpool::export_all_to(dir).unwrap();
+    // Weighing a spool back in (#79).
+    Weighed::export_all_to(dir).unwrap();
+    // Requesting a color (#81).
+    FilamentRequest::export_all_to(dir).unwrap();
+    // Linking a request to Throne (#82).
+    pop_server::api::ThroneLink::export_all_to(dir).unwrap();
+    // Throne events that matched no request (#84).
+    pop_server::api::UnmatchedItem::export_all_to(dir).unwrap();
+    pop_server::api::LinkUnmatched::export_all_to(dir).unwrap();
+    // From funded to on the shelf (#85).
+    pop_server::api::Received::export_all_to(dir).unwrap();
+    // The wishlist the tower shows (#57).
+    pop_server::api::Wishlist::export_all_to(dir).unwrap();
+    NewFilamentRequest::export_all_to(dir).unwrap();
     AccessCode::export_all_to(dir).unwrap();
     // Guides (#71).
     Guide::export_all_to(dir).unwrap();

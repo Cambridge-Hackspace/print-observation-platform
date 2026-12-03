@@ -26,6 +26,7 @@ pub struct Config {
     pub log: Log,
     pub access: Access,
     pub bam: Bam,
+    pub filament: Filament,
     pub go2rtc: Go2rtc,
     pub secrets: Secrets,
     pub guides: Guides,
@@ -37,6 +38,37 @@ pub struct Config {
     pub card_sign_in: CardSignIn,
     pub training: Training,
     pub messages: Messages,
+    pub throne: Throne,
+}
+
+/// The space's Throne wishlist (#83): its webhooks tell POP what members
+/// chip in for each request. Off until `webhook` is on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Throne {
+    /// Take Throne's webhooks at /api/throne/webhook.
+    pub webhook: bool,
+    /// Throne's Ed25519 public key, as PEM or the base64 inside it. Empty:
+    /// the key Throne publishes (crate::throne::THRONE_KEY).
+    pub public_key: String,
+    /// How far a webhook's timestamp may be from now, either way, in
+    /// seconds: older is taken for a replay.
+    pub tolerance_secs: u64,
+    /// The space's wishlist on Throne, as members open it to chip in:
+    /// `https://throne.com/...`. The tower shows it as a QR code (#57).
+    /// Empty: none.
+    pub wishlist_url: String,
+}
+
+impl Default for Throne {
+    fn default() -> Self {
+        Self {
+            webhook: false,
+            public_key: String::new(),
+            tolerance_secs: 300,
+            wishlist_url: String::new(),
+        }
+    }
 }
 
 /// Personal messages to a member about their own print (#70): through
@@ -393,6 +425,52 @@ pub struct Bam {
     pub category: String,
     /// Which of the category's fields give each printer's settings.
     pub fields: pop_integrations::printers::FieldMap,
+}
+
+/// Where POP reads the filament (#76): a BAM! category weighed in grams,
+/// each spool an asset whose stock is its grams, read through `[bam]`'s
+/// address and token. POP keeps no stock of its own. Off while `category`
+/// is empty.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct Filament {
+    /// The id of the BAM! category the spools are in, directly or in its
+    /// subcategories (one per material, say).
+    pub category: String,
+    /// Which of its fields give each spool's material, color and so on.
+    pub fields: FilamentFields,
+}
+
+/// Which BAM! field, by key, gives each of a spool's details.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct FilamentFields {
+    /// "PLA", "PETG": what a slicer's file names its material as.
+    pub material: String,
+    pub color: String,
+    pub brand: String,
+    /// "space" for bought by the space, "communal" for bought together
+    /// (#80).
+    pub bought: String,
+    /// Its color as `#RRGGBB`, for drawing it (#77). Optional: a spool
+    /// without one is drawn plain.
+    pub swatch: String,
+    /// What the spool weighs empty, in grams (#79), so a spool weighed back
+    /// in on its reel is taken as its filament. Optional.
+    pub tare: String,
+}
+
+impl Default for FilamentFields {
+    fn default() -> Self {
+        Self {
+            material: "material".into(),
+            color: "color".into(),
+            brand: "brand".into(),
+            bought: "bought".into(),
+            swatch: "swatch".into(),
+            tare: "tare".into(),
+        }
+    }
 }
 
 /// How published guides are offered to everyone (#94).
@@ -817,6 +895,14 @@ impl Config {
         set("POP_BAM_FIELDS_TRAINING", &mut f.training);
         set("POP_BAM_FIELDS_SERIAL", &mut f.serial);
         set("POP_BAM_FIELDS_CSS_TOOL", &mut f.css_tool);
+        set("POP_FILAMENT_CATEGORY", &mut self.filament.category);
+        let f = &mut self.filament.fields;
+        set("POP_FILAMENT_FIELDS_MATERIAL", &mut f.material);
+        set("POP_FILAMENT_FIELDS_COLOR", &mut f.color);
+        set("POP_FILAMENT_FIELDS_BRAND", &mut f.brand);
+        set("POP_FILAMENT_FIELDS_BOUGHT", &mut f.bought);
+        set("POP_FILAMENT_FIELDS_SWATCH", &mut f.swatch);
+        set("POP_FILAMENT_FIELDS_TARE", &mut f.tare);
         if let Some(v) = env("POP_TRAINING_SOURCE") {
             self.training.source = enum_value("POP_TRAINING_SOURCE", &v)?;
         }
@@ -856,6 +942,20 @@ impl Config {
         set("POP_GO2RTC_PASSWORD", &mut self.go2rtc.password);
         set("POP_SECRETS_KEY", &mut self.secrets.key);
         set("POP_GUIDES_LICENSE", &mut self.guides.license);
+        if let Some(v) = env("POP_THRONE_WEBHOOK") {
+            self.throne.webhook = match v.as_str() {
+                "true" => true,
+                "false" => false,
+                _ => {
+                    return Err(err(
+                        "POP_THRONE_WEBHOOK",
+                        format!("{v:?}: expected true or false"),
+                    ));
+                }
+            };
+        }
+        set("POP_THRONE_PUBLIC_KEY", &mut self.throne.public_key);
+        set("POP_THRONE_WISHLIST_URL", &mut self.throne.wishlist_url);
         if let Some(v) = env("POP_PUBLIC_OWNER_NAMES") {
             self.public.owner_names = match v.as_str() {
                 "true" => true,
@@ -958,6 +1058,21 @@ impl Config {
     /// Checks across keys, once the environment's overrides are in: a file
     /// may leave a secret to the environment.
     fn validate_whole(&self) -> Result<(), ConfigError> {
+        let w = &self.throne.wishlist_url;
+        if !w.is_empty() && !(w.starts_with("https://") && w.len() > "https://".len()) {
+            return Err(err(
+                "throne.wishlist_url",
+                "is the wishlist's address, as https://...",
+            ));
+        }
+        if self.throne.webhook {
+            if let Err(e) = crate::throne::key_from(&self.throne.public_key) {
+                return Err(err("throne.public_key", e));
+            }
+            if !(1..=3600).contains(&self.throne.tolerance_secs) {
+                return Err(err("throne.tolerance_secs", "is from 1 to 3600 seconds"));
+            }
+        }
         self.validate_sign_in()?;
         let u = &self.server.public_url;
         if !u.is_empty() && !is_http(u) {
@@ -997,6 +1112,28 @@ impl Config {
             ("bam.fields.training", &f.training),
             ("bam.fields.serial", &f.serial),
             ("bam.fields.css_tool", &f.css_tool),
+        ] {
+            if v.is_empty() {
+                return Err(err(
+                    key,
+                    "is empty: name the BAM! field's key, or leave it out for the default",
+                ));
+            }
+        }
+        if !self.filament.category.is_empty() && b.url.is_empty() {
+            return Err(err(
+                "filament.category",
+                "is set, but bam.url is empty: the filament is read from BAM!",
+            ));
+        }
+        let f = &self.filament.fields;
+        for (key, v) in [
+            ("filament.fields.material", &f.material),
+            ("filament.fields.color", &f.color),
+            ("filament.fields.brand", &f.brand),
+            ("filament.fields.bought", &f.bought),
+            ("filament.fields.swatch", &f.swatch),
+            ("filament.fields.tare", &f.tare),
         ] {
             if v.is_empty() {
                 return Err(err(
@@ -1632,6 +1769,54 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.bam.token, "bam_x");
+    }
+
+    #[test]
+    fn filament_is_read_from_bam_and_needs_it() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        let e = Config::load(None, env(&[("POP_FILAMENT_CATEGORY", "f1")])).unwrap_err();
+        assert_eq!(e.key, "filament.category");
+        let c = Config::load(
+            None,
+            env(&[
+                ("POP_BAM_URL", "https://bam.example.org"),
+                ("POP_BAM_TOKEN", "bam_x"),
+                ("POP_BAM_CATEGORY", "c1"),
+                ("POP_FILAMENT_CATEGORY", "f1"),
+                ("POP_FILAMENT_FIELDS_MATERIAL", "mat"),
+                ("POP_FILAMENT_FIELDS_COLOR", "col"),
+                ("POP_FILAMENT_FIELDS_BRAND", "make"),
+                ("POP_FILAMENT_FIELDS_BOUGHT", "paid"),
+                ("POP_FILAMENT_FIELDS_SWATCH", "hex"),
+                ("POP_FILAMENT_FIELDS_TARE", "empty"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(c.filament.category, "f1");
+        assert_eq!(
+            c.filament.fields,
+            FilamentFields {
+                material: "mat".into(),
+                color: "col".into(),
+                brand: "make".into(),
+                bought: "paid".into(),
+                swatch: "hex".into(),
+                tare: "empty".into(),
+            }
+        );
+        for field in ["material", "color", "brand", "bought", "swatch", "tare"] {
+            let e = Config::parse(&format!("[filament.fields]\n{field} = \"\"\n"))
+                .and_then(|c| c.validate_whole().map(|()| c))
+                .unwrap_err();
+            assert_eq!(e.key, format!("filament.fields.{field}"));
+        }
     }
 
     #[test]

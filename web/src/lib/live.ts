@@ -19,6 +19,9 @@ import type { Job } from './generated/Job';
 import type { OnBed } from './generated/OnBed';
 import type { Line } from './generated/Line';
 import type { DrawingNow } from './generated/DrawingNow';
+import type { FilamentStock } from './generated/FilamentStock';
+import type { StockColor } from './generated/StockColor';
+import type { Bought } from './generated/Bought';
 
 export type Connection = 'connecting' | 'live' | 'reconnecting';
 
@@ -182,6 +185,32 @@ function told(v: unknown): GroupNotice[] | null {
   return out.every((n) => n !== null) ? (out as GroupNotice[]) : null;
 }
 
+const BOUGHT: readonly Bought[] = ['space', 'communal'];
+/** A swatch is drawn with, so only ever a plain color. */
+const SWATCH = /^#[0-9a-f]{6}$/;
+
+/** One material in one color on the shelf (#77). */
+function stockColor(v: unknown): StockColor | null {
+  const o = obj(v);
+  if (!o || !num(o.grams) || o.grams < 0 || !num(o.spools) || o.spools < 1) return null;
+  if (typeof o.running_low !== 'boolean') return null;
+  const text = (t: unknown) => (str(t) ? t : null);
+  const material = nullable(o.material, text);
+  const color = nullable(o.color, text);
+  const swatch = nullable(o.swatch, (s) => (str(s) && SWATCH.test(s) ? s : null));
+  const bought = nullable(o.bought, (b) => (BOUGHT.includes(b as Bought) ? (b as Bought) : null));
+  if (material === undefined || color === undefined || swatch === undefined || bought === undefined) return null;
+  return { material, color, swatch, grams: o.grams, spools: o.spools, running_low: o.running_low, bought };
+}
+
+/** The filament on the shelf (#77), or null if any of it is not. */
+function stock(v: unknown): FilamentStock | null {
+  const o = obj(v);
+  if (!o || !Array.isArray(o.colors) || typeof o.live !== 'boolean') return null;
+  const colors = o.colors.map(stockColor);
+  return colors.every((c) => c !== null) ? { colors: colors as StockColor[], live: o.live } : null;
+}
+
 /** Parses one message, or returns null if it is not a ServerEvent. */
 export function parse(raw: string): ServerEvent | null {
   let v: unknown;
@@ -206,7 +235,14 @@ export function parse(raw: string): ServerEvent | null {
     const ps = printers(d.printers);
     // Absent from a server older than #55.
     const t = d.told === undefined ? [] : told(d.told);
-    return s && ps && t ? { type, data: { status: s, printers: ps, told: t } } : null;
+    // Absent from a server older than #77; null where POP reads no filament.
+    const f = d.filament === undefined ? null : nullable(d.filament, stock);
+    if (f === undefined) return null;
+    return s && ps && t ? { type, data: { status: s, printers: ps, told: t, filament: f } } : null;
+  }
+  if (type === 'filament') {
+    const f = stock(data);
+    return f ? { type, data: f } : null;
   }
   if (type === 'told') {
     const t = told(data);

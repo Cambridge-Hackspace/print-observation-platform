@@ -19,10 +19,13 @@ the member, passed or not, so the kiosk shows the whole list.
 | Bed cleared | Is the last print off the bed? (#36) | block |
 | Printer model | Was the file sliced for this printer? (#24) | warn |
 | Material | Does the printer take the print's filament? | warn |
+| Filament | Does the shelf have enough of the print's filament? (#78) | warn |
 
 Training and a cleared bed block until set otherwise: one is the space's
 rule, the other a print on top of a print. A member may know better than the
-file what printer and filament it suits, so those warn.
+file what printer and filament it suits, so those warn. So does the shelf,
+which is as last weighed: BAM! itself refuses a spool more than it has when
+the print is sent.
 
 ## What each asks (#44)
 
@@ -34,9 +37,14 @@ file what printer and filament it suits, so those warn.
   BAM!, or one an admin joined to it (docs/integrations/bam.md).
 - **Material:** whether the printer's materials in BAM! include every
   filament the plate uses, compared without regard to case.
+- **Filament:** whether the shelf, as every screen shows it, has what the
+  plate needs of each material: each filament's grams, or the plate's total
+  under its one material, rounded up (docs/integrations/bam.md). A file that
+  doesn't say which material is compared with everything on the shelf.
 
 A check that cannot tell passes, and says so: a file that does not say what
-printer or filament it was sliced for, or a printer BAM! says nothing of. A
+printer or filament it was sliced for, or how much it uses; a printer BAM!
+says nothing of; or a POP that reads no filament. A
 warning on every such print would teach members to ignore warnings; put the
 model and materials in BAM! instead.
 
@@ -44,5 +52,3 @@ model and materials in BAM! instead.
 a print, or its plate `?plate=`, to a printer on the tower: the print's
 owner's, from anywhere, to see before going to the tower.
 
-Whether there is enough filament on the shelf is a check too, once POP knows
-the shelf (#78).

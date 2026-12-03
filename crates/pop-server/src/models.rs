@@ -125,7 +125,7 @@ pub async fn on_tower(state: &AppState) -> Result<Vec<TowerModel>, sqlx::Error> 
     let Some(view) = state.bam_view.as_ref() else {
         return Ok(Vec::new());
     };
-    let assets = view.borrow().printers.clone();
+    let assets = view.borrow().assets.clone();
     let decided = crate::tower::states(&state.db).await?;
     let key = state
         .bam

@@ -38,7 +38,7 @@ async fn until(rx: &watch::Receiver<View>, what: &str, ok: impl Fn(&View) -> boo
 }
 
 fn field(v: &View, name: &str, key: &str) -> Option<String> {
-    v.printers
+    v.assets
         .iter()
         .find(|a| a.asset.name == name)?
         .field_values
@@ -108,12 +108,12 @@ async fn an_archived_printer_moves_to_the_archived_and_back_when_restored() {
     let x1 = fake.id("x1").to_owned();
     fake.archive(&x1);
     until(&rx, "the X1 archived", |v| {
-        !v.printers.iter().any(|a| a.asset.id == x1) && v.archived.iter().any(|a| a.asset.id == x1)
+        !v.assets.iter().any(|a| a.asset.id == x1) && v.archived.iter().any(|a| a.asset.id == x1)
     })
     .await;
     fake.restore(&x1);
     until(&rx, "the X1 back", |v| {
-        v.printers.iter().any(|a| a.asset.id == x1)
+        v.assets.iter().any(|a| a.asset.id == x1)
     })
     .await;
 }
@@ -127,7 +127,7 @@ async fn a_new_printer_appears() {
         json!({"connection": "prusalink", "address": "http://192.168.1.70"}),
     );
     until(&rx, "the new printer", |v| {
-        v.printers.iter().any(|a| a.asset.id == id)
+        v.assets.iter().any(|a| a.asset.id == id)
     })
     .await;
 }
@@ -165,4 +165,167 @@ async fn a_bad_token_is_said_and_nothing_is_read() {
     let v = until(&rx, "the refusal", |v| v.error.is_some()).await;
     assert!(!v.live && v.reads == 0);
     assert!(v.error.unwrap().contains("token"));
+}
+
+// ---- the filament (#76): a category and its subcategories ------------------
+
+const FILAMENT: &str = include_str!("recordings/v0.20.1/filament.json");
+
+fn names(list: &[pop_integrations::bam::Asset]) -> Vec<String> {
+    let mut n: Vec<String> = list.iter().map(|a| a.asset.name.clone()).collect();
+    n.sort();
+    n
+}
+
+#[tokio::test]
+async fn the_filament_is_read_from_its_category_and_every_subcategory() {
+    let fake = FakeBam::start(FILAMENT).await;
+    let (rx, _task) = sync::spawn_watch(
+        Bam::new(fake.url(), TOKEN).unwrap(),
+        sync::Watch::filament(fake.id("filament")),
+        quick(Duration::from_secs(300)),
+    );
+    let v = until(&rx, "read once, live", |v| v.live && v.reads >= 1).await;
+    // BAM!'s list of the category itself holds only its own three; the PLA
+    // subcategory's three spools, its Silk subcategory's one, and PETG's
+    // archived one come from theirs.
+    assert_eq!(
+        names(&v.assets),
+        [
+            "PETG Blue",
+            "PLA Black 1",
+            "PLA Black 2",
+            "PLA Coral",
+            "PLA Silk Gold",
+            "Spool holder",
+            "TPU Red"
+        ]
+    );
+    assert_eq!(names(&v.archived), ["PETG White"]);
+    let coral = v
+        .assets
+        .iter()
+        .find(|a| a.asset.name == "PLA Coral")
+        .unwrap();
+    let stock = coral.asset.stock.as_ref().unwrap();
+    assert_eq!((stock.quantity, stock.unit.as_str()), (680, "g"));
+    let holder = v
+        .assets
+        .iter()
+        .find(|a| a.asset.name == "Spool holder")
+        .unwrap();
+    assert_eq!(holder.asset.stock, None);
+
+    // The fake lists a category's own, as BAM! does: were it to list every
+    // asset under every category, the tree would be read whatever POP did.
+    let bam = Bam::new(fake.url(), TOKEN).unwrap();
+    assert_eq!(
+        names(&bam.assets(fake.id("pla"), false).await.unwrap()),
+        ["PLA Black 1", "PLA Black 2", "PLA Coral"]
+    );
+    assert_eq!(
+        names(&bam.assets(fake.id("filament"), false).await.unwrap()),
+        ["PETG Blue", "Spool holder", "TPU Red"]
+    );
+
+    // A spool in two subcategories is one spool.
+    let coral = fake.id("coral").to_owned();
+    fake.recategorize(&coral, &[fake.id("pla"), fake.id("petg")]);
+    let v = until(&rx, "Coral in two", |v| {
+        v.assets
+            .iter()
+            .any(|a| a.asset.id == coral && a.categories.len() == 2)
+    })
+    .await;
+    assert_eq!(
+        v.assets.iter().filter(|a| a.asset.id == coral).count(),
+        1,
+        "{:?}",
+        names(&v.assets)
+    );
+
+    // A use in BAM! is followed live, by its own kind of event.
+    fake.set_stock(&coral, 99);
+    until(&rx, "Coral at 99 g", |v| {
+        v.assets.iter().any(|a| {
+            a.asset.id == coral && a.asset.stock.as_ref().is_some_and(|s| s.quantity == 99)
+        })
+    })
+    .await;
+    assert!(
+        fake.requests().iter().any(|r| r.contains("events/live")
+            && r.contains("asset.quantity_changed")
+            && r.contains("asset.running_low")
+            && r.contains("asset.restocked")),
+        "{:?}",
+        fake.requests()
+    );
+}
+
+#[tokio::test]
+async fn the_printers_are_still_the_category_alone() {
+    // The printer recording has a Resin printers subcategory holding Form 3:
+    // not a printer POP reads, since the printers are not a tree.
+    let (fake, rx, _task) = running(Duration::from_secs(300)).await;
+    let v = rx.borrow().clone();
+    assert!(
+        !v.assets.iter().any(|a| a.asset.name == "Form 3"),
+        "{:?}",
+        names(&v.assets)
+    );
+    // Never even asked for: Form 3 is not in the fake's state, so its
+    // absence alone would prove nothing.
+    let resin = fake.id("resin");
+    assert!(
+        !fake
+            .requests()
+            .iter()
+            .any(|r| r.starts_with("GET /api/v1/assets?") && r.contains(resin)),
+        "{:?}",
+        fake.requests()
+    );
+    assert_eq!(v.error, None);
+}
+
+#[tokio::test]
+async fn one_fake_bam_serves_the_printers_and_the_filament_together() {
+    // As a space's one BAM! does, and as the end-to-end battery runs it.
+    let fake = FakeBam::start_all(&[("", RECORDING), ("filament.", FILAMENT)]).await;
+    let bam = Bam::new(fake.url(), TOKEN).unwrap();
+    let mut categories: Vec<String> = bam
+        .categories()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    categories.sort();
+    let mut both = vec![
+        fake.id("printers").to_owned(),
+        fake.id("resin").to_owned(),
+        fake.id("filament").to_owned(),
+        fake.id("filament.filament").to_owned(),
+        fake.id("filament.pla").to_owned(),
+        fake.id("filament.petg").to_owned(),
+        fake.id("filament.silk").to_owned(),
+    ];
+    both.sort();
+    assert_eq!(categories, both);
+
+    let (printers, _p) = sync::spawn(
+        Bam::new(fake.url(), TOKEN).unwrap(),
+        fake.id("printers").to_owned(),
+        quick(Duration::from_secs(300)),
+    );
+    let (filament, _f) = sync::spawn_watch(
+        Bam::new(fake.url(), TOKEN).unwrap(),
+        sync::Watch::filament(fake.id("filament.filament")),
+        quick(Duration::from_secs(300)),
+    );
+    let p = until(&printers, "the printers", |v| v.live && v.reads >= 1).await;
+    let f = until(&filament, "the filament", |v| v.live && v.reads >= 1).await;
+    assert!(p.assets.iter().any(|a| a.asset.name == "Voron 2.4"));
+    assert!(!p.assets.iter().any(|a| a.asset.name.starts_with("PLA")));
+    assert_eq!(names(&f.assets).len(), 7, "{:?}", names(&f.assets));
+    assert_eq!(f.error, None);
 }

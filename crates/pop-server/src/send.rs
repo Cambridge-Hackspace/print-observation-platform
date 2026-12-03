@@ -45,6 +45,10 @@ pub struct SendPrint {
     /// The member has seen what the checks warn of, and carries on.
     #[serde(default)]
     pub carry_on: bool,
+    /// The spool on the printer, by its BAM! id (#78): what the print is
+    /// taken from, where POP reads filament.
+    #[serde(default)]
+    pub spool: Option<String>,
 }
 
 /// Why a print was not sent: in words for the member, with the checks when
@@ -53,6 +57,8 @@ pub struct SendPrint {
 pub struct SendRefused {
     pub error: String,
     pub checks: Option<CheckVerdict>,
+    /// When the spool hasn't enough on it (#78).
+    pub short: Option<crate::api::FilamentShort>,
 }
 
 /// A print sent.
@@ -71,6 +77,19 @@ fn refuse(code: StatusCode, error: impl Into<String>, checks: Option<CheckVerdic
         Json(SendRefused {
             error: error.into(),
             checks,
+            short: None,
+        }),
+    )
+        .into_response()
+}
+
+fn refuse_spool(r: crate::filament::SpoolRefused) -> Response {
+    (
+        r.code,
+        Json(SendRefused {
+            error: r.words,
+            checks: None,
+            short: r.short,
         }),
     )
         .into_response()
@@ -249,6 +268,23 @@ pub async fn send(
         );
     }
 
+    // The spool it is taken from (#78), named and of its material.
+    let needs = print
+        .plates
+        .iter()
+        .find(|p| p.index == plate)
+        .map(crate::checks::needs)
+        .unwrap_or_default();
+    let spool = match crate::filament::spool_for_send(
+        state.filament.as_ref(),
+        body.spool.as_deref(),
+        &printer.name,
+        &needs,
+    ) {
+        Ok(s) => s,
+        Err(r) => return refuse_spool(r),
+    };
+
     // 3. Held for its send.
     let at = now();
     let held = sqlx::query(
@@ -276,6 +312,25 @@ pub async fn send(
             .bind(&id)
             .execute(&state.db)
             .await;
+    };
+
+    // Taken from the spool in BAM! before the printer is told, so two
+    // prints sent at once can't both take its last (#78).
+    let needed: i64 = needs.iter().map(|(_, g)| g).sum();
+    let taken = match (&spool, state.filament.as_ref()) {
+        (Some(s), Some(source)) => match crate::filament::take(source, s, needed).await {
+            Ok(t) => Some(t),
+            Err(r) => {
+                let_go().await;
+                return refuse_spool(r);
+            }
+        },
+        _ => None,
+    };
+    let give_back = || async {
+        if let (Some(s), Some(source), Some(t)) = (&spool, state.filament.as_ref(), taken) {
+            crate::filament::give_back(source, s, t).await;
+        }
     };
 
     // 4. Sent, and started.
@@ -322,6 +377,7 @@ pub async fn send(
         .unwrap_or_else(|e| Err(e.to_string()));
         let temp = Temp(temp);
         if let Err(e) = made {
+            give_back().await;
             let_go().await;
             return refuse(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -342,6 +398,7 @@ pub async fn send(
     let name = match sent {
         Ok(n) => n,
         Err(e) => {
+            give_back().await;
             let_go().await;
             let code = match e {
                 SendError::Refused(_) => StatusCode::CONFLICT,
@@ -372,9 +429,10 @@ pub async fn send(
         let mut tx = state.db.begin().await?;
         let send = sqlx::query(
             "INSERT INTO sends (user_id, owner_name, printer, printer_name, filename, sent_as, \
-             plate, sha256, sent_at, past_warnings, grams, tell_me) \
+             plate, sha256, sent_at, past_warnings, grams, tell_me, spool, spool_grams, \
+             spool_owed) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
-                     (SELECT tell_me FROM prints WHERE id = ?))",
+                     (SELECT tell_me FROM prints WHERE id = ?), ?, ?, ?)",
         )
         .bind(me.id)
         .bind(&me.name)
@@ -388,6 +446,9 @@ pub async fn send(
         .bind(verdict.warned)
         .bind(grams)
         .bind(&print.id)
+        .bind(spool.as_ref().map(|s| &s.id))
+        .bind(taken.map(|t| t.grams()))
+        .bind(matches!(taken, Some(crate::filament::Taken::Owed(_))))
         .execute(&mut *tx)
         .await?
         .last_insert_rowid();
@@ -409,6 +470,9 @@ pub async fn send(
             crate::checks::carried_on(&mut tx, &me, &printer.name, &print.filename, &verdict).await
         {
             return Err(e);
+        }
+        if let Some(s) = &spool {
+            crate::filament::remember(&mut tx, &printer.id, &s.id, at).await?;
         }
         sqlx::query("DELETE FROM prints WHERE id = ?")
             .bind(&id)

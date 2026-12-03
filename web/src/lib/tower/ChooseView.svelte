@@ -4,7 +4,8 @@
   // printers the checks pass come first; one that warns says so, and printing
   // there anyway is the member's to say (#43, recorded). A busy one can be
   // waited for (#46); a finished one's bed cleared (#47); one that needs a
-  // hand opened (#55).
+  // hand opened (#55). Where POP reads filament, sending asks which spool
+  // is on the printer, and takes what the print uses from it (#78).
   import { sensitive } from '../feedback/sensitive';
   import { call } from '../api';
   import { Button, Icon, PrinterDrawing, StatusSquare } from '../design';
@@ -12,6 +13,9 @@
   import type { Print } from '../generated/Print';
   import type { TowerPrinter } from '../generated/TowerPrinter';
   import { card, jobName, need, type Need } from './need';
+  import SpoolPicker from './SpoolPicker.svelte';
+  import NotEnough from './NotEnough.svelte';
+  import type { FilamentShort } from '../generated/FilamentShort';
 
   let {
     print,
@@ -21,6 +25,7 @@
     onsent,
     onbed,
     onhand,
+    filament = false,
   }: {
     print: Print;
     /** Every printer, as the live stream has them. */
@@ -31,7 +36,17 @@
     onsent: () => void;
     onbed: (id: string) => void;
     onhand: (id: string) => void;
+    /** Whether POP reads filament from BAM!, so a send names its spool. */
+    filament?: boolean;
   } = $props();
+
+  /** The printer a spool is being chosen for, and whether past warnings. */
+  let picking: { printer: TowerPrinter; carryOn: boolean } | null = $state(null);
+  /** A spool too light for the print (#54): where, and what is short. */
+  let shortOf: { printer: TowerPrinter; carryOn: boolean; short: FilamentShort } | null = $state(null);
+  const materials = $derived([
+    ...new Set((print.plates[0]?.filaments ?? []).map((f) => f.material?.trim()).filter((m): m is string => !!m)),
+  ]);
 
   let verdicts: Record<string, CheckVerdict | null> = $state({});
   let busyWith: string | null = $state(null);
@@ -82,12 +97,22 @@
     offline: 'var(--pop-dim)',
   };
 
-  async function send(p: TowerPrinter, carryOn: boolean) {
+  async function send(p: TowerPrinter, carryOn: boolean, spool: string | null = null) {
+    if (filament && spool === null) {
+      picking = { printer: p, carryOn };
+      return;
+    }
     busyWith = p.id;
-    const a = await call('POST', `/api/prints/${encodeURIComponent(print.id)}/send`, { printer: p.id, carry_on: carryOn });
+    const body = spool === null ? { printer: p.id, carry_on: carryOn } : { printer: p.id, carry_on: carryOn, spool };
+    const a = await call('POST', `/api/prints/${encodeURIComponent(print.id)}/send`, body);
     busyWith = null;
     warning = null;
-    if (a.ok) onsent();
+    picking = null;
+    const short = a.ok ? null : ((a.body as { short?: FilamentShort | null } | null)?.short ?? null);
+    if (a.ok) {
+      shortOf = null;
+      onsent();
+    } else if (short) shortOf = { printer: p, carryOn, short };
     else said[p.id] = a.error;
   }
 
@@ -96,6 +121,34 @@
     said[p.id] = a.ok ? `You’re number ${a.data.place} in line. POP tells the group chat when it’s your turn.` : a.error;
   }
 </script>
+
+{#if shortOf}
+  {@const s = shortOf}
+  <NotEnough
+    job={jobName(print.filename.replace(/\.gcode\.3mf$/i, '.gcode'))}
+    printer={s.printer.name}
+    short={s.short}
+    busy={busyWith !== null}
+    onuse={(spool) => send(s.printer, s.carryOn, spool)}
+    onpick={() => {
+      // Read before it goes: `s` is shortOf, so null once it is.
+      const { printer, carryOn } = s;
+      shortOf = null;
+      picking = { printer, carryOn };
+    }}
+    onclose={() => (shortOf = null)}
+  />
+{/if}
+
+{#if picking}
+  <SpoolPicker
+    printer={picking.printer}
+    {materials}
+    busy={busyWith !== null}
+    onpick={(s) => picking && send(picking.printer, picking.carryOn, s)}
+    oncancel={() => (picking = null)}
+  />
+{/if}
 
 <div class="choose" data-testid="choose">
   <header>
