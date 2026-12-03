@@ -26,6 +26,11 @@ use tower::ServiceExt;
 /// asserts its entry.
 const WRITE_ROUTES: &[(&str, &str, &str)] = &[
     (
+        "POST",
+        "/api/throne/webhook",
+        "tests/throne.rs: a_contribution_adds_to_its_requests_funding (records each event whole in throne_events, not the audit log)",
+    ),
+    (
         "PUT",
         "/api/admin/requests/{id}/throne",
         "tests/requests.rs: an_admin_links_a_request_to_its_throne_item_and_it_is_recorded",

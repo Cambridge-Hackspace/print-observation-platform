@@ -105,6 +105,10 @@ pub enum Need {
     /// routes, such as a card tap at its reader, which is for that kiosk and
     /// for nobody else. The kiosk's id goes to the handler as a [`KioskId`].
     Kiosk,
+    /// A delivery signed with Throne's key (#83): its webhooks, verified
+    /// over the raw body before the handler sees it (crate::throne). No
+    /// session or key meets it, and it meets no other need.
+    Throne,
 }
 
 /// The kiosk a [`Need::Kiosk`] route's request came from, by its id.
@@ -317,6 +321,12 @@ async fn require(
     if need == Need::Key {
         return with_key(&state, req, next).await;
     }
+    if need == Need::Throne {
+        return match crate::throne::signed(&state, req).await {
+            Ok(req) => next.run(req).await,
+            Err(refused) => refused,
+        };
+    }
     if need == Need::Kiosk {
         return match crate::kiosks::kiosk_of(&state.db, req.headers()).await {
             Ok(Some(id)) => {
@@ -368,6 +378,8 @@ async fn require(
         // Answered by with_key above; refused here, never let through, if
         // that ever changes.
         Need::Key => Some((StatusCode::UNAUTHORIZED, "this needs your POP API key")),
+        // Answered by throne::signed above, likewise.
+        Need::Throne => Some((StatusCode::UNAUTHORIZED, "this needs Throne's signature")),
         Need::Kiosk => Some((
             StatusCode::UNAUTHORIZED,
             "this screen is not an enrolled kiosk",

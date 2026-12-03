@@ -39,4 +39,33 @@ matching, and show to admins as matching no request (#84) until the
 request is linked to its new name. A linked request shows on phones as on
 the space's wishlist.
 
+## What is chipped in (#83)
+
+Throne tells POP what members chip in, with a webhook. In Throne, turn on
+the webhook integration with the subscriber URL
+`https://<POP's public address>/api/throne/webhook`, and in POP set
+`[throne] webhook = true` (or `POP_THRONE_WEBHOOK=true`). The route is
+forwarded in docs/remote/nginx.conf.
+
+POP checks each delivery as Throne's documentation says:
+
+- the Ed25519 signature in `X-Signature-Ed25519`, over
+  `X-Signature-Timestamp`, ".", and the raw body, with the key Throne
+  publishes (`[throne] public_key` replaces it, should Throne change it);
+- the timestamp is within `[throne] tolerance_secs` of now, five minutes by
+  default, either way, so an old delivery can't be replayed;
+- a delivery that fails either changes nothing, and isn't even recorded.
+
+Each event is recorded first, by its `event_id`, so a repeat is answered
+and changes nothing, and then acted on, well within the 10 seconds Throne
+waits:
+
+- `contribution_purchased` adds its amount to the request linked to its
+  item;
+- `gift_crowdfunded` and `gift_purchased` mark it funded, at the whole
+  price.
+
+An event whose item is linked to no request is kept, for admins to see
+(#84). Amounts are in cents.
+
 Everyone backing a request is told when it arrives (#85).

@@ -16,6 +16,8 @@ const req = (id: number, color: string, item: string | null, goal: number | null
   mine: false,
   throne_item: item,
   goal_cents: goal,
+  raised_cents: 0,
+  funded_at: null,
 });
 
 function pop(list: unknown[], answer: Response = new Response(JSON.stringify(req(1, 'Coral', 'Coral 1 kg', 2250)), { status: 200 })) {
