@@ -389,15 +389,27 @@ async fn a_report_made_while_github_is_down_is_sent_once_it_is_back_exactly_once
     pop.github.down(true);
     let (_, accepted) = pop.file(&pop.ada, json!({})).await;
     let id = accepted["id"].as_str().unwrap().to_owned();
-    // Tried, and tried again, while it is down.
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // Tried, and tried again, while it is down: a count of attempts, waited
+    // for rather than expected by a time, so a slow machine isn't read as
+    // POP not retrying.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let attempts: i64 =
+            sqlx::query_scalar("SELECT attempts FROM feedback_reports WHERE id = ?")
+                .bind(&id)
+                .fetch_one(&pop.db)
+                .await
+                .unwrap();
+        if attempts >= 2 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{attempts} attempts"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     pop.until(&id, "pending").await;
-    let attempts: i64 = sqlx::query_scalar("SELECT attempts FROM feedback_reports WHERE id = ?")
-        .bind(&id)
-        .fetch_one(&pop.db)
-        .await
-        .unwrap();
-    assert!(attempts >= 2, "{attempts} attempts");
     assert!(pop.github.issues().is_empty());
     pop.github.down(false);
     pop.until(&id, "sent").await;

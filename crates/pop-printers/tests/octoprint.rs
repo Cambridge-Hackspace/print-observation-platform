@@ -47,6 +47,18 @@ async fn until(fleet: &Fleet, ok: impl Fn(&PrinterState) -> bool, what: &str) ->
     }
 }
 
+/// Wait until `ok` holds. For a count of requests: the claim is how many
+/// were made, not how soon, so a slow start (a loaded test machine) is
+/// waited out instead of read as the driver not trying. The deadline only
+/// bounds how long a real failure takes to say so.
+async fn eventually(what: &str, ok: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !ok() {
+        assert!(tokio::time::Instant::now() < deadline, "never {what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 fn printing(fake: &FakeOctoPrint) {
     fake.set_printer(Some(printer("Printing", &["operational", "printing"])));
     fake.set_job(json!({
@@ -85,8 +97,10 @@ async fn a_printer_not_connected_to_octoprint_reads_offline_and_is_still_asked()
     // Not a failure of POP's: the same driver keeps asking, and reads the
     // printer back as soon as it is connected again.
     let before = fake.asked().len();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(fake.asked().len() > before + 2, "{:?}", fake.asked());
+    eventually("asked three more times while it is away", || {
+        fake.asked().len() > before + 2
+    })
+    .await;
     // While the printer is away, the job is not asked for.
     let away: Vec<_> = fake.asked().into_iter().skip(before).collect();
     assert!(
@@ -108,9 +122,9 @@ async fn a_wrong_key_is_never_let_in_and_reads_offline() {
     fake.require_api_key("k3y");
     printing(&fake);
     let fleet = fleet_for(&fake, Some("wrong"));
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The precondition: it did try, more than once (the fleet retries).
+    eventually("three tries", || fake.asked().len() >= 3).await;
     let asked = fake.asked();
-    assert!(asked.len() >= 3, "it tried: {asked:?}");
     assert!(asked.iter().all(|(_, ok)| !ok), "{asked:?}");
     assert_eq!(fleet.state("ender").unwrap().status, PrinterStatus::Offline);
 }
