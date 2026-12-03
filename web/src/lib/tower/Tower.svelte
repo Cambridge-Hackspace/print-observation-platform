@@ -136,6 +136,7 @@
 {:else if open === null && shelf && screen.filament !== null}
   <FilamentView
     signedIn={session !== null}
+    {now}
     stock={screen.filament}
     onback={() => (shelf = false)}
     onweigh={() => (session !== null ? (weighing = true) : (signingIn = true))}

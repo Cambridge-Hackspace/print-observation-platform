@@ -1,8 +1,9 @@
 <script lang="ts">
-  // The tower's filament screen (#77, round 6's "Filament"): what is on the
-  // shelf, from BAM!, live. The requests beside it come with #57.
+  // The tower's filament screen (#77, #57, round 6's "Filament"): what is on
+  // the shelf, from BAM!, live, and beside it what members are asking for.
   import { Button, Icon } from '../design';
   import Shelf from '../filament/Shelf.svelte';
+  import ShelfRequests from './ShelfRequests.svelte';
   import type { FilamentStock } from '../generated/FilamentStock';
 
   let {
@@ -10,10 +11,13 @@
     onback,
     onweigh,
     signedIn = false,
+    now = new Date(),
   }: {
     stock: FilamentStock;
-    /** Under the signed-in bar (KioskSession), which takes the top. */
+    /** Under the signed-in bar (KioskSession), which takes the top; and
+     *  able to ask for a color, or back one. */
     signedIn?: boolean;
+    now?: Date;
     onback: () => void;
     /** Weigh a spool going back on the shelf (#79). */
     onweigh: () => void;
@@ -27,13 +31,16 @@
     <span class="grow"></span>
     <Button onclick={onweigh}>Weigh a spool back in</Button>
   </header>
-  <main class="panel">
-    <div class="head">
-      <h2>On the shelf</h2>
-      <span class="muted">Weighed when a spool goes back · from BAM!</span>
-    </div>
-    <Shelf {stock} />
-  </main>
+  <div class="side-by-side">
+    <main class="panel">
+      <div class="head">
+        <h2>On the shelf</h2>
+        <span class="muted">Weighed when a spool goes back · from BAM!</span>
+      </div>
+      <Shelf {stock} />
+    </main>
+    <ShelfRequests {signedIn} {now} materials={[...new Set(stock.colors.map((c) => c.material).filter((m): m is string => m !== null))]} />
+  </div>
 </div>
 
 <style>
@@ -65,7 +72,15 @@
   .grow {
     flex: 1;
   }
+  .side-by-side {
+    display: flex;
+    gap: 24px;
+    align-items: flex-start;
+    min-height: 0;
+  }
   .panel {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 14px;

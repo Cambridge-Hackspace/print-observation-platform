@@ -43,6 +43,9 @@ test('the tower opens the filament on the shelf, and it changes as BAM! does', a
   await expect(pla.getByTestId('shelf-color').filter({ hasText: 'Gold' })).toContainText('500 g');
   // A spool weighed in metres, and a spool holder, are not filament POP shows.
   await expect(page.getByTestId('shelf')).not.toContainText('Red');
+  // Beside it, what members ask for (#57): this browser is no enrolled
+  // kiosk, so, signed out, it is a stranger here, and is told to sign in.
+  await expect(page.getByTestId('shelf-requests').getByRole('heading', { name: 'Members are asking for' })).toBeVisible();
 
   const a11y = await new AxeBuilder({ page }).analyze();
   // Each by rule and where, so a failure says which element.
@@ -66,6 +69,11 @@ test('a spool weighed back in at the tower tells BAM! what is on it', async ({ p
   await page.goto('/kiosk');
   // From the member's own screen: the signed-in bar covers the tower's.
   await page.getByRole('button', { name: /^Filament/ }).click();
+  // Signed in: what members ask for, the wishlist to chip in on, and asking
+  // on the tower's keyboard (#57).
+  const asking = page.getByTestId('shelf-requests');
+  await expect(asking.getByTestId('wishlist').getByRole('img')).toHaveAttribute('data-text', 'https://throne.com/pop-e2e');
+  await expect(asking.getByRole('button', { name: 'Ask for a color' })).toBeVisible();
   await page.getByRole('button', { name: 'Weigh a spool back in' }).click();
   await page.getByTestId('weigh-spool').filter({ hasText: 'PLA Black 2' }).click();
   // BAM! doesn't say what it weighs empty: the filament alone.

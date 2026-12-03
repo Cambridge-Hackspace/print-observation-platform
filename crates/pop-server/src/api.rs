@@ -999,6 +999,13 @@ pub struct ThroneLink {
     pub goal_cents: Option<i64>,
 }
 
+/// `GET /api/wishlist`: where members chip in for requests (#57).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Wishlist {
+    /// The space's wishlist on Throne; none where POP knows of none.
+    pub url: Option<String>,
+}
+
 /// `POST /api/requests`: ask for a color (#81).
 #[derive(Debug, Clone, Deserialize, TS)]
 pub struct NewFilamentRequest {

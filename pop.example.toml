@@ -232,3 +232,6 @@ webhook = false
 public_key = ""
 # How far a webhook's timestamp may be from now, either way, in seconds.
 tolerance_secs = 300
+# The space's wishlist on Throne, as members open it to chip in
+# (https://throne.com/...). The tower shows it as a QR code. Empty: none.
+wishlist_url = ""

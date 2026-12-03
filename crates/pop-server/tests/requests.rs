@@ -723,3 +723,75 @@ impl Pop {
             .unwrap()
     }
 }
+
+// ---- the wishlist the tower shows (#57) ------------------------------------------
+
+#[tokio::test]
+async fn the_wishlist_is_shown_where_pop_knows_it() {
+    let pop = pop().await;
+    let (code, body) = pop
+        .send(Method::GET, "/api/wishlist", LOCAL, None, None)
+        .await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"url": null}));
+    // As the configuration gives it unset: empty, which is none.
+    let empty = AppState::new(pop.db.clone(), Arc::new(Embedded)).with_wishlist("");
+    assert_eq!(empty.wishlist, None);
+    let dir = tempfile::tempdir().unwrap();
+    let db = db::open(&dir.path().join("pop.db")).await.unwrap();
+    let state = AppState::new(db, Arc::new(Embedded))
+        .with_access(config::Access {
+            local_networks: vec!["192.168.1.0/24".parse().unwrap()],
+            trusted_proxies: vec![],
+        })
+        .with_wishlist("https://throne.com/cambridgehackspace");
+    state.kiosks.saw_at(
+        1,
+        "192.168.1.10".parse().unwrap(),
+        std::time::Instant::now(),
+    );
+    let app = router(state);
+    let mut req = Request::builder()
+        .uri("/api/wishlist")
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo(LOCAL.parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        body,
+        json!({"url": "https://throne.com/cambridgehackspace"})
+    );
+    // A stranger online isn't shown it.
+    let mut req = Request::builder()
+        .uri("/api/wishlist")
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo(ONLINE.parse::<SocketAddr>().unwrap()));
+    assert_eq!(
+        app.oneshot(req).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[test]
+fn a_wishlist_is_an_https_address() {
+    for bad in ["throne.com/x", "http://throne.com/x", "https://"] {
+        let e = config::Config::load(None, |k| match k {
+            "POP_THRONE_WISHLIST_URL" => Some(bad.into()),
+            _ => None,
+        })
+        .unwrap_err();
+        assert_eq!(e.key, "throne.wishlist_url", "{bad}");
+    }
+    let c = config::Config::load(None, |k| match k {
+        "POP_THRONE_WISHLIST_URL" => Some("https://throne.com/x".into()),
+        _ => None,
+    })
+    .unwrap();
+    assert_eq!(c.throne.wishlist_url, "https://throne.com/x");
+}

@@ -117,6 +117,14 @@ pub async fn get_all(State(state): State<AppState>, me: Option<Extension<User>>)
     }
 }
 
+/// `GET /api/wishlist` (#57): where members chip in.
+pub async fn wishlist(State(state): State<AppState>) -> Response {
+    Json(crate::api::Wishlist {
+        url: state.wishlist.clone(),
+    })
+    .into_response()
+}
+
 /// Text from a form: trimmed, its inner runs of space made one.
 fn tidy(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
