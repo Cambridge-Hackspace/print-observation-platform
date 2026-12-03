@@ -34,9 +34,9 @@ lettre = { version = "=0.11.23", default-features = false, features = ["builder"
 ipnet = { version = "2", features = ["serde"] }
 # This machine's MAC address, which CS:S records when POP registers (#18).
 mac_address = "1.1"
-pop-gcode = { version = "0.2.0", path = "../pop-gcode" }
-pop-integrations = { version = "0.2.0", path = "../pop-integrations" }
-pop-printers = { version = "0.2.0", path = "../pop-printers" }
+pop-gcode = { version = "0.3.0", path = "../pop-gcode" }
+pop-integrations = { version = "0.3.0", path = "../pop-integrations" }
+pop-printers = { version = "0.3.0", path = "../pop-printers" }
 rand = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 rpassword = "7"
