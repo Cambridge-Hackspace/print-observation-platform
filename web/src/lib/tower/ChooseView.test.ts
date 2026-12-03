@@ -274,7 +274,7 @@ describe('which spool is on the printer (#78)', () => {
     expect(r.getByRole('button', { name: 'Print from this spool' }).hasAttribute('disabled')).toBe(true);
   });
 
-  it('shows why a spool couldn’t be used, on its printer', async () => {
+  it('says when a spool hasn’t enough, and offers ones that have (#54)', async () => {
     const short = new Response(
       JSON.stringify({
         error: 'The print needs about 18 g, and the spool has 5 g left.',
@@ -283,7 +283,7 @@ describe('which spool is on the printer (#78)', () => {
       }),
       { status: 409 },
     );
-    pop({ right: ALL_PASS }, short, { spools: SHELF.spools, last: 's-coral' });
+    const asked = pop({ right: ALL_PASS }, short, { spools: SHELF.spools, last: 's-coral' });
     const onsent = vi.fn();
     const r = render(ChooseView, { ...base, printers: [printer('right', {})], onsent });
     await waitFor(() => expect(r.getByRole('button', { name: 'Print here' })).toBeTruthy());
@@ -291,8 +291,56 @@ describe('which spool is on the printer (#78)', () => {
     const picker = await waitFor(() => r.getByTestId('spool-picker'));
     await waitFor(() => expect(within(picker).getByRole('button', { name: 'Print from this spool' }).hasAttribute('disabled')).toBe(false));
     await fireEvent.click(within(picker).getByRole('button', { name: 'Print from this spool' }));
-    await waitFor(() => expect(r.getByRole('status').textContent).toContain('the spool has 5 g left'));
+    const shortOf = await waitFor(() => r.getByTestId('not-enough'));
+    expect(within(shortOf).getByRole('heading').textContent).toBe('cable_clips needs about 18 g. The spool on the right has about 5 g.');
+    expect(r.queryByTestId('spool-picker')).toBeNull();
     expect(onsent).not.toHaveBeenCalled();
+    // The PLA spools with enough, and the one that doesn't say; never Coral itself, or PETG.
+    const enough = await waitFor(() => {
+      const e = within(shortOf).getAllByTestId('enough-spool');
+      expect(e.length).toBeGreaterThan(0);
+      return e;
+    });
+    expect(enough.map((e) => e.querySelector('.title')!.textContent)).toEqual(['Print it from PLA Black', 'Print it from Gray']);
+    await fireEvent.click(within(enough[0]!).getByRole('button', { name: 'Use it' }));
+    await waitFor(() => expect(asked.filter((a) => a.method === 'POST')).toHaveLength(2));
+    expect(asked.filter((a) => a.method === 'POST')[1]!.body).toEqual({ printer: 'right', carry_on: false, spool: 's-black' });
+    // That send answered (short again, here) before going on.
+    await waitFor(() => expect(within(r.getByTestId('not-enough')).getAllByRole('button', { name: 'Use it' })[0]!.hasAttribute('disabled')).toBe(false));
+    // Another color: back to every spool.
+    await fireEvent.click(within(r.getByTestId('not-enough')).getByRole('button', { name: 'Choose a spool' }));
+    expect(r.queryByTestId('not-enough')).toBeNull();
+    expect(r.getByTestId('spool-picker')).toBeTruthy();
+  });
+
+  it('goes back to the printers from “not enough”', async () => {
+    const short = new Response(
+      JSON.stringify({ error: 'short', checks: null, short: { spool: 's-coral', material: 'PLA', color: 'Coral', needed: 18, left: 5 } }),
+      { status: 409 },
+    );
+    pop({ right: ALL_PASS }, short, { spools: SHELF.spools, last: 's-coral' });
+    const r = render(ChooseView, { ...base, printers: [printer('right', {})], onsent: vi.fn() });
+    await waitFor(() => expect(r.getByRole('button', { name: 'Print here' })).toBeTruthy());
+    await fireEvent.click(r.getByRole('button', { name: 'Print here' }));
+    const picker = await waitFor(() => r.getByTestId('spool-picker'));
+    await waitFor(() => expect(within(picker).getByRole('button', { name: 'Print from this spool' }).hasAttribute('disabled')).toBe(false));
+    await fireEvent.click(within(picker).getByRole('button', { name: 'Print from this spool' }));
+    await fireEvent.click(await waitFor(() => r.getByRole('button', { name: 'Back to the printers' })));
+    expect(r.queryByTestId('not-enough')).toBeNull();
+    expect(r.getAllByTestId('choose-printer')).toHaveLength(1);
+  });
+
+  it('still says any other refusal on its printer', async () => {
+    const refused = new Response(JSON.stringify({ error: 'The right is printing, so it can’t take a print now.', checks: null, short: null }), { status: 409 });
+    pop({ right: ALL_PASS }, refused, { spools: SHELF.spools, last: 's-coral' });
+    const r = render(ChooseView, { ...base, printers: [printer('right', {})], onsent: vi.fn() });
+    await waitFor(() => expect(r.getByRole('button', { name: 'Print here' })).toBeTruthy());
+    await fireEvent.click(r.getByRole('button', { name: 'Print here' }));
+    const picker = await waitFor(() => r.getByTestId('spool-picker'));
+    await waitFor(() => expect(within(picker).getByRole('button', { name: 'Print from this spool' }).hasAttribute('disabled')).toBe(false));
+    await fireEvent.click(within(picker).getByRole('button', { name: 'Print from this spool' }));
+    await waitFor(() => expect(r.getByRole('status').textContent).toContain('can’t take a print now'));
+    expect(r.queryByTestId('not-enough')).toBeNull();
   });
 
   it('carries on past a warning through the spool asked for', async () => {
