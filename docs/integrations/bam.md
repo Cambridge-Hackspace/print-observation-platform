@@ -164,6 +164,13 @@ starts the printer:
   checking every minute. If the spool has less than is owed by then, the
   print used what was left, and the spool is set to 0.
 
+When the spool hasn't enough, the kiosk says so (#54): what the print needs
+and what the spool has, and three ways on. Another spool with enough (of
+the print's material, its own color first, then the fullest), another
+color from every spool, or chipping in for more: asking the space for that
+color, or backing the request if someone has (docs/requests.md), with the
+space's wishlist to chip in on.
+
 The **Filament** check (#78) compares what the print needs of each material
 with what the shelf has of it, as it is shown. It warns by default, since
 the shelf is as last weighed. Weighing a spool back in corrects the

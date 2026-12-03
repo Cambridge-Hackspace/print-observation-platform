@@ -14,6 +14,8 @@
   import type { TowerPrinter } from '../generated/TowerPrinter';
   import { card, jobName, need, type Need } from './need';
   import SpoolPicker from './SpoolPicker.svelte';
+  import NotEnough from './NotEnough.svelte';
+  import type { FilamentShort } from '../generated/FilamentShort';
 
   let {
     print,
@@ -40,6 +42,8 @@
 
   /** The printer a spool is being chosen for, and whether past warnings. */
   let picking: { printer: TowerPrinter; carryOn: boolean } | null = $state(null);
+  /** A spool too light for the print (#54): where, and what is short. */
+  let shortOf: { printer: TowerPrinter; carryOn: boolean; short: FilamentShort } | null = $state(null);
   const materials = $derived([
     ...new Set((print.plates[0]?.filaments ?? []).map((f) => f.material?.trim()).filter((m): m is string => !!m)),
   ]);
@@ -104,7 +108,11 @@
     busyWith = null;
     warning = null;
     picking = null;
-    if (a.ok) onsent();
+    const short = a.ok ? null : ((a.body as { short?: FilamentShort | null } | null)?.short ?? null);
+    if (a.ok) {
+      shortOf = null;
+      onsent();
+    } else if (short) shortOf = { printer: p, carryOn, short };
     else said[p.id] = a.error;
   }
 
@@ -113,6 +121,24 @@
     said[p.id] = a.ok ? `You’re number ${a.data.place} in line. POP tells the group chat when it’s your turn.` : a.error;
   }
 </script>
+
+{#if shortOf}
+  {@const s = shortOf}
+  <NotEnough
+    job={jobName(print.filename.replace(/\.gcode\.3mf$/i, '.gcode'))}
+    printer={s.printer.name}
+    short={s.short}
+    busy={busyWith !== null}
+    onuse={(spool) => send(s.printer, s.carryOn, spool)}
+    onpick={() => {
+      // Read before it goes: `s` is shortOf, so null once it is.
+      const { printer, carryOn } = s;
+      shortOf = null;
+      picking = { printer, carryOn };
+    }}
+    onclose={() => (shortOf = null)}
+  />
+{/if}
 
 {#if picking}
   <SpoolPicker
