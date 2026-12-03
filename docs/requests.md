@@ -80,4 +80,23 @@ payment already waiting for it is counted, in the order it came, funded as
 of when Throne said so. The link is in the audit log. Events that name no
 item are listed, and can't be linked.
 
-Everyone backing a request is told when it arrives (#85).
+## From funded to on the shelf (#85)
+
+Once Throne says a request is fully chipped in, a printer admin orders it,
+and marks it **Ordered** on the desk (`POST
+/api/admin/requests/{id}/ordered`). When it comes:
+
+- **A new spool:** add it to BAM!'s filament first, as any spool is
+  (docs/integrations/bam.md#filament). POP's token reads and weighs, and
+  adds nothing to BAM!. Then mark the request **Received**, choosing that
+  spool (`POST /api/admin/requests/{id}/received`, `{"spool": "<its BAM!
+  id>"}`).
+- **More of a spool already there:** choose that spool, and give the
+  grams that came (`{"spool": "...", "grams": 1000}`): POP adds them to it
+  in BAM!, as a restock. If BAM! won't take them, nothing is marked as
+  come.
+
+Everyone backing the request is then told it is on the shelf, as each
+chose to hear (`request.arrived`, docs/integrations/messages.md). Ordering
+and receiving are in the audit log, and phones show the request as
+Ordered, then On the shelf.

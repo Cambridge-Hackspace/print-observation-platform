@@ -29,10 +29,19 @@ export function dollars(cents: number): string {
 
 /** What is chipped in for a request on the wishlist (#83), in words, and
  *  how full its bar is when it has a goal. */
-export function funding(r: { raised_cents: number; goal_cents: number | null; funded_at: number | null }): {
+export function funding(r: {
+  raised_cents: number;
+  goal_cents: number | null;
+  funded_at: number | null;
+  ordered_at?: number | null;
+  received_at?: number | null;
+}): {
   words: string;
   fraction: number | null;
 } {
+  // Past chipping in (#85): where it is now.
+  if (r.received_at != null) return { words: 'On the shelf', fraction: null };
+  if (r.ordered_at != null) return { words: 'Ordered', fraction: null };
   if (r.funded_at !== null) return { words: 'Fully chipped in', fraction: 1 };
   if (r.goal_cents !== null) {
     return {

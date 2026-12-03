@@ -27,6 +27,16 @@ use tower::ServiceExt;
 const WRITE_ROUTES: &[(&str, &str, &str)] = &[
     (
         "POST",
+        "/api/admin/requests/{id}/ordered",
+        "tests/requests.rs: a_funded_request_is_ordered_and_received_and_its_backers_are_told",
+    ),
+    (
+        "POST",
+        "/api/admin/requests/{id}/received",
+        "tests/requests.rs: a_funded_request_is_ordered_and_received_and_its_backers_are_told",
+    ),
+    (
+        "POST",
         "/api/admin/throne/unmatched/link",
         "tests/throne.rs: an_admin_links_waiting_payments_to_a_request_and_none_is_lost",
     ),

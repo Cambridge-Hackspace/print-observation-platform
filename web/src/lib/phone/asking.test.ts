@@ -29,6 +29,9 @@ describe('what is chipped in', () => {
     expect(funding(r(2200, 2200, 1764633600))).toEqual({ words: 'Fully chipped in', fraction: 1 });
     expect(funding(r(500, null))).toEqual({ words: '$5.00 chipped in', fraction: null });
     expect(funding(r(0, null))).toEqual({ words: 'On the space’s wishlist', fraction: null });
+    // Then where it is (#85).
+    expect(funding({ ...r(2200, 2200, 1), ordered_at: 2, received_at: null })).toEqual({ words: 'Ordered', fraction: null });
+    expect(funding({ ...r(2200, 2200, 1), ordered_at: 2, received_at: 3 })).toEqual({ words: 'On the shelf', fraction: null });
   });
   it('writes cents as dollars', () => {
     expect(dollars(5)).toBe('$0.05');

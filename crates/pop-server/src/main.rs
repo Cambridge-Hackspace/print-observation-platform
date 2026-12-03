@@ -628,13 +628,16 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     let messages = messages.map(|(m, label)| {
         state = state.clone().with_messages(label);
-        match &pusher {
+        let m = match &pusher {
             Some(p) => {
                 state = state.clone().with_push(p.clone());
                 m.with_push(p.clone())
             }
             None => m,
-        }
+        };
+        // A request's backers are told it came (#85).
+        state = state.clone().with_outbox(m.clone());
+        m
     });
     let _messages = messages.clone().map(pop_server::messages::spawn);
     // "Tell me when it's done" (#62).

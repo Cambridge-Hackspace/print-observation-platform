@@ -287,7 +287,8 @@ async fn a_member_confirms_their_address_and_is_emailed_what_they_want() {
         [
             ("print.done", true),
             ("print.needs_hand", true),
-            ("queue.your_turn", true)
+            ("queue.your_turn", true),
+            ("request.arrived", true)
         ]
     );
 
