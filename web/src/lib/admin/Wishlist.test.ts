@@ -20,7 +20,11 @@ const req = (id: number, color: string, item: string | null, goal: number | null
   funded_at: null,
 });
 
-function pop(list: unknown[], answer: Response = new Response(JSON.stringify(req(1, 'Coral', 'Coral 1 kg', 2250)), { status: 200 })) {
+function pop(
+  list: unknown[],
+  answer: Response = new Response(JSON.stringify(req(1, 'Coral', 'Coral 1 kg', 2250)), { status: 200 }),
+  unmatched: unknown[] = [],
+) {
   const asked: { method: string; url: string; body: unknown }[] = [];
   vi.stubGlobal(
     'fetch',
@@ -28,6 +32,7 @@ function pop(list: unknown[], answer: Response = new Response(JSON.stringify(req
       const method = init.method ?? 'GET';
       asked.push({ method, url, body: typeof init.body === 'string' ? JSON.parse(init.body) : null });
       if (url === '/api/requests') return new Response(JSON.stringify(list), { status: 200 });
+      if (url === '/api/admin/throne/unmatched') return new Response(JSON.stringify(unmatched), { status: 200 });
       return answer.clone();
     }),
   );
@@ -79,5 +84,42 @@ describe('requests and the wishlist', () => {
     await fireEvent.click(within(row).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(r.getByRole('alert').textContent).toContain('linked to the request for Mint PETG'));
     expect(asked.find((a) => a.method === 'PUT')!.body).toEqual({ item: 'Mint', goal_cents: null });
+  });
+});
+
+describe('payments that match no request (#84)', () => {
+  const waiting = [
+    { item_name: 'Coral PLA (1kg)', events: 3, cents: 3000, funded: true, first_at: 1764633600, last_at: 1764720000 },
+    { item_name: null, events: 1, cents: 0, funded: false, first_at: 1764633600, last_at: 1764633600 },
+  ];
+  it('lists them by item, and links an item to the request chosen', async () => {
+    const asked = pop([req(1, 'Coral', 'Polymaker Coral', 2200), req(2, 'Mint', null, null)], new Response(JSON.stringify(req(1, 'Coral', 'Coral PLA (1kg)', 2200)), { status: 200 }), waiting);
+    const r = render(Wishlist);
+    const rows = await waitFor(() => {
+      const u = r.getAllByTestId('unmatched');
+      expect(u).toHaveLength(2);
+      return u;
+    });
+    expect(rows[0]!.textContent).toContain('Coral PLA (1kg)');
+    expect(rows[0]!.textContent).toContain('3 payments · $30.00 · funded');
+    // One that names no item can't be linked: shown, and kept.
+    expect(rows[1]!.textContent).toContain('No item named');
+    expect(within(rows[1]!).queryByRole('button', { name: 'Link' })).toBeNull();
+    const link = within(rows[0]!).getByRole('button', { name: 'Link' });
+    expect(link.hasAttribute('disabled')).toBe(true);
+    await fireEvent.change(within(rows[0]!).getByLabelText('Its request'), { target: { value: '1' } });
+    await fireEvent.click(link);
+    await waitFor(() => expect(r.getByRole('status').textContent).toBe('What came for “Coral PLA (1kg)” is Coral PLA’s now.'));
+    expect(asked.find((a) => a.method === 'POST')).toEqual({
+      method: 'POST',
+      url: '/api/admin/throne/unmatched/link',
+      body: { item_name: 'Coral PLA (1kg)', request: 1 },
+    });
+  });
+  it('shows nothing of them when there are none', async () => {
+    pop([req(1, 'Coral', null, null)]);
+    const r = render(Wishlist);
+    await waitFor(() => expect(r.getByTestId('wishlist-request')).toBeTruthy());
+    expect(r.queryByText('Payments that match no request')).toBeNull();
   });
 });

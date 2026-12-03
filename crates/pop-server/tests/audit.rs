@@ -27,6 +27,11 @@ use tower::ServiceExt;
 const WRITE_ROUTES: &[(&str, &str, &str)] = &[
     (
         "POST",
+        "/api/admin/throne/unmatched/link",
+        "tests/throne.rs: an_admin_links_waiting_payments_to_a_request_and_none_is_lost",
+    ),
+    (
+        "POST",
         "/api/throne/webhook",
         "tests/throne.rs: a_contribution_adds_to_its_requests_funding (records each event whole in throne_events, not the audit log)",
     ),

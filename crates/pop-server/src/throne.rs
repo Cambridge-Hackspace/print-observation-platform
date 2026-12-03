@@ -278,6 +278,161 @@ async fn take(
     Ok(true)
 }
 
+// ---- events that match no request (#84) ----------------------------------------
+
+fn unavailable(e: sqlx::Error) -> Response {
+    said(StatusCode::SERVICE_UNAVAILABLE, e.to_string())
+}
+
+/// `GET /api/admin/throne/unmatched` (#84): the events no request took, by
+/// item, newest first. Nothing is dropped: they wait here to be linked.
+pub async fn unmatched(State(state): State<AppState>) -> Response {
+    // Item, how many, their cents, whether any funded it, first, last.
+    type Waiting = (Option<String>, i64, i64, i64, i64, i64);
+    let rows: Result<Vec<Waiting>, _> = sqlx::query_as(
+        "SELECT item_name, count(*), coalesce(sum(cents), 0), \
+         max(event_type IN ('gift_crowdfunded', 'gift_purchased')), \
+         min(received_at), max(received_at) FROM throne_events WHERE request_id IS NULL \
+         GROUP BY item_name ORDER BY max(received_at) DESC, item_name",
+    )
+    .fetch_all(&state.db)
+    .await;
+    match rows {
+        Ok(rows) => Json(
+            rows.into_iter()
+                .map(|(item_name, events, cents, funded, first_at, last_at)| {
+                    crate::api::UnmatchedItem {
+                        item_name,
+                        events,
+                        cents,
+                        funded: funded != 0,
+                        first_at,
+                        last_at,
+                    }
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Err(e) => unavailable(e),
+    }
+}
+
+/// `POST /api/admin/throne/unmatched/link` (#84): the events for an item
+/// that matched no request are that request's. Its link becomes the item's
+/// name, so what comes next matches it (an item renamed on Throne is the
+/// usual reason), and every event already here for it is taken, in the
+/// order it came, as if it had matched then. Recorded.
+pub async fn link_unmatched(
+    State(state): State<AppState>,
+    axum::Extension(me): axum::Extension<crate::api::User>,
+    body: Result<Json<crate::api::LinkUnmatched>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Json(body) = match body {
+        Ok(b) => b,
+        Err(e) => return said(StatusCode::BAD_REQUEST, e.body_text()),
+    };
+    let done = async {
+        let mut tx = state.db.begin().await?;
+        let request: Option<(String, String, String, Option<String>)> = sqlx::query_as(
+            "SELECT material, color, asked_by, throne_item FROM filament_requests WHERE id = ?",
+        )
+        .bind(body.request)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((material, color, asked_by, was)) = request else {
+            return Ok(Err(said(StatusCode::NOT_FOUND, "There's no such request.")));
+        };
+        let other: Option<(String, String)> = sqlx::query_as(
+            "SELECT color, material FROM filament_requests WHERE throne_item = ? AND id != ?",
+        )
+        .bind(&body.item_name)
+        .bind(body.request)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((c, m)) = other {
+            return Ok(Err(said(
+                StatusCode::CONFLICT,
+                format!("That Throne item is linked to the request for {c} {m} already."),
+            )));
+        }
+        // Its id, kind, cents, currency, and when it came.
+        type Waiting = (String, String, Option<i64>, Option<String>, i64);
+        let events: Vec<Waiting> = sqlx::query_as(
+            "SELECT event_id, event_type, cents, currency, received_at FROM throne_events \
+             WHERE request_id IS NULL AND item_name = ? ORDER BY received_at, rowid",
+        )
+        .bind(&body.item_name)
+        .fetch_all(&mut *tx)
+        .await?;
+        if events.is_empty() {
+            return Ok(Err(said(
+                StatusCode::NOT_FOUND,
+                "No payment waits for that item.",
+            )));
+        }
+        sqlx::query("UPDATE filament_requests SET throne_item = ? WHERE id = ?")
+            .bind(&body.item_name)
+            .bind(body.request)
+            .execute(&mut *tx)
+            .await?;
+        let mut cents = 0;
+        for (event_id, event_type, c, currency, at) in &events {
+            apply(
+                &mut tx,
+                body.request,
+                event_type,
+                *c,
+                currency.as_deref(),
+                *at,
+            )
+            .await?;
+            sqlx::query("UPDATE throne_events SET request_id = ? WHERE event_id = ?")
+                .bind(body.request)
+                .bind(event_id)
+                .execute(&mut *tx)
+                .await?;
+            cents += c.unwrap_or(0);
+        }
+        let from = match was {
+            Some(w) if w != body.item_name => format!(", which was linked to {w:?}"),
+            _ => String::new(),
+        };
+        crate::audit::record(
+            &mut tx,
+            &crate::audit::Actor::user(me.id, &me.name),
+            crate::audit::Event {
+                kind: crate::api::AuditKind::RequestLinked,
+                printer: None,
+                subject: None,
+                summary: format!(
+                    "{} linked Throne's {:?} to {asked_by}'s request for {color} {material}{from}, \
+                     taking {} waiting payment{} ({})",
+                    me.name,
+                    body.item_name,
+                    events.len(),
+                    if events.len() == 1 { "" } else { "s" },
+                    crate::requests::dollars(cents)
+                ),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(Ok(()))
+    }
+    .await;
+    match done {
+        Ok(Ok(())) => match crate::requests::list(&state.db, Some(me.id)).await {
+            Ok(all) => match all.into_iter().find(|r| r.id == body.request) {
+                Some(r) => Json(r).into_response(),
+                None => said(StatusCode::NOT_FOUND, "That request was just withdrawn."),
+            },
+            Err(e) => unavailable(e),
+        },
+        Ok(Err(refused)) => refused,
+        Err(e) => unavailable(e),
+    }
+}
+
 /// What an event does to its request.
 pub async fn apply(
     tx: &mut sqlx::SqliteConnection,

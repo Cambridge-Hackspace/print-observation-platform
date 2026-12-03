@@ -77,6 +77,9 @@ fn export(dir: &Path) {
     FilamentRequest::export_all_to(dir).unwrap();
     // Linking a request to Throne (#82).
     pop_server::api::ThroneLink::export_all_to(dir).unwrap();
+    // Throne events that matched no request (#84).
+    pop_server::api::UnmatchedItem::export_all_to(dir).unwrap();
+    pop_server::api::LinkUnmatched::export_all_to(dir).unwrap();
     NewFilamentRequest::export_all_to(dir).unwrap();
     AccessCode::export_all_to(dir).unwrap();
     // Guides (#71).

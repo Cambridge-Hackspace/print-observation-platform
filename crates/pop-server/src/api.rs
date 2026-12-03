@@ -934,6 +934,37 @@ pub struct FilamentRequest {
     pub funded_at: Option<i64>,
 }
 
+/// Throne's events for one item that matched no request (#84), as an admin
+/// sees them: `GET /api/admin/throne/unmatched`, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct UnmatchedItem {
+    /// The item's name as Throne sent it; none for events that name none.
+    pub item_name: Option<String>,
+    /// How many events.
+    #[ts(type = "number")]
+    pub events: i64,
+    /// What they came to, in cents: contributions' amounts, gifts' prices.
+    #[ts(type = "number")]
+    pub cents: i64,
+    /// Whether one of them said the item was funded.
+    pub funded: bool,
+    /// The first and the last, in seconds since 1970.
+    #[ts(type = "number")]
+    pub first_at: i64,
+    #[ts(type = "number")]
+    pub last_at: i64,
+}
+
+/// `POST /api/admin/throne/unmatched/link` (#84): this item is that
+/// request's. The request is linked to the item's name, and every event
+/// that came for it is taken, in the order it came.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct LinkUnmatched {
+    pub item_name: String,
+    #[ts(type = "number")]
+    pub request: i64,
+}
+
 /// `PUT /api/admin/requests/{id}/throne`: link a request to its Throne
 /// wishlist item, or (`item` none or empty) unlink it (#82).
 #[derive(Debug, Clone, Deserialize, TS)]

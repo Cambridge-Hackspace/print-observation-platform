@@ -80,6 +80,8 @@ struct Pop {
     db: SqlitePool,
     pair: Ed25519KeyPair,
     coral: i64,
+    admin: String,
+    member: String,
     _dir: tempfile::TempDir,
 }
 
@@ -102,11 +104,39 @@ async fn pop() -> Pop {
     })
     .unwrap();
     let state = AppState::new(db.clone(), Arc::new(Embedded)).with_throne(throne);
+    let mut cookies = Vec::new();
+    for (username, name, role) in [
+        ("ada", "Ada Lovelace", pop_server::api::Role::Admin),
+        ("grace", "Grace Hopper", pop_server::api::Role::Member),
+    ] {
+        let u = pop_server::users::create(
+            &db,
+            pop_server::users::NewAccount {
+                username,
+                name,
+                role,
+                password: "a long enough password",
+            },
+            &pop_server::audit::Actor::command_line(),
+        )
+        .await
+        .unwrap();
+        cookies.push(format!(
+            "pop_session={}",
+            pop_server::users::start_session(&db, &u, false)
+                .await
+                .unwrap()
+        ));
+    }
+    let member = cookies.pop().unwrap();
+    let admin = cookies.pop().unwrap();
     Pop {
         app: router(state),
         db,
         pair,
         coral,
+        admin,
+        member,
         _dir: dir,
     }
 }
@@ -451,4 +481,192 @@ fn a_bad_throne_key_is_a_configuration_error() {
         })
         .is_ok()
     );
+}
+
+// ---- events that match no request (#84) ----------------------------------------
+
+impl Pop {
+    async fn as_(
+        &self,
+        method: &str,
+        uri: &str,
+        cookie: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut req = Request::builder().method(method).uri(uri);
+        if let Some(c) = cookie {
+            req = req.header("Cookie", c);
+        }
+        let mut req = match body {
+            Some(b) => req
+                .header("Content-Type", "application/json")
+                .body(Body::from(b.to_string())),
+            None => req.body(Body::empty()),
+        }
+        .unwrap();
+        req.extensions_mut().insert(ConnectInfo(
+            "203.0.113.9:5000".parse::<SocketAddr>().unwrap(),
+        ));
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let code = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    async fn unmatched(&self) -> Vec<Value> {
+        let (code, body) = self
+            .as_(
+                "GET",
+                "/api/admin/throne/unmatched",
+                Some(&self.admin),
+                None,
+            )
+            .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        body.as_array().unwrap().clone()
+    }
+
+    async fn link(&self, item: &str, request: i64) -> (StatusCode, Value) {
+        self.as_(
+            "POST",
+            "/api/admin/throne/unmatched/link",
+            Some(&self.admin),
+            Some(json!({"item_name": item, "request": request})),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn an_admin_links_waiting_payments_to_a_request_and_none_is_lost() {
+    let pop = pop().await;
+    assert!(pop.unmatched().await.is_empty());
+    // The item was renamed on Throne: its payments match no request now.
+    pop.send(&contribution("ev-1", "Coral PLA (1kg)", 500))
+        .await;
+    pop.send(&contribution("ev-2", "Coral PLA (1kg)", 300))
+        .await;
+    // And something that names no item at all.
+    pop.send(&event("ev-0", "wishlist_viewed", json!({}))).await;
+    let crowdfunded = event(
+        "ev-3",
+        "gift_crowdfunded",
+        json!({"item_name": "Coral PLA (1kg)", "price": 2200, "currency": "USD"}),
+    );
+    pop.send(&crowdfunded).await;
+    assert_eq!(pop.coral().await, (0, None));
+    let waiting = pop.unmatched().await;
+    let coral = waiting
+        .iter()
+        .find(|w| w["item_name"] == "Coral PLA (1kg)")
+        .unwrap();
+    assert_eq!(
+        (&coral["events"], &coral["cents"], &coral["funded"]),
+        (&json!(3), &json!(3000), &json!(true))
+    );
+    assert!(
+        waiting
+            .iter()
+            .any(|w| w["item_name"].is_null() && w["events"] == 1)
+    );
+
+    // Only an admin sees them, or links them.
+    let (code, _) = pop
+        .as_(
+            "GET",
+            "/api/admin/throne/unmatched",
+            Some(&pop.member),
+            None,
+        )
+        .await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+    let (code, _) = pop
+        .as_("GET", "/api/admin/throne/unmatched", None, None)
+        .await;
+    assert_eq!(code, StatusCode::UNAUTHORIZED);
+    let (code, _) = pop
+        .as_(
+            "POST",
+            "/api/admin/throne/unmatched/link",
+            Some(&pop.member),
+            Some(json!({"item_name": "Coral PLA (1kg)", "request": pop.coral})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+
+    let (code, r) = pop.link("Coral PLA (1kg)", pop.coral).await;
+    assert_eq!(code, StatusCode::OK, "{r}");
+    assert_eq!(r["throne_item"], "Coral PLA (1kg)");
+    // Taken in the order they came: 500 and 300, then funded at the price.
+    let (raised, funded) = pop.coral().await;
+    assert_eq!(raised, 2200);
+    let crowdfunded_at: i64 =
+        sqlx::query_scalar("SELECT received_at FROM throne_events WHERE event_id = 'ev-3'")
+            .fetch_one(&pop.db)
+            .await
+            .unwrap();
+    assert_eq!(funded, Some(crowdfunded_at), "funded when Throne said so");
+    let left = pop.unmatched().await;
+    assert_eq!(left.len(), 1, "only the one with no item: {left:?}");
+    let taken: Vec<(String, Option<i64>)> = pop.events().await;
+    assert!(
+        taken
+            .iter()
+            .filter(|(id, _)| id != "ev-0")
+            .all(|(_, r)| *r == Some(pop.coral)),
+        "{taken:?}"
+    );
+    let audit: Vec<String> =
+        sqlx::query_scalar("SELECT summary FROM audit WHERE kind = 'request_linked'")
+            .fetch_all(&pop.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        audit,
+        [
+            "Ada Lovelace linked Throne's \"Coral PLA (1kg)\" to Grace Hopper's request for Coral PLA, which was linked to \"Polymaker Coral PLA 1 kg\", taking 3 waiting payments ($30.00)"
+        ]
+    );
+
+    // What comes next under the new name matches at once.
+    pop.send(&contribution("ev-4", "Coral PLA (1kg)", 100))
+        .await;
+    assert_eq!(pop.coral().await.0, 2300);
+    assert_eq!(pop.unmatched().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_link_that_cant_be_made_changes_nothing() {
+    let pop = pop().await;
+    pop.send(&contribution("ev-1", "Mint PETG", 500)).await;
+    let mint = sqlx::query(
+        "INSERT INTO filament_requests (material, color, asked_by, asked_at, throne_item) \
+         VALUES ('PETG', 'Mint', 'Alan Turing', 2, 'Mint PETG 1 kg')",
+    )
+    .execute(&pop.db)
+    .await
+    .unwrap()
+    .last_insert_rowid();
+    // Nothing waits for that name.
+    let (code, _) = pop.link("No such item", mint).await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+    // No such request.
+    let (code, _) = pop.link("Mint PETG", 999).await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+    // An item another request is linked to is that request's.
+    sqlx::query("UPDATE filament_requests SET throne_item = 'Mint PETG' WHERE id = ?")
+        .bind(pop.coral)
+        .execute(&pop.db)
+        .await
+        .unwrap();
+    let (code, r) = pop.link("Mint PETG", mint).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{r}");
+    assert_eq!(pop.coral().await, (0, None));
+    let raised: i64 = sqlx::query_scalar("SELECT raised_cents FROM filament_requests WHERE id = ?")
+        .bind(mint)
+        .fetch_one(&pop.db)
+        .await
+        .unwrap();
+    assert_eq!(raised, 0);
+    assert_eq!(pop.unmatched().await.len(), 1, "still waiting");
 }
