@@ -29,6 +29,8 @@ const ONLINE: &str = "203.0.113.9:5000";
 struct Pop {
     app: Router,
     db: SqlitePool,
+    /// BAM!, serving a real BAM! v0.20.1's filament (#85).
+    fake: pop_integrations::fakes::bam::FakeBam,
     grace: String,
     alan: String,
     ada: String,
@@ -61,10 +63,54 @@ async fn pop() -> Pop {
             users::start_session(&db, &u, false).await.unwrap()
         ));
     }
-    let state = AppState::new(db.clone(), Arc::new(Embedded)).with_access(config::Access {
-        local_networks: vec!["192.168.1.0/24".parse().unwrap()],
-        trusted_proxies: vec![],
-    });
+    let fake = pop_integrations::fakes::bam::FakeBam::start(include_str!(
+        "../../pop-integrations/tests/recordings/v0.20.1/filament.json"
+    ))
+    .await;
+    let bam = || {
+        pop_integrations::bam::Bam::new(fake.url(), pop_integrations::fakes::bam::TOKEN).unwrap()
+    };
+    let (view, _) = pop_integrations::sync::spawn_watch(
+        bam(),
+        pop_integrations::sync::Watch::filament(fake.id("filament")),
+        pop_integrations::sync::Options {
+            first_retry: std::time::Duration::from_millis(50),
+            ..Default::default()
+        },
+    );
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while view.borrow().reads == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the filament never read"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    // Messages are kept to be handed over; nothing hands them over here.
+    let outbox = pop_server::messages::Messages::email(
+        db.clone(),
+        pop_server::messages::Mailer::new(&config::Email {
+            host: "127.0.0.1".into(),
+            port: 1,
+            security: config::EmailSecurity::None,
+            username: String::new(),
+            password: String::new(),
+            from: "POP <pop@example.org>".into(),
+        })
+        .unwrap(),
+        "https://pop.example.org/",
+    );
+    let state = AppState::new(db.clone(), Arc::new(Embedded))
+        .with_access(config::Access {
+            local_networks: vec!["192.168.1.0/24".parse().unwrap()],
+            trusted_proxies: vec![],
+        })
+        .with_filament(pop_server::filament::FilamentSource {
+            view,
+            fields: config::FilamentFields::default(),
+            client: Some(bam()),
+        })
+        .with_outbox(outbox);
     state.kiosks.saw_at(
         1,
         "192.168.1.10".parse().unwrap(),
@@ -76,6 +122,7 @@ async fn pop() -> Pop {
     Pop {
         app: router(state),
         db,
+        fake,
         grace,
         alan,
         ada,
@@ -515,4 +562,164 @@ fn money_reads_as_dollars_and_cents() {
     assert_eq!(dollars(2200), "$22.00");
     assert_eq!(dollars(1099), "$10.99");
     assert_eq!(dollars(1_000_000), "$10000.00");
+}
+
+// ---- from funded to on the shelf (#85) -------------------------------------------
+
+#[tokio::test]
+async fn a_funded_request_is_ordered_and_received_and_its_backers_are_told() {
+    let pop = pop().await;
+    let (_, r) = pop
+        .ask(&pop.grace, json!({"material": "PLA", "color": "Coral"}))
+        .await;
+    let id = r["id"].as_i64().unwrap();
+    pop.send(
+        Method::POST,
+        &format!("/api/requests/{id}/support"),
+        ONLINE,
+        Some(&pop.alan),
+        Some(json!({})),
+    )
+    .await;
+    let admin = |path: String, body: Value| {
+        let pop = &pop;
+        async move {
+            pop.send(Method::POST, &path, ONLINE, Some(&pop.ada), Some(body))
+                .await
+        }
+    };
+    let ordered = format!("/api/admin/requests/{id}/ordered");
+    let received = format!("/api/admin/requests/{id}/received");
+    let coral = pop.fake.id("coral").to_owned();
+
+    // Not before it is chipped in, and not before it is ordered.
+    let (code, r) = admin(ordered.clone(), json!({})).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{r}");
+    let (code, r) = admin(received.clone(), json!({"spool": coral})).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{r}");
+    // Throne says it's funded (#83).
+    sqlx::query("UPDATE filament_requests SET funded_at = 5, raised_cents = 2200 WHERE id = ?")
+        .bind(id)
+        .execute(&pop.db)
+        .await
+        .unwrap();
+    // Not a member's to say.
+    let (code, _) = pop
+        .send(
+            Method::POST,
+            &ordered,
+            ONLINE,
+            Some(&pop.grace),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+    let (code, r) = admin(ordered.clone(), json!({})).await;
+    assert_eq!(code, StatusCode::OK, "{r}");
+    assert!(r["ordered_at"].as_i64().is_some(), "{r}");
+    assert_eq!(r["received_at"], Value::Null);
+    let (code, _) = admin(ordered.clone(), json!({})).await;
+    assert_eq!(code, StatusCode::CONFLICT, "once");
+
+    // It came, as a spool on the shelf; one that isn't, isn't.
+    let (code, _) = admin(received.clone(), json!({"spool": "no-such-spool"})).await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+    let (code, _) = admin(received.clone(), json!({"spool": pop.fake.id("holder")})).await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "a spool holder is no spool");
+    assert!(pop.told().await.is_empty());
+    let (code, r) = admin(received.clone(), json!({"spool": coral})).await;
+    assert_eq!(code, StatusCode::OK, "{r}");
+    assert!(r["received_at"].as_i64().is_some());
+    // The admin added it to BAM!: POP changes nothing there.
+    assert_eq!(pop.fake.stock(&coral), Some(680));
+    // Both backers are told, once each.
+    let told = pop.told().await;
+    assert_eq!(told.len(), 2, "{told:?}");
+    for (kind, title, body) in &told {
+        assert_eq!(kind, "request.arrived");
+        assert_eq!(title, "Coral PLA is on the shelf");
+        assert_eq!(
+            body,
+            "The color you asked for came: PLA Coral, on the shelf now."
+        );
+    }
+    let (code, _) = admin(received.clone(), json!({"spool": coral})).await;
+    assert_eq!(code, StatusCode::CONFLICT, "once");
+    assert_eq!(pop.told().await.len(), 2);
+    // Seen by everyone as come.
+    let seen = pop.list(None).await;
+    assert!(seen[0]["received_at"].as_i64().is_some());
+
+    let audit: Vec<String> = sqlx::query_scalar(
+        "SELECT summary FROM audit WHERE kind IN ('request_ordered', 'request_received') ORDER BY id",
+    )
+    .fetch_all(&pop.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        audit,
+        [
+            "Ada Lovelace ordered Coral PLA",
+            "Ada Lovelace received Coral PLA as \"PLA Coral\""
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_delivery_to_a_spool_already_there_adds_its_grams_in_bam() {
+    let pop = pop().await;
+    let (_, r) = pop
+        .ask(&pop.grace, json!({"material": "PLA", "color": "Black"}))
+        .await;
+    let id = r["id"].as_i64().unwrap();
+    sqlx::query("UPDATE filament_requests SET funded_at = 5, ordered_at = 6 WHERE id = ?")
+        .bind(id)
+        .execute(&pop.db)
+        .await
+        .unwrap();
+    let black = pop.fake.id("black_1").to_owned();
+    let received = format!("/api/admin/requests/{id}/received");
+    let post = |body: Value| {
+        let pop = &pop;
+        let received = &received;
+        async move {
+            pop.send(Method::POST, received, ONLINE, Some(&pop.ada), Some(body))
+                .await
+        }
+    };
+    for grams in [0, -5, 10_001] {
+        let (code, r) = post(json!({"spool": black, "grams": grams})).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{grams}: {r}");
+    }
+    // BAM! won't take it: nothing is marked as come, and no one is told.
+    pop.fake.forbid_stock(true);
+    let (code, r) = post(json!({"spool": black, "grams": 1000})).await;
+    assert_eq!(code, StatusCode::BAD_GATEWAY, "{r}");
+    assert_eq!(pop.fake.stock(&black), Some(1000));
+    assert!(pop.told().await.is_empty());
+    assert_eq!(pop.list(None).await[0]["received_at"], Value::Null);
+    pop.fake.forbid_stock(false);
+    let (code, r) = post(json!({"spool": black, "grams": 1000})).await;
+    assert_eq!(code, StatusCode::OK, "{r}");
+    assert_eq!(pop.fake.stock(&black), Some(2000));
+    assert_eq!(pop.told().await.len(), 1);
+    let audit: Vec<String> =
+        sqlx::query_scalar("SELECT summary FROM audit WHERE kind = 'request_received'")
+            .fetch_all(&pop.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        audit,
+        ["Ada Lovelace received Black PLA, 1000 g added to \"PLA Black 1\""]
+    );
+}
+
+impl Pop {
+    /// The messages kept to be handed over: kind, title, body.
+    async fn told(&self) -> Vec<(String, String, String)> {
+        sqlx::query_as("SELECT kind, title, body FROM messages ORDER BY id")
+            .fetch_all(&self.db)
+            .await
+            .unwrap()
+    }
 }

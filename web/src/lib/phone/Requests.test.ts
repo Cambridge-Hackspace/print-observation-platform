@@ -18,6 +18,8 @@ const req = (id: number, color: string, supporters: string[], mine: boolean, not
   goal_cents: null as number | null,
   raised_cents: 0,
   funded_at: null as number | null,
+  ordered_at: null as number | null,
+  received_at: null as number | null,
 });
 
 function pop(list: unknown[]) {

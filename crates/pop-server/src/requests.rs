@@ -53,10 +53,13 @@ pub async fn list(db: &SqlitePool, me: Option<i64>) -> Result<Vec<FilamentReques
         Option<i64>,
         i64,
         Option<i64>,
+        Option<i64>,
+        Option<i64>,
     );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT id, material, color, note, asked_by, asked_at, throne_item, goal_cents, \
-         raised_cents, funded_at FROM filament_requests ORDER BY asked_at DESC, id DESC",
+         raised_cents, funded_at, ordered_at, received_at FROM filament_requests \
+         ORDER BY asked_at DESC, id DESC",
     )
     .fetch_all(db)
     .await?;
@@ -80,6 +83,8 @@ pub async fn list(db: &SqlitePool, me: Option<i64>) -> Result<Vec<FilamentReques
                 goal_cents,
                 raised_cents,
                 funded_at,
+                ordered_at,
+                received_at,
             )| {
                 let theirs: Vec<&(i64, i64, String)> =
                     backing.iter().filter(|(r, _, _)| *r == id).collect();
@@ -96,6 +101,8 @@ pub async fn list(db: &SqlitePool, me: Option<i64>) -> Result<Vec<FilamentReques
                     goal_cents,
                     raised_cents,
                     funded_at,
+                    ordered_at,
+                    received_at,
                 }
             },
         )
@@ -405,6 +412,191 @@ pub async fn link(
         Ok(()) => answer(&state.db, &me, id).await,
         Err(e) => unavailable(e),
     }
+}
+
+/// `POST /api/admin/requests/{id}/ordered` (#85): a fully chipped-in
+/// request has been ordered. Recorded.
+pub async fn ordered(
+    State(state): State<AppState>,
+    Extension(me): Extension<User>,
+    Path(id): Path<i64>,
+) -> Response {
+    let row: Option<(String, String, Option<i64>, Option<i64>)> = match sqlx::query_as(
+        "SELECT material, color, funded_at, ordered_at FROM filament_requests WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return unavailable(e),
+    };
+    let Some((material, color, funded, already)) = row else {
+        return said(StatusCode::NOT_FOUND, "There's no such request.");
+    };
+    if funded.is_none() {
+        return said(
+            StatusCode::CONFLICT,
+            "It isn't fully chipped in yet: Throne says when it is.",
+        );
+    }
+    if already.is_some() {
+        return said(StatusCode::CONFLICT, "It's ordered already.");
+    }
+    let done = async {
+        let mut tx = state.db.begin().await?;
+        sqlx::query("UPDATE filament_requests SET ordered_at = ? WHERE id = ?")
+            .bind(now())
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        audit::record(
+            &mut tx,
+            &Actor::user(me.id, &me.name),
+            Event {
+                kind: crate::api::AuditKind::RequestOrdered,
+                printer: None,
+                subject: None,
+                summary: format!("{} ordered {color} {material}", me.name),
+            },
+        )
+        .await?;
+        tx.commit().await
+    }
+    .await;
+    match done {
+        Ok(()) => answer(&state.db, &me, id).await,
+        Err(e) => unavailable(e),
+    }
+}
+
+/// The most grams a delivery adds to a spool at once: 10 kg.
+pub const MOST_GRAMS: i64 = 10_000;
+
+/// `POST /api/admin/requests/{id}/received` (#85): an ordered request came,
+/// as a spool on the shelf. POP adds no spool to BAM! (its token reads and
+/// weighs, and adds nothing), so an admin adds the new spool there first,
+/// and names it here; or names a spool already there, with the grams that
+/// came, which POP adds to it in BAM!. Everyone backing the request is told
+/// (#70), once. Recorded.
+pub async fn received(
+    State(state): State<AppState>,
+    Extension(me): Extension<User>,
+    Path(id): Path<i64>,
+    body: Result<Json<crate::api::Received>, JsonRejection>,
+) -> Response {
+    let Json(body) = match body {
+        Ok(b) => b,
+        Err(e) => return said(StatusCode::BAD_REQUEST, e.body_text()),
+    };
+    let row: Option<(String, String, Option<i64>, Option<i64>)> = match sqlx::query_as(
+        "SELECT material, color, ordered_at, received_at FROM filament_requests WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return unavailable(e),
+    };
+    let Some((material, color, ordered, already)) = row else {
+        return said(StatusCode::NOT_FOUND, "There's no such request.");
+    };
+    if ordered.is_none() {
+        return said(StatusCode::CONFLICT, "It hasn't been ordered yet.");
+    }
+    if already.is_some() {
+        return said(StatusCode::CONFLICT, "It came already.");
+    }
+    if body.grams.is_some_and(|g| !(1..=MOST_GRAMS).contains(&g)) {
+        return said(
+            StatusCode::BAD_REQUEST,
+            format!("A delivery is from 1 to {MOST_GRAMS} g."),
+        );
+    }
+    let Some(source) = &state.filament else {
+        return said(
+            StatusCode::NOT_FOUND,
+            "POP reads no filament: an admin sets [filament] (docs/integrations/bam.md#filament)",
+        );
+    };
+    let shelf = crate::filament::filament(&source.view.borrow(), &source.fields);
+    let Some(spool) = shelf.spools.into_iter().find(|s| s.id == body.spool) else {
+        return said(
+            StatusCode::NOT_FOUND,
+            "There's no such spool on the shelf: add it in BAM! first.",
+        );
+    };
+    if let Some(g) = body.grams {
+        let Some(bam) = &source.client else {
+            return said(StatusCode::SERVICE_UNAVAILABLE, "POP can't reach BAM!.");
+        };
+        if let Err(e) = bam.give_back(&spool.id, g).await {
+            return said(
+                StatusCode::BAD_GATEWAY,
+                format!("BAM! wasn't told, so nothing is marked as come: {e}"),
+            );
+        }
+    }
+    let at = now();
+    let backers: Result<Vec<i64>, sqlx::Error> = async {
+        let mut tx = state.db.begin().await?;
+        sqlx::query(
+            "UPDATE filament_requests SET received_at = ?, received_spool = ? WHERE id = ?",
+        )
+        .bind(at)
+        .bind(&spool.id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        let backers: Vec<i64> = sqlx::query_scalar(
+            "SELECT user_id FROM filament_request_supporters WHERE request_id = ? ORDER BY at",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let added = match body.grams {
+            Some(g) => format!(", {g} g added to {:?}", spool.name),
+            None => format!(" as {:?}", spool.name),
+        };
+        audit::record(
+            &mut tx,
+            &Actor::user(me.id, &me.name),
+            Event {
+                kind: crate::api::AuditKind::RequestReceived,
+                printer: None,
+                subject: None,
+                summary: format!("{} received {color} {material}{added}", me.name),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(backers)
+    }
+    .await;
+    let backers = match backers {
+        Ok(b) => b,
+        Err(e) => return unavailable(e),
+    };
+    if let Some(outbox) = &state.outbox {
+        for user in backers {
+            let m = crate::messages::Message {
+                user_id: user,
+                kind: "request.arrived",
+                title: format!("{color} {material} is on the shelf"),
+                body: Some(format!(
+                    "The color you asked for came: {}, on the shelf now.",
+                    spool.name
+                )),
+                high: false,
+                dedupe_key: format!("request.arrived:{id}:{user}"),
+            };
+            if let Err(e) = outbox.send(m).await {
+                tracing::error!("a backer of {color} {material} couldn't be told it came: {e}");
+            }
+        }
+    }
+    answer(&state.db, &me, id).await
 }
 
 /// `DELETE /api/requests/{id}`: withdraw a request, as the member who asked

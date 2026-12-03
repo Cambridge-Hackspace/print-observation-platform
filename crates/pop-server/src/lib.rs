@@ -87,6 +87,9 @@ pub struct AppState {
     pub bam_view: Option<tokio::sync::watch::Receiver<pop_integrations::sync::View>>,
     /// How Throne's webhooks are checked (#83), when POP takes them.
     pub throne: Option<throne::Throne>,
+    /// Where members' personal messages are handed (#70), when POP sends
+    /// them: for telling a request's backers it came (#85).
+    pub outbox: Option<messages::Messages>,
     /// The filament category as BAM! last said, kept in sync (#76), when
     /// `[filament]` is set.
     pub filament: Option<filament::FilamentSource>,
@@ -162,6 +165,7 @@ impl AppState {
             bam_view: None,
             filament: None,
             throne: None,
+            outbox: None,
             tower: tokio::sync::watch::channel(Vec::new()).1,
             told: tokio::sync::watch::channel(Vec::new()).1,
             decided: Arc::new(tokio::sync::Notify::new()),
@@ -322,6 +326,12 @@ impl AppState {
         let check = filament::FilamentLiveHealth(source.view.clone());
         self.filament = Some(source);
         self.with_check(check)
+    }
+
+    /// Hand members' personal messages here (#70, #85).
+    pub fn with_outbox(mut self, outbox: messages::Messages) -> Self {
+        self.outbox = Some(outbox);
+        self
     }
 
     /// Take Throne's webhooks, checked as this says (#83).
@@ -1011,6 +1021,23 @@ pub fn routes() -> Vec<Route> {
             need: Need::Class(Class::Admin),
             reach: Reach::Anywhere,
             handler: post(throne::link_unmatched),
+        },
+        // ---- from funded to on the shelf (#85): an admin's ----
+        Route {
+            method: Method::POST,
+            path: "/api/admin/requests/{id}/ordered",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: post(requests::ordered),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/admin/requests/{id}/received",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: post(requests::received),
         },
         // ---- linking a request to the Throne wishlist (#82): an admin's ----
         Route {

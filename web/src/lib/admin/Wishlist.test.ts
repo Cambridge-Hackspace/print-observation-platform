@@ -17,7 +17,9 @@ const req = (id: number, color: string, item: string | null, goal: number | null
   throne_item: item,
   goal_cents: goal,
   raised_cents: 0,
-  funded_at: null,
+  funded_at: null as number | null,
+  ordered_at: null as number | null,
+  received_at: null as number | null,
 });
 
 function pop(
@@ -33,6 +35,11 @@ function pop(
       asked.push({ method, url, body: typeof init.body === 'string' ? JSON.parse(init.body) : null });
       if (url === '/api/requests') return new Response(JSON.stringify(list), { status: 200 });
       if (url === '/api/admin/throne/unmatched') return new Response(JSON.stringify(unmatched), { status: 200 });
+      if (url === '/api/filament')
+        return new Response(
+          JSON.stringify({ spools: [{ id: 's-coral', name: 'PLA Coral', material: 'PLA', color: 'Coral', brand: null, bought: null, swatch: null, tare: null, grams: 680, running_low: false }], unmatched: [], live: true, error: null }),
+          { status: 200 },
+        );
       return answer.clone();
     }),
   );
@@ -121,5 +128,59 @@ describe('payments that match no request (#84)', () => {
     const r = render(Wishlist);
     await waitFor(() => expect(r.getByTestId('wishlist-request')).toBeTruthy());
     expect(r.queryByText('Payments that match no request')).toBeNull();
+  });
+});
+
+describe('from funded to on the shelf (#85)', () => {
+  it('marks a funded request ordered', async () => {
+    const asked = pop([{ ...req(1, 'Coral', 'Coral 1 kg', 2200), funded_at: 5 }], new Response(JSON.stringify({ ...req(1, 'Coral', 'Coral 1 kg', 2200), funded_at: 5, ordered_at: 6 }), { status: 200 }));
+    const r = render(Wishlist);
+    const state = await waitFor(() => r.getByTestId('request-state'));
+    expect(state.textContent).toContain('Fully chipped in');
+    await fireEvent.click(within(state).getByRole('button', { name: 'Ordered' }));
+    await waitFor(() => expect(r.getByRole('status').textContent).toBe('Coral PLA is ordered.'));
+    expect(asked.find((a) => a.method === 'POST')).toEqual({ method: 'POST', url: '/api/admin/requests/1/ordered', body: {} });
+  });
+
+  it('marks an ordered one received, as a spool on the shelf, with grams when added to one', async () => {
+    const ordered = { ...req(1, 'Coral', 'Coral 1 kg', 2200), funded_at: 5, ordered_at: 6 };
+    const asked = pop([ordered], new Response(JSON.stringify({ ...ordered, received_at: 7 }), { status: 200 }));
+    const r = render(Wishlist);
+    const state = await waitFor(() => r.getByTestId('request-state'));
+    const button = within(state).getByRole('button', { name: 'Received' });
+    expect(button.hasAttribute('disabled')).toBe(true);
+    await waitFor(() => expect(within(state).getAllByRole('option')).toHaveLength(2));
+    await fireEvent.change(within(state).getByLabelText('Came as'), { target: { value: 's-coral' } });
+    await fireEvent.input(within(state).getByLabelText(/Grams/), { target: { value: 'lots' } });
+    await fireEvent.click(button);
+    expect(r.getByRole('alert').textContent).toContain('whole number');
+    expect(asked.some((a) => a.method === 'POST')).toBe(false);
+    await fireEvent.input(within(state).getByLabelText(/Grams/), { target: { value: '1000' } });
+    await fireEvent.click(button);
+    await waitFor(() => expect(r.getByRole('status').textContent).toBe('Coral PLA is on the shelf. Everyone who asked for it is told.'));
+    expect(asked.find((a) => a.method === 'POST')).toEqual({ method: 'POST', url: '/api/admin/requests/1/received', body: { spool: 's-coral', grams: 1000 } });
+  });
+
+  it('sends a new spool without grams, and says when it is on the shelf', async () => {
+    const ordered = { ...req(1, 'Coral', 'Coral 1 kg', 2200), funded_at: 5, ordered_at: 6 };
+    const asked = pop([ordered], new Response(JSON.stringify({ ...ordered, received_at: 7 }), { status: 200 }));
+    const r = render(Wishlist);
+    const state = await waitFor(() => r.getByTestId('request-state'));
+    await waitFor(() => expect(within(state).getAllByRole('option')).toHaveLength(2));
+    await fireEvent.change(within(state).getByLabelText('Came as'), { target: { value: 's-coral' } });
+    await fireEvent.click(within(state).getByRole('button', { name: 'Received' }));
+    await waitFor(() => expect(asked.some((a) => a.method === 'POST')).toBe(true));
+    expect(asked.find((a) => a.method === 'POST')!.body).toEqual({ spool: 's-coral' });
+    cleanup();
+    pop([{ ...ordered, received_at: 7 }]);
+    const s = render(Wishlist);
+    expect((await waitFor(() => s.getByTestId('request-state'))).textContent).toBe('On the shelf');
+  });
+
+  it('offers nothing to do for one not yet chipped in', async () => {
+    pop([req(1, 'Coral', 'Coral 1 kg', 2200)]);
+    const r = render(Wishlist);
+    await waitFor(() => expect(r.getByTestId('wishlist-request')).toBeTruthy());
+    expect(r.queryByTestId('request-state')).toBeNull();
   });
 });

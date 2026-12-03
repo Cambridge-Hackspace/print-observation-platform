@@ -9,6 +9,8 @@
   import { sensitive } from '../feedback/sensitive';
   import type { FilamentRequest } from '../generated/FilamentRequest';
   import type { UnmatchedItem } from '../generated/UnmatchedItem';
+  import type { Filament } from '../generated/Filament';
+  import type { Spool } from '../generated/Spool';
   import { centsFrom, dollarsOf } from './money';
   import { dollars } from '../phone/asking';
 
@@ -22,6 +24,11 @@
    *  each item, while chosen. */
   let waiting: UnmatchedItem[] = $state([]);
   let chosenFor: Record<string, string> = $state({});
+  /** The spools on the shelf, and what is chosen and typed for each
+   *  request that came (#85). */
+  let spools: Spool[] = $state([]);
+  let cameAs: Record<number, string> = $state({});
+  let cameGrams: Record<number, string> = $state({});
 
   async function load() {
     const a = await call<FilamentRequest[]>('GET', '/api/requests');
@@ -36,6 +43,32 @@
     }
     const w = await call<UnmatchedItem[]>('GET', '/api/admin/throne/unmatched');
     if (w.ok) waiting = w.data;
+    const f = await call<Filament>('GET', '/api/filament');
+    if (f.ok) spools = f.data.spools;
+  }
+
+  async function order(r: FilamentRequest) {
+    problem = null;
+    confirmed = null;
+    const a = await call<FilamentRequest>('POST', `/api/admin/requests/${r.id}/ordered`, {});
+    if (a.ok) confirmed = `${a.data.color} ${a.data.material} is ordered.`;
+    else problem = a.error;
+    await load();
+  }
+
+  async function came(r: FilamentRequest) {
+    problem = null;
+    confirmed = null;
+    const typed = (cameGrams[r.id] ?? '').trim();
+    if (typed !== '' && !/^\d+$/.test(typed)) {
+      problem = 'Give the grams that came as a whole number, or leave it empty for a new spool.';
+      return;
+    }
+    const body = typed === '' ? { spool: cameAs[r.id] } : { spool: cameAs[r.id], grams: Number(typed) };
+    const a = await call<FilamentRequest>('POST', `/api/admin/requests/${r.id}/received`, body);
+    if (a.ok) confirmed = `${a.data.color} ${a.data.material} is on the shelf. Everyone who asked for it is told.`;
+    else problem = a.error;
+    await load();
   }
 
   async function take(item: string) {
@@ -90,6 +123,23 @@
             <Button size="sm" onclick={() => save(r)}>Save</Button>
             {#if r.throne_item}<Button size="sm" variant="secondary" onclick={() => save(r, true)}>Unlink</Button>{/if}
           </div>
+          {#if r.received_at !== null}
+            <p class="state muted small" data-testid="request-state">On the shelf</p>
+          {:else if r.ordered_at !== null}
+            <div class="came" data-testid="request-state">
+              <label>Came as<select bind:value={cameAs[r.id]}>
+                <option value="">Choose the spool…</option>
+                {#each spools as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+              </select></label>
+              <label>Grams, if added to it<input type="text" inputmode="numeric" bind:value={cameGrams[r.id]} placeholder="new spool" /></label>
+              <Button size="sm" disabled={!cameAs[r.id]} onclick={() => came(r)}>Received</Button>
+            </div>
+          {:else if r.funded_at !== null}
+            <div class="came" data-testid="request-state">
+              <span class="muted small">Fully chipped in</span>
+              <Button size="sm" onclick={() => order(r)}>Ordered</Button>
+            </div>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -136,6 +186,15 @@
     margin: 8px 0 0;
     font-size: 18px;
     font-weight: 600;
+  }
+  .came,
+  .state {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: end;
+    margin: 0;
   }
   li.waiting {
     grid-template-columns: minmax(10rem, 2fr) minmax(12rem, 2fr) auto;

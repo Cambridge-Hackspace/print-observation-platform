@@ -80,6 +80,8 @@ fn export(dir: &Path) {
     // Throne events that matched no request (#84).
     pop_server::api::UnmatchedItem::export_all_to(dir).unwrap();
     pop_server::api::LinkUnmatched::export_all_to(dir).unwrap();
+    // From funded to on the shelf (#85).
+    pop_server::api::Received::export_all_to(dir).unwrap();
     NewFilamentRequest::export_all_to(dir).unwrap();
     AccessCode::export_all_to(dir).unwrap();
     // Guides (#71).

@@ -37,4 +37,12 @@ raised_cents: number,
 /**
  * When Throne said it was fully funded, in seconds since 1970.
  */
-funded_at: number | null, };
+funded_at: number | null, 
+/**
+ * When an admin ordered it (#85).
+ */
+ordered_at: number | null, 
+/**
+ * When it came, and is on the shelf.
+ */
+received_at: number | null, };

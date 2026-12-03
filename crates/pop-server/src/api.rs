@@ -637,6 +637,10 @@ pub enum AuditKind {
     /// An admin linked a request to its Throne wishlist item, or unlinked
     /// it (#82).
     RequestLinked,
+    /// An admin ordered a funded request (#85).
+    RequestOrdered,
+    /// A request came, and is on the shelf (#85).
+    RequestReceived,
     /// A kind this build does not know, written by a newer POP. Shown, never
     /// hidden.
     Other,
@@ -932,6 +936,24 @@ pub struct FilamentRequest {
     /// When Throne said it was fully funded, in seconds since 1970.
     #[ts(type = "number | null")]
     pub funded_at: Option<i64>,
+    /// When an admin ordered it (#85).
+    #[ts(type = "number | null")]
+    pub ordered_at: Option<i64>,
+    /// When it came, and is on the shelf.
+    #[ts(type = "number | null")]
+    pub received_at: Option<i64>,
+}
+
+/// `POST /api/admin/requests/{id}/received` (#85): it came, as this spool,
+/// which an admin has added to BAM!'s filament (POP adds none). With
+/// `grams`, the spool was there already, and POP adds them to it in BAM!.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct Received {
+    /// The spool's BAM! id.
+    pub spool: String,
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub grams: Option<i64>,
 }
 
 /// Throne's events for one item that matched no request (#84), as an admin

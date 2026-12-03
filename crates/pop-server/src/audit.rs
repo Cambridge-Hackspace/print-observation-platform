@@ -124,6 +124,8 @@ pub fn kind_str(k: AuditKind) -> &'static str {
         AuditKind::SpoolWeighed => "spool_weighed",
         AuditKind::RequestWithdrawn => "request_withdrawn",
         AuditKind::RequestLinked => "request_linked",
+        AuditKind::RequestOrdered => "request_ordered",
+        AuditKind::RequestReceived => "request_received",
         AuditKind::Other => "other",
     }
 }
@@ -183,6 +185,8 @@ fn kind_from(s: &str) -> AuditKind {
         AuditKind::SpoolWeighed,
         AuditKind::RequestWithdrawn,
         AuditKind::RequestLinked,
+        AuditKind::RequestOrdered,
+        AuditKind::RequestReceived,
     ]
     .into_iter()
     .find(|k| kind_str(*k) == s)
