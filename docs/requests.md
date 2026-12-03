@@ -65,7 +65,19 @@ waits:
 - `gift_crowdfunded` and `gift_purchased` mark it funded, at the whole
   price.
 
-An event whose item is linked to no request is kept, for admins to see
-(#84). Amounts are in cents.
+Amounts are in cents.
+
+## Payments that match no request (#84)
+
+An event naming an item no request is linked to is kept, never dropped: a
+new item on the wishlist, or one renamed on Throne. On the desk, under the
+requests, **Payments that match no request** lists them by item, with how
+many, what they came to, and whether Throne said the item was funded
+(`GET /api/admin/throne/unmatched`). Choosing an item's request links it
+(`POST /api/admin/throne/unmatched/link`, `{"item_name", "request"}`): the
+request's link becomes that name, so what comes next matches it, and every
+payment already waiting for it is counted, in the order it came, funded as
+of when Throne said so. The link is in the audit log. Events that name no
+item are listed, and can't be linked.
 
 Everyone backing a request is told when it arrives (#85).

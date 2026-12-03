@@ -995,6 +995,23 @@ pub fn routes() -> Vec<Route> {
             reach: Reach::Anywhere,
             handler: post(throne::receive),
         },
+        // ---- Throne's events that matched no request (#84): an admin's ----
+        Route {
+            method: Method::GET,
+            path: "/api/admin/throne/unmatched",
+            effect: Effect::Read,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: get(throne::unmatched),
+        },
+        Route {
+            method: Method::POST,
+            path: "/api/admin/throne/unmatched/link",
+            effect: Effect::Settings,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: post(throne::link_unmatched),
+        },
         // ---- linking a request to the Throne wishlist (#82): an admin's ----
         Route {
             method: Method::PUT,

@@ -8,7 +8,9 @@
   import { call } from '../api';
   import { sensitive } from '../feedback/sensitive';
   import type { FilamentRequest } from '../generated/FilamentRequest';
+  import type { UnmatchedItem } from '../generated/UnmatchedItem';
   import { centsFrom, dollarsOf } from './money';
+  import { dollars } from '../phone/asking';
 
   let requests: FilamentRequest[] | null = $state(null);
   let problem: string | null = $state(null);
@@ -16,6 +18,10 @@
   /** What is typed for each request, while it is. */
   let items: Record<number, string> = $state({});
   let goals: Record<number, string> = $state({});
+  /** Throne's payments no request took (#84), and the request chosen for
+   *  each item, while chosen. */
+  let waiting: UnmatchedItem[] = $state([]);
+  let chosenFor: Record<string, string> = $state({});
 
   async function load() {
     const a = await call<FilamentRequest[]>('GET', '/api/requests');
@@ -28,7 +34,20 @@
       items[r.id] = r.throne_item ?? '';
       goals[r.id] = r.goal_cents === null ? '' : dollarsOf(r.goal_cents);
     }
+    const w = await call<UnmatchedItem[]>('GET', '/api/admin/throne/unmatched');
+    if (w.ok) waiting = w.data;
   }
+
+  async function take(item: string) {
+    problem = null;
+    confirmed = null;
+    const id = Number(chosenFor[item]);
+    const a = await call<FilamentRequest>('POST', '/api/admin/throne/unmatched/link', { item_name: item, request: id });
+    if (a.ok) confirmed = `What came for “${item}” is ${a.data.color} ${a.data.material}’s now.`;
+    else problem = a.error;
+    await load();
+  }
+  const day = (at: number) => new Date(at * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   onMount(load);
 
   async function save(r: FilamentRequest, unlink = false) {
@@ -75,6 +94,31 @@
       {/each}
     </ul>
   {/if}
+
+  {#if waiting.length > 0}
+    <h3>Payments that match no request</h3>
+    <p class="muted">Throne named an item no request is linked to: a new item, or one renamed on Throne. Nothing is lost. Choose its request, and what came is counted, as what comes next will be.</p>
+    <ul>
+      {#each waiting as w (w.item_name ?? '')}
+        <li class="waiting" data-testid="unmatched">
+          <div class="what">
+            <span class="name">{w.item_name ?? 'No item named'}</span>
+            <span class="muted small">{w.events} {w.events === 1 ? 'payment' : 'payments'} · {dollars(w.cents)}{w.funded ? ' · funded' : ''} · last {day(w.last_at)}</span>
+          </div>
+          {#if w.item_name !== null && requests && requests.length > 0}
+            {@const item = w.item_name}
+            <label class="item">Its request
+              <select bind:value={chosenFor[item]}>
+                <option value="">Choose…</option>
+                {#each requests as r (r.id)}<option value={String(r.id)}>{r.color} {r.material}</option>{/each}
+              </select>
+            </label>
+            <div class="buttons"><Button size="sm" disabled={!chosenFor[item]} onclick={() => take(item)}>Link</Button></div>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
 </section>
 
 <style>
@@ -87,6 +131,22 @@
     margin: 0;
     font-size: 22px;
     font-weight: 600;
+  }
+  h3 {
+    margin: 8px 0 0;
+    font-size: 18px;
+    font-weight: 600;
+  }
+  li.waiting {
+    grid-template-columns: minmax(10rem, 2fr) minmax(12rem, 2fr) auto;
+  }
+  select {
+    font: inherit;
+    padding: 8px;
+    color: var(--pop-text);
+    background: var(--pop-ground);
+    border: 2px solid var(--pop-line);
+    border-radius: var(--pop-radius);
   }
   p {
     margin: 0;
