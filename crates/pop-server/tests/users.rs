@@ -188,6 +188,26 @@ async fn every_route_refuses_whoever_it_does_not_name() {
                     "{what}, an admin's session but no key"
                 );
             }
+            // Throne's webhooks (#83): its signature or nothing. A session,
+            // even an admin's, is not Throne. This POP takes no webhooks,
+            // so it is a 404 here; tests/throne.rs asks one that does.
+            Need::Throne => {
+                for (who, cookie) in [("signed out", None), ("an admin", Some(&admin))] {
+                    let c = pop
+                        .send(
+                            r.method.clone(),
+                            &uri,
+                            cookie.map(|c| c.as_str()),
+                            body.clone(),
+                        )
+                        .await;
+                    assert!(
+                        c.code == StatusCode::UNAUTHORIZED || c.code == StatusCode::NOT_FOUND,
+                        "{what}, {who}: {}",
+                        c.code
+                    );
+                }
+            }
             // A kiosk's own route (#19): its enrolled credential or nothing.
             // A session, even an admin's, is not a kiosk.
             Need::Kiosk => {

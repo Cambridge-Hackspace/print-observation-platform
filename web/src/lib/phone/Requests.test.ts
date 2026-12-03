@@ -16,6 +16,8 @@ const req = (id: number, color: string, supporters: string[], mine: boolean, not
   mine,
   throne_item: null as string | null,
   goal_cents: null as number | null,
+  raised_cents: 0,
+  funded_at: null as number | null,
 });
 
 function pop(list: unknown[]) {
@@ -61,14 +63,20 @@ describe('members are asking for', () => {
   });
 
   it('says which requests are on the space’s wishlist (#82)', async () => {
-    pop([{ ...req(4, 'Coral', ['Grace Hopper'], false), throne_item: 'Polymaker Coral PLA 1 kg', goal_cents: 2200 }, req(5, 'Mint', ['Alan Turing'], false)]);
+    pop([
+      { ...req(4, 'Coral', ['Grace Hopper'], false), throne_item: 'Polymaker Coral PLA 1 kg', goal_cents: 2200, raised_cents: 1800 },
+      req(5, 'Mint', ['Alan Turing'], false),
+      { ...req(6, 'Gold', ['Jo Lee'], false), throne_item: 'Silk Gold', funded_at: 1764633600, raised_cents: 2600 },
+    ]);
     const r = render(Requests, { signedIn: false, onsignin: vi.fn() });
     const items = await waitFor(() => {
       const i = r.getAllByTestId('request');
-      expect(i).toHaveLength(2);
+      expect(i).toHaveLength(3);
       return i;
     });
-    expect(within(items[0]!).getByTestId('on-wishlist').textContent).toBe('On the space’s wishlist');
+    expect(within(items[0]!).getByTestId('on-wishlist').textContent).toBe('$18.00 of $22.00 chipped in');
+    expect(within(items[0]!).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('82');
+    expect(within(items[2]!).getByTestId('on-wishlist').textContent).toBe('Fully chipped in');
     expect(within(items[1]!).queryByTestId('on-wishlist')).toBeNull();
   });
 

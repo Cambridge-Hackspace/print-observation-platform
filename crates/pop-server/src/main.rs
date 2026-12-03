@@ -348,6 +348,13 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .with_public(config.public.clone())
         .with_kiosk(config.kiosk.clone())
         .with_prints(config.prints.clone());
+    // The space's Throne wishlist (#83), when POP takes its webhooks.
+    if config.throne.webhook {
+        state = state.with_throne(
+            pop_server::throne::Throne::from_config(&config.throne)
+                .map_err(|e| format!("[throne] public_key {e}"))?,
+        );
+    }
     if !config.bam.url.is_empty() {
         let client = pop_integrations::bam::Bam::new(&config.bam.url, &config.bam.token)
             .map_err(|e| format!("BAM!: {e}"))?;

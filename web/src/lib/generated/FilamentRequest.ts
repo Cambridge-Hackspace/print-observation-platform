@@ -29,4 +29,12 @@ throne_item: string | null,
 /**
  * What that item costs, in cents: the funding goal.
  */
-goal_cents: number | null, };
+goal_cents: number | null, 
+/**
+ * What members have chipped in on Throne, in cents (#83).
+ */
+raised_cents: number, 
+/**
+ * When Throne said it was fully funded, in seconds since 1970.
+ */
+funded_at: number | null, };

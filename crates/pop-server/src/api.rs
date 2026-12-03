@@ -926,6 +926,12 @@ pub struct FilamentRequest {
     /// What that item costs, in cents: the funding goal.
     #[ts(type = "number | null")]
     pub goal_cents: Option<i64>,
+    /// What members have chipped in on Throne, in cents (#83).
+    #[ts(type = "number")]
+    pub raised_cents: i64,
+    /// When Throne said it was fully funded, in seconds since 1970.
+    #[ts(type = "number | null")]
+    pub funded_at: Option<i64>,
 }
 
 /// `PUT /api/admin/requests/{id}/throne`: link a request to its Throne

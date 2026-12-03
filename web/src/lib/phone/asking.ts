@@ -21,3 +21,25 @@ export function materialsToOffer(onShelf: string[]): string[] {
   }
   return out;
 }
+
+/** Dollars and cents: "$18.00". */
+export function dollars(cents: number): string {
+  return `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, '0')}`;
+}
+
+/** What is chipped in for a request on the wishlist (#83), in words, and
+ *  how full its bar is when it has a goal. */
+export function funding(r: { raised_cents: number; goal_cents: number | null; funded_at: number | null }): {
+  words: string;
+  fraction: number | null;
+} {
+  if (r.funded_at !== null) return { words: 'Fully chipped in', fraction: 1 };
+  if (r.goal_cents !== null) {
+    return {
+      words: `${dollars(r.raised_cents)} of ${dollars(r.goal_cents)} chipped in`,
+      fraction: Math.min(1, r.raised_cents / r.goal_cents),
+    };
+  }
+  if (r.raised_cents > 0) return { words: `${dollars(r.raised_cents)} chipped in`, fraction: null };
+  return { words: 'On the space’s wishlist', fraction: null };
+}

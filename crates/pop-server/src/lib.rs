@@ -40,6 +40,7 @@ pub mod settings;
 pub mod sign_in;
 pub mod slicer_upload;
 pub mod tell;
+pub mod throne;
 pub mod tower;
 pub mod training;
 pub mod updater;
@@ -84,6 +85,8 @@ pub struct AppState {
     pub secrets: secrets::Secrets,
     /// The printer category as BAM! last said, kept in sync (#22).
     pub bam_view: Option<tokio::sync::watch::Receiver<pop_integrations::sync::View>>,
+    /// How Throne's webhooks are checked (#83), when POP takes them.
+    pub throne: Option<throne::Throne>,
     /// The filament category as BAM! last said, kept in sync (#76), when
     /// `[filament]` is set.
     pub filament: Option<filament::FilamentSource>,
@@ -158,6 +161,7 @@ impl AppState {
             secrets: secrets::Secrets::none(),
             bam_view: None,
             filament: None,
+            throne: None,
             tower: tokio::sync::watch::channel(Vec::new()).1,
             told: tokio::sync::watch::channel(Vec::new()).1,
             decided: Arc::new(tokio::sync::Notify::new()),
@@ -318,6 +322,12 @@ impl AppState {
         let check = filament::FilamentLiveHealth(source.view.clone());
         self.filament = Some(source);
         self.with_check(check)
+    }
+
+    /// Take Throne's webhooks, checked as this says (#83).
+    pub fn with_throne(mut self, throne: throne::Throne) -> Self {
+        self.throne = Some(throne);
+        self
     }
 
     /// Read printers from this BAM!, and check it on /healthz.
@@ -974,6 +984,16 @@ pub fn routes() -> Vec<Route> {
             need: Need::Account,
             reach: Reach::Anywhere,
             handler: delete(requests::unback),
+        },
+        // ---- Throne's webhooks (#83): signed with Throne's key, and nothing
+        // else lets them in ----
+        Route {
+            method: Method::POST,
+            path: "/api/throne/webhook",
+            effect: Effect::Content,
+            need: Need::Throne,
+            reach: Reach::Anywhere,
+            handler: post(throne::receive),
         },
         // ---- linking a request to the Throne wishlist (#82): an admin's ----
         Route {

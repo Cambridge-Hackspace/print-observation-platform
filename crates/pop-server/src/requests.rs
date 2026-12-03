@@ -51,10 +51,12 @@ pub async fn list(db: &SqlitePool, me: Option<i64>) -> Result<Vec<FilamentReques
         i64,
         Option<String>,
         Option<i64>,
+        i64,
+        Option<i64>,
     );
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id, material, color, note, asked_by, asked_at, throne_item, goal_cents \
-         FROM filament_requests ORDER BY asked_at DESC, id DESC",
+        "SELECT id, material, color, note, asked_by, asked_at, throne_item, goal_cents, \
+         raised_cents, funded_at FROM filament_requests ORDER BY asked_at DESC, id DESC",
     )
     .fetch_all(db)
     .await?;
@@ -67,7 +69,18 @@ pub async fn list(db: &SqlitePool, me: Option<i64>) -> Result<Vec<FilamentReques
     Ok(rows
         .into_iter()
         .map(
-            |(id, material, color, note, asked_by, asked_at, throne_item, goal_cents)| {
+            |(
+                id,
+                material,
+                color,
+                note,
+                asked_by,
+                asked_at,
+                throne_item,
+                goal_cents,
+                raised_cents,
+                funded_at,
+            )| {
                 let theirs: Vec<&(i64, i64, String)> =
                     backing.iter().filter(|(r, _, _)| *r == id).collect();
                 FilamentRequest {
@@ -81,6 +94,8 @@ pub async fn list(db: &SqlitePool, me: Option<i64>) -> Result<Vec<FilamentReques
                     mine: me.is_some_and(|me| theirs.iter().any(|(_, u, _)| *u == me)),
                     throne_item,
                     goal_cents,
+                    raised_cents,
+                    funded_at,
                 }
             },
         )

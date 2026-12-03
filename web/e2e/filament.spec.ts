@@ -1,3 +1,4 @@
+import { createPrivateKey, sign } from 'node:crypto';
 import { expect, test, type APIRequestContext, request as newRequest } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
@@ -78,6 +79,54 @@ test('a spool weighed back in at the tower tells BAM! what is on it', async ({ p
   const grams = (await (await fakes.get('/filament/black_2')).json()) as { grams: number };
   expect(grams.grams).toBe(612);
   await page.request.delete('/api/session', { data: {} });
+});
+
+// A key pair made for this test, never Throne's: tools/web/e2e.sh gives
+// the POP with printers its public half, as an admin gives POP Throne's.
+const THRONE_TEST_KEY = createPrivateKey(
+  '-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJBnzrGBwkQpT3QjtAeEhmPd/bAxkuSSRtfm76MvajcD\n-----END PRIVATE KEY-----\n',
+);
+
+test('what is chipped in on Throne reaches the request, signed as Throne signs it', async ({ page }) => {
+  // Signed in as the page is, so the phone below sees the requests.
+  const request = page.request;
+  // #82 and #83 end to end: asked for, linked on the desk's API, and a
+  // contribution delivered to the real binary's webhook.
+  const signedIn = await request.post('/api/session', {
+    data: { username: 'e2e', password: process.env.POP_E2E_ADMIN_PASSWORD },
+  });
+  expect(signedIn.status()).toBe(200);
+  const asked = await request.post('/api/requests', { data: { material: 'ASA', color: 'Throne test orange' } });
+  expect(asked.status(), await asked.text()).toBe(201);
+  const { id } = (await asked.json()) as { id: number };
+  const linked = await request.put(`/api/admin/requests/${id}/throne`, { data: { item: 'Orange ASA 1 kg', goal_cents: 2400 } });
+  expect(linked.status(), await linked.text()).toBe(200);
+
+  const body = JSON.stringify({
+    contract_version: '1',
+    event_id: `e2e-${id}`,
+    event_type: 'contribution_purchased',
+    data: { creator_id: 'c1', creator_username: 'space', gifter_username: 'Anonymous', item_name: 'Orange ASA 1 kg', item_thumbnail_url: 'https://example.org/t.png', amount: 600, currency: 'USD' },
+  });
+  const t = String(Math.floor(Date.now() / 1000));
+  const signature = sign(null, Buffer.from(`${t}.${body}`), THRONE_TEST_KEY).toString('hex');
+  const deliver = (sig: string) =>
+    request.post('/api/throne/webhook', {
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Signature-Timestamp': t, 'X-Signature-Ed25519': sig },
+      data: body,
+    });
+  // Not Throne's signature: nothing happens.
+  expect((await deliver('00'.repeat(64))).status()).toBe(401);
+  expect((await deliver(signature)).status()).toBe(200);
+  // Again: the same delivery, taken once.
+  expect(((await (await deliver(signature)).json()) as { already?: boolean }).already).toBe(true);
+
+  await page.goto('/');
+  const req = page.getByTestId('request').filter({ hasText: 'Throne test orange ASA' });
+  await expect(req.getByTestId('on-wishlist')).toHaveText('$6.00 of $24.00 chipped in');
+  await expect(req.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25');
+  await request.delete(`/api/requests/${id}`, { data: {} });
+  await request.delete('/api/session', { data: {} });
 });
 
 test.describe('on a phone', () => {

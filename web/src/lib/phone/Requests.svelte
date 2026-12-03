@@ -6,7 +6,7 @@
   import { call } from '../api';
   import { sensitive } from '../feedback/sensitive';
   import type { FilamentRequest } from '../generated/FilamentRequest';
-  import { backers, materialsToOffer } from './asking';
+  import { backers, funding, materialsToOffer } from './asking';
 
   let {
     signedIn,
@@ -81,7 +81,15 @@
             {/if}
           </div>
           {#if r.note}<p class="note">{r.note}</p>{/if}
-          {#if r.throne_item}<p class="small wish" data-testid="on-wishlist">On the space’s wishlist</p>{/if}
+          {#if r.throne_item}
+            {@const f = funding(r)}
+            <p class="small wish" data-testid="on-wishlist">{f.words}</p>
+            {#if f.fraction !== null}
+              <div class="bar" role="progressbar" aria-label="Chipped in for {r.color} {r.material}" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(f.fraction * 100)}>
+                <i style:width="{f.fraction * 100}%"></i>
+              </div>
+            {/if}
+          {/if}
           <p class="muted small"><span use:sensitive={'name'}>{backers(r.supporters)}</span> · asked {when(r.asked_at)}</p>
         </li>
       {/each}
@@ -231,5 +239,17 @@
   }
   .wish {
     color: var(--pop-sage);
+  }
+  .bar {
+    height: 10px;
+    border: 2px solid var(--pop-ink);
+    border-radius: 3px;
+    background: var(--pop-soil);
+    overflow: hidden;
+  }
+  .bar i {
+    display: block;
+    height: 100%;
+    background: var(--pop-butter);
   }
 </style>
