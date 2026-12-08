@@ -1,0 +1,623 @@
+{
+ "bam": "v0.20.1",
+ "ids": {
+  "filament": "0fc0d34d-13d6-4274-951a-a916cfc38bdf",
+  "pla": "a12d1afa-dd34-4ace-a0dd-4ccf9c753af0",
+  "scope": "7106b64e-8f57-493e-bb0e-7c769434e10d",
+  "teal": "9d8e6f2c-74f1-400f-a5fb-007a8a0a3621",
+  "tools": "5a417a21-479c-4f12-a768-6c0d7287d438"
+ },
+ "recorded": {
+  "add": {
+   "body": {
+    "asset": {
+     "asset": {
+      "condition": "ok",
+      "condition_note": "",
+      "created_at": "2026-12-08T22:05:57.968391494Z",
+      "icon_name": null,
+      "id": "9d8e6f2c-74f1-400f-a5fb-007a8a0a3621",
+      "label_icon_name": null,
+      "name": "PLA Teal 1",
+      "stock": {
+       "is_running_low": false,
+       "low_stock_threshold": null,
+       "quantity": 1000,
+       "unit": "g"
+      },
+      "updated_at": "2026-12-08T22:05:57.968391494Z"
+     },
+     "categories": [
+      {
+       "color_hex": "#3b82f6",
+       "created_at": "2026-12-08T22:05:57.912180891Z",
+       "effective_review": {
+        "enabled": false,
+        "months": 0,
+        "on_edit": "",
+        "self_verify": false
+       },
+       "id": "a12d1afa-dd34-4ace-a0dd-4ccf9c753af0",
+       "implies": [],
+       "included_by": [],
+       "is_consumable": true,
+       "is_lendable": false,
+       "is_running_low": false,
+       "label_template_id": null,
+       "label_template_ids": [],
+       "low_stock_threshold": null,
+       "name": "PLA",
+       "parent_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf",
+       "review": {
+        "enabled": null,
+        "months": null,
+        "on_edit": null,
+        "self_verify": null
+       },
+       "scan_template_id": null,
+       "unit": "g",
+       "updated_at": "2026-12-08T22:05:57.912180891Z",
+       "vendor_ids": []
+      }
+     ],
+     "contracts": [],
+     "counts_in": [],
+     "effective_fields": [
+      {
+       "field": {
+        "created_at": "2026-12-08T22:05:57.898598594Z",
+        "id": "3a6bcc74-a6a0-4d41-9975-9d43645f1be8",
+        "key": "bought",
+        "label": "Bought",
+        "options": {
+         "choices": [
+          {
+           "label": "By the space",
+           "value": "space"
+          },
+          {
+           "label": "Communal",
+           "value": "communal"
+          }
+         ]
+        },
+        "updated_at": "2026-12-08T22:05:57.898598594Z",
+        "validation_type": "select"
+       },
+       "is_required": false,
+       "source_category_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-08T22:05:57.89574661Z",
+        "id": "ce48270b-0f33-4655-a656-3d0951a11ad9",
+        "key": "brand",
+        "label": "Brand",
+        "updated_at": "2026-12-08T22:05:57.89574661Z",
+        "validation_type": "text"
+       },
+       "is_required": false,
+       "source_category_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-08T22:05:57.892562905Z",
+        "id": "d4b3ffee-f962-4f4b-b6aa-fb946b720155",
+        "key": "color",
+        "label": "Color",
+        "updated_at": "2026-12-08T22:05:57.892562905Z",
+        "validation_type": "text"
+       },
+       "is_required": false,
+       "source_category_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-08T22:05:57.889031292Z",
+        "id": "67af17a3-6644-48ee-95e3-075293a71c38",
+        "key": "material",
+        "label": "Material",
+        "options": {
+         "choices": [
+          {
+           "label": "PLA",
+           "value": "PLA"
+          },
+          {
+           "label": "PETG",
+           "value": "PETG"
+          },
+          {
+           "label": "ABS",
+           "value": "ABS"
+          },
+          {
+           "label": "ASA",
+           "value": "ASA"
+          },
+          {
+           "label": "TPU",
+           "value": "TPU"
+          }
+         ]
+        },
+        "updated_at": "2026-12-08T22:05:57.889031292Z",
+        "validation_type": "select"
+       },
+       "is_required": true,
+       "source_category_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-08T22:05:57.901737642Z",
+        "id": "249ea8d2-19fc-442d-b60a-9d3d728f1fa8",
+        "key": "swatch",
+        "label": "Swatch",
+        "updated_at": "2026-12-08T22:05:57.901737642Z",
+        "validation_type": "text"
+       },
+       "is_required": false,
+       "source_category_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf"
+      },
+      {
+       "field": {
+        "created_at": "2026-12-08T22:05:57.904831115Z",
+        "id": "7e9cfb20-a78f-47ce-b3d8-c571a57cc275",
+        "key": "tare",
+        "label": "Tare",
+        "updated_at": "2026-12-08T22:05:57.904831115Z",
+        "validation_type": "number"
+       },
+       "is_required": false,
+       "source_category_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf"
+      }
+     ],
+     "field_values": {
+      "bought": "communal",
+      "brand": "Polymaker",
+      "color": "Teal",
+      "material": "PLA",
+      "swatch": "#008080",
+      "tare": "250"
+     },
+     "generator_keys": [],
+     "holds": 0,
+     "hooks": [],
+     "label_template": {
+      "template_id": ""
+     },
+     "lendable": false,
+     "links": [],
+     "loan": null,
+     "location": [],
+     "photos": [],
+     "purchase": {
+      "order_date": "",
+      "prices_hidden": true,
+      "received_date": "",
+      "vendor_id": "",
+      "vendor_name": "",
+      "warranty_end": ""
+     },
+     "resolved_icon": null,
+     "resolved_icons": {},
+     "review": null,
+     "scan_template": {
+      "template_id": "bc4e2a6d-8f0b-4d5c-9e9a-d15c7d9f1a22"
+     },
+     "scopes": [
+      "filament"
+     ],
+     "suggested_relation_type_ids": [],
+     "weighed": true
+    }
+   },
+   "method": "POST",
+   "path": "/api/v1/assets",
+   "request": {
+    "category_ids": [
+     "a12d1afa-dd34-4ace-a0dd-4ccf9c753af0"
+    ],
+    "field_values": {
+     "bought": "communal",
+     "brand": "Polymaker",
+     "color": "Teal",
+     "material": "PLA",
+     "swatch": "#008080",
+     "tare": "250"
+    },
+    "name": "PLA Teal 1",
+    "stock": {
+     "low_stock_threshold": null,
+     "quantity": 1000,
+     "unit": "g"
+    }
+   },
+   "status": 201
+  },
+  "add_outside_scope": {
+   "body": {
+    "error": "Forbidden: you cannot put assets in default"
+   },
+   "method": "POST",
+   "path": "/api/v1/assets",
+   "request": {
+    "category_ids": [
+     "5a417a21-479c-4f12-a768-6c0d7287d438"
+    ],
+    "field_values": {
+     "bought": "communal",
+     "brand": "Polymaker",
+     "color": "Teal",
+     "material": "PLA",
+     "swatch": "#008080",
+     "tare": "250"
+    },
+    "name": "PLA Teal 1",
+    "stock": {
+     "low_stock_threshold": null,
+     "quantity": 1000,
+     "unit": "g"
+    }
+   },
+   "status": 403
+  },
+  "add_without_material": {
+   "body": {
+    "error": "required field \"Material\" (material) is missing"
+   },
+   "method": "POST",
+   "path": "/api/v1/assets",
+   "request": {
+    "category_ids": [
+     "a12d1afa-dd34-4ace-a0dd-4ccf9c753af0"
+    ],
+    "field_values": {
+     "bought": "communal",
+     "brand": "Polymaker",
+     "color": "Teal",
+     "swatch": "#008080",
+     "tare": "250"
+    },
+    "name": "PLA Teal 1",
+    "stock": {
+     "low_stock_threshold": null,
+     "quantity": 1000,
+     "unit": "g"
+    }
+   },
+   "status": 400
+  },
+  "add_without_permission": {
+   "body": {
+    "error": "Forbidden: insufficient permissions"
+   },
+   "method": "POST",
+   "path": "/api/v1/assets",
+   "request": {
+    "category_ids": [
+     "a12d1afa-dd34-4ace-a0dd-4ccf9c753af0"
+    ],
+    "field_values": {
+     "bought": "communal",
+     "brand": "Polymaker",
+     "color": "Teal",
+     "material": "PLA",
+     "swatch": "#008080",
+     "tare": "250"
+    },
+    "name": "PLA Teal 1",
+    "stock": {
+     "low_stock_threshold": null,
+     "quantity": 1000,
+     "unit": "g"
+    }
+   },
+   "status": 403
+  },
+  "events": {
+   "body": {
+    "events": [
+     {
+      "asset_id": "9d8e6f2c-74f1-400f-a5fb-007a8a0a3621",
+      "created_at": "2026-12-08T22:05:57.969968Z",
+      "id": "5d61639e-6d05-4917-80a1-f0fb9c32bd0e",
+      "kind": "asset.created",
+      "payload": {
+       "asset": {
+        "id": "9d8e6f2c-74f1-400f-a5fb-007a8a0a3621",
+        "name": "PLA Teal 1"
+       },
+       "changes": [
+        {
+         "to": "PLA Teal 1",
+         "what": "name"
+        },
+        {
+         "key": "a12d1afa-dd34-4ace-a0dd-4ccf9c753af0",
+         "to": "PLA",
+         "what": "category"
+        },
+        {
+         "key": "bought",
+         "label": "Bought",
+         "to": "communal",
+         "what": "field"
+        },
+        {
+         "key": "brand",
+         "label": "Brand",
+         "to": "Polymaker",
+         "what": "field"
+        },
+        {
+         "key": "color",
+         "label": "Color",
+         "to": "Teal",
+         "what": "field"
+        },
+        {
+         "key": "material",
+         "label": "Material",
+         "to": "PLA",
+         "what": "field"
+        },
+        {
+         "key": "swatch",
+         "label": "Swatch",
+         "to": "#008080",
+         "what": "field"
+        },
+        {
+         "key": "tare",
+         "label": "Tare",
+         "to": "250",
+         "what": "field"
+        },
+        {
+         "to": "counted",
+         "what": "stock"
+        },
+        {
+         "to": "g",
+         "what": "unit"
+        }
+       ],
+       "trigger": "manual",
+       "unit": "g"
+      }
+     },
+     {
+      "asset_id": "9d8e6f2c-74f1-400f-a5fb-007a8a0a3621",
+      "created_at": "2026-12-08T22:05:57.970385Z",
+      "id": "67256f5c-beba-43b8-b681-61a1f031fed9",
+      "kind": "asset.quantity_changed",
+      "payload": {
+       "asset": {
+        "id": "9d8e6f2c-74f1-400f-a5fb-007a8a0a3621",
+        "name": "PLA Teal 1"
+       },
+       "quantity": 1000,
+       "trigger": "manual",
+       "unit": "g"
+      }
+     }
+    ],
+    "more": false
+   },
+   "method": "GET",
+   "path": "/api/v1/events?kinds=asset.created,asset.edited,asset.archived,asset.restored,asset.quantity_changed,asset.running_low,asset.restocked&categories=0fc0d34d-13d6-4274-951a-a916cfc38bdf&limit=500",
+   "status": 200
+  },
+  "pla_assets": {
+   "body": {
+    "assets": [
+     {
+      "asset": {
+       "condition": "ok",
+       "condition_note": "",
+       "created_at": "2026-12-08T22:05:57.968391494Z",
+       "icon_name": null,
+       "id": "9d8e6f2c-74f1-400f-a5fb-007a8a0a3621",
+       "label_icon_name": null,
+       "name": "PLA Teal 1",
+       "stock": {
+        "is_running_low": false,
+        "low_stock_threshold": null,
+        "quantity": 1000,
+        "unit": "g"
+       },
+       "updated_at": "2026-12-08T22:05:57.968391494Z"
+      },
+      "categories": [
+       {
+        "color_hex": "#3b82f6",
+        "created_at": "2026-12-08T22:05:57.912180891Z",
+        "effective_review": {
+         "enabled": false,
+         "months": 0,
+         "on_edit": "",
+         "self_verify": false
+        },
+        "id": "a12d1afa-dd34-4ace-a0dd-4ccf9c753af0",
+        "implies": [],
+        "included_by": [],
+        "is_consumable": true,
+        "is_lendable": false,
+        "is_running_low": false,
+        "label_template_id": null,
+        "label_template_ids": [],
+        "low_stock_threshold": null,
+        "name": "PLA",
+        "parent_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf",
+        "review": {
+         "enabled": null,
+         "months": null,
+         "on_edit": null,
+         "self_verify": null
+        },
+        "scan_template_id": null,
+        "unit": "g",
+        "updated_at": "2026-12-08T22:05:57.912180891Z",
+        "vendor_ids": []
+       }
+      ],
+      "contracts": [],
+      "counts_in": [],
+      "effective_fields": [
+       {
+        "field": {
+         "created_at": "2026-12-08T22:05:57.898598594Z",
+         "id": "3a6bcc74-a6a0-4d41-9975-9d43645f1be8",
+         "key": "bought",
+         "label": "Bought",
+         "options": {
+          "choices": [
+           {
+            "label": "By the space",
+            "value": "space"
+           },
+           {
+            "label": "Communal",
+            "value": "communal"
+           }
+          ]
+         },
+         "updated_at": "2026-12-08T22:05:57.898598594Z",
+         "validation_type": "select"
+        },
+        "is_required": false,
+        "source_category_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-08T22:05:57.89574661Z",
+         "id": "ce48270b-0f33-4655-a656-3d0951a11ad9",
+         "key": "brand",
+         "label": "Brand",
+         "updated_at": "2026-12-08T22:05:57.89574661Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-08T22:05:57.892562905Z",
+         "id": "d4b3ffee-f962-4f4b-b6aa-fb946b720155",
+         "key": "color",
+         "label": "Color",
+         "updated_at": "2026-12-08T22:05:57.892562905Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-08T22:05:57.889031292Z",
+         "id": "67af17a3-6644-48ee-95e3-075293a71c38",
+         "key": "material",
+         "label": "Material",
+         "options": {
+          "choices": [
+           {
+            "label": "PLA",
+            "value": "PLA"
+           },
+           {
+            "label": "PETG",
+            "value": "PETG"
+           },
+           {
+            "label": "ABS",
+            "value": "ABS"
+           },
+           {
+            "label": "ASA",
+            "value": "ASA"
+           },
+           {
+            "label": "TPU",
+            "value": "TPU"
+           }
+          ]
+         },
+         "updated_at": "2026-12-08T22:05:57.889031292Z",
+         "validation_type": "select"
+        },
+        "is_required": true,
+        "source_category_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-08T22:05:57.901737642Z",
+         "id": "249ea8d2-19fc-442d-b60a-9d3d728f1fa8",
+         "key": "swatch",
+         "label": "Swatch",
+         "updated_at": "2026-12-08T22:05:57.901737642Z",
+         "validation_type": "text"
+        },
+        "is_required": false,
+        "source_category_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf"
+       },
+       {
+        "field": {
+         "created_at": "2026-12-08T22:05:57.904831115Z",
+         "id": "7e9cfb20-a78f-47ce-b3d8-c571a57cc275",
+         "key": "tare",
+         "label": "Tare",
+         "updated_at": "2026-12-08T22:05:57.904831115Z",
+         "validation_type": "number"
+        },
+        "is_required": false,
+        "source_category_id": "0fc0d34d-13d6-4274-951a-a916cfc38bdf"
+       }
+      ],
+      "field_values": {
+       "bought": "communal",
+       "brand": "Polymaker",
+       "color": "Teal",
+       "material": "PLA",
+       "swatch": "#008080",
+       "tare": "250"
+      },
+      "generator_keys": [],
+      "holds": 0,
+      "hooks": [],
+      "label_template": {
+       "template_id": ""
+      },
+      "lendable": false,
+      "links": [],
+      "loan": null,
+      "location": [],
+      "photos": [],
+      "purchase": {
+       "order_date": "",
+       "prices_hidden": true,
+       "received_date": "",
+       "vendor_id": "",
+       "vendor_name": "",
+       "warranty_end": ""
+      },
+      "resolved_icon": null,
+      "resolved_icons": {},
+      "review": null,
+      "scan_template": {
+       "template_id": "bc4e2a6d-8f0b-4d5c-9e9a-d15c7d9f1a22"
+      },
+      "scopes": [
+       "filament"
+      ],
+      "suggested_relation_type_ids": [],
+      "weighed": true
+     }
+    ]
+   },
+   "method": "GET",
+   "path": "/api/v1/assets?category_id=a12d1afa-dd34-4ace-a0dd-4ccf9c753af0",
+   "status": 200
+  }
+ }
+}

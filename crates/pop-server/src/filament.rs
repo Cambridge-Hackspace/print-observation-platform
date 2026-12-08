@@ -16,8 +16,8 @@
 //! The spools themselves are `GET /api/filament`'s.
 
 use axum::{
-    Json,
-    extract::State,
+    Extension, Json,
+    extract::{State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -27,8 +27,8 @@ use tokio::sync::watch;
 use crate::{
     AppState,
     api::{
-        ApiError, AuditKind, Bought, Filament, FilamentShort, FilamentStock, PrinterSpool,
-        ServerEvent, Spool, StockColor, User, Weighed,
+        AddSpool, ApiError, AuditKind, Bought, Filament, FilamentShort, FilamentStock, NewSpool,
+        PrinterSpool, ServerEvent, Spool, StockColor, User, Weighed,
     },
     audit::{self, Actor, Event},
     config::FilamentFields,
@@ -44,6 +44,10 @@ pub struct FilamentSource {
     /// BAM!, to take from a spool what a print uses (#78). None: nothing
     /// is taken, and every use is owed.
     pub client: Option<pop_integrations::bam::Bam>,
+    /// The filament category's BAM! id, where a spool POP adds goes (#259).
+    pub category: String,
+    /// Whether an admin may add a spool from POP: `[filament] add_spools`.
+    pub adding: bool,
 }
 
 /// The unit a spool's stock is in.
@@ -129,6 +133,7 @@ pub fn filament(view: &View, fields: &FilamentFields) -> Filament {
         unweighed,
         live: view.live,
         error: view.error.clone(),
+        adding: false,
     }
 }
 
@@ -599,5 +604,207 @@ pub async fn list(State(state): State<AppState>) -> Response {
             .into_response();
     };
     let view = source.view.borrow().clone();
-    Json(filament(&view, &source.fields)).into_response()
+    Json(Filament {
+        adding: source.adding,
+        ..filament(&view, &source.fields)
+    })
+    .into_response()
+}
+
+/// The most grams a new spool holds: 10 kg.
+pub const NEW_MOST_GRAMS: i64 = 10_000;
+
+/// Why a spool was not added (#259): a status and words for the admin.
+pub type NotAdded = (StatusCode, String);
+
+/// The category a new spool of `material` goes in: the filament category's
+/// own subcategory named for it, as docs/integrations/bam.md keeps one per
+/// material, or the filament category itself when there is none.
+pub fn category_for(
+    root: &str,
+    material: &str,
+    categories: &[pop_integrations::bam::Category],
+) -> String {
+    categories
+        .iter()
+        .find(|c| {
+            c.parent_id.as_deref() == Some(root)
+                && c.name.trim().eq_ignore_ascii_case(material.trim())
+        })
+        .map_or_else(|| root.to_owned(), |c| c.id.clone())
+}
+
+/// What a new spool's fields say, by the field keys `[filament.fields]`
+/// names; a field configured as empty is left out.
+pub fn values_for(
+    fields: &FilamentFields,
+    material: &str,
+    color: &str,
+    new: &NewSpool,
+) -> std::collections::BTreeMap<String, String> {
+    let bought = new.bought.map(|b| match b {
+        Bought::Space => "space".to_owned(),
+        Bought::Communal => "communal".to_owned(),
+    });
+    let trimmed = |v: &Option<String>| {
+        v.as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    [
+        (&fields.material, Some(material.trim().to_owned())),
+        (&fields.color, Some(color.trim().to_owned())),
+        (&fields.brand, trimmed(&new.brand)),
+        (&fields.bought, bought),
+        (
+            &fields.swatch,
+            trimmed(&new.swatch).map(|v| v.to_ascii_lowercase()),
+        ),
+        (&fields.tare, new.tare.map(|g| g.to_string())),
+    ]
+    .into_iter()
+    .filter(|(key, _)| !key.is_empty())
+    .filter_map(|(key, v)| Some((key.clone(), v?)))
+    .collect()
+}
+
+/// Add a spool of `material` in `color` to BAM!'s filament (#259), as an
+/// admin filled it in: in the material's subcategory ([`category_for`]),
+/// with its fields and its grams. The spool as BAM! made it. Nothing is
+/// recorded here: the caller records it with what it is for.
+pub async fn add(
+    source: &FilamentSource,
+    material: &str,
+    color: &str,
+    new: &NewSpool,
+) -> Result<Spool, NotAdded> {
+    let bad = |w: &str| Err((StatusCode::BAD_REQUEST, w.to_owned()));
+    if !source.adding {
+        return Err((
+            StatusCode::CONFLICT,
+            "Adding spools from POP is off: an admin gives POP's BAM! token assets.write in the filament's scope, then sets [filament] add_spools (docs/integrations/bam.md#adding-spools). Until then, add it in BAM! and choose it here.".into(),
+        ));
+    }
+    let name = new.name.trim();
+    if name.is_empty() || name.chars().count() > 200 {
+        return bad("Give the spool a name, up to 200 characters.");
+    }
+    for (what, v) in [("material", material), ("color", color)] {
+        if v.trim().is_empty() || v.trim().chars().count() > 100 {
+            return bad(&format!("Give its {what}, up to 100 characters."));
+        }
+    }
+    if !(1..=NEW_MOST_GRAMS).contains(&new.grams) {
+        return bad(&format!("A new spool holds from 1 to {NEW_MOST_GRAMS} g."));
+    }
+    if new.tare.is_some_and(|g| !(0..=NEW_MOST_GRAMS).contains(&g)) {
+        return bad(&format!(
+            "What it weighs empty is from 0 to {NEW_MOST_GRAMS} g."
+        ));
+    }
+    if let Some(w) = new
+        .swatch
+        .as_deref()
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+    {
+        let hex = w.strip_prefix('#').unwrap_or("");
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return bad("Give its swatch as #RRGGBB, or leave it empty.");
+        }
+    }
+    let Some(bam) = &source.client else {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "POP can't reach BAM!.".into(),
+        ));
+    };
+    let told = |e: pop_integrations::bam::BamError| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("BAM! didn't add the spool: {e}"),
+        )
+    };
+    let categories = bam.categories().await.map_err(told)?;
+    let asset = bam
+        .add(&pop_integrations::bam::NewAsset {
+            name: name.to_owned(),
+            category_ids: vec![category_for(&source.category, material, &categories)],
+            field_values: values_for(&source.fields, material, color, new),
+            stock: Some(pop_integrations::bam::NewStock {
+                quantity: new.grams,
+                unit: GRAMS.into(),
+                low_stock_threshold: None,
+            }),
+        })
+        .await
+        .map_err(told)?;
+    spool(&asset, &source.fields).ok_or_else(|| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!(
+                "BAM! added {:?}, but not counted in grams: see to it in BAM!.",
+                asset.asset.name
+            ),
+        )
+    })
+}
+
+/// `POST /api/admin/filament/spools` (#259): an admin adds a spool that
+/// came without a request, such as the space's own black PLA. Recorded.
+pub async fn add_spool(
+    State(state): State<AppState>,
+    Extension(me): Extension<User>,
+    body: Result<Json<AddSpool>, JsonRejection>,
+) -> Response {
+    let refuse = |code: StatusCode, error: String| (code, Json(ApiError { error })).into_response();
+    let Json(body) = match body {
+        Ok(b) => b,
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, e.body_text()),
+    };
+    let Some(source) = &state.filament else {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            "POP reads no filament: an admin sets [filament] (docs/integrations/bam.md#filament)"
+                .into(),
+        );
+    };
+    let s = match add(source, &body.material, &body.color, &body.spool).await {
+        Ok(s) => s,
+        Err((code, words)) => return refuse(code, words),
+    };
+    let recorded: Result<(), sqlx::Error> = async {
+        let mut tx = state.db.begin().await?;
+        audit::record(
+            &mut tx,
+            &Actor::user(me.id, &me.name),
+            Event {
+                kind: AuditKind::SpoolAdded,
+                printer: None,
+                subject: None,
+                summary: added_summary(&me.name, &s),
+            },
+        )
+        .await?;
+        tx.commit().await
+    }
+    .await;
+    if let Err(e) = recorded {
+        // BAM! has it, so it is on the shelf: say so, and that the log
+        // missed it.
+        tracing::error!("spool {} added to BAM!, but not recorded: {e}", s.id);
+    }
+    (StatusCode::CREATED, Json(s)).into_response()
+}
+
+/// The audit log's words for a spool added (#259).
+pub fn added_summary(by: &str, s: &Spool) -> String {
+    format!(
+        "{by} added {:?} to BAM!, {} g of {} {}",
+        s.name,
+        s.grams,
+        s.color.as_deref().unwrap_or("?"),
+        s.material.as_deref().unwrap_or("?")
+    )
 }

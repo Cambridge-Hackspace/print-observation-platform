@@ -26,6 +26,7 @@ function pop(
   list: unknown[],
   answer: Response = new Response(JSON.stringify(req(1, 'Coral', 'Coral 1 kg', 2250)), { status: 200 }),
   unmatched: unknown[] = [],
+  adding = false,
 ) {
   const asked: { method: string; url: string; body: unknown }[] = [];
   vi.stubGlobal(
@@ -37,7 +38,7 @@ function pop(
       if (url === '/api/admin/throne/unmatched') return new Response(JSON.stringify(unmatched), { status: 200 });
       if (url === '/api/filament')
         return new Response(
-          JSON.stringify({ spools: [{ id: 's-coral', name: 'PLA Coral', material: 'PLA', color: 'Coral', brand: null, bought: null, swatch: null, tare: null, grams: 680, running_low: false }], unmatched: [], live: true, error: null }),
+          JSON.stringify({ spools: [{ id: 's-coral', name: 'PLA Coral', material: 'PLA', color: 'Coral', brand: null, bought: null, swatch: null, tare: null, grams: 680, running_low: false }], unmatched: [], live: true, error: null, adding }),
           { status: 200 },
         );
       return answer.clone();
@@ -175,6 +176,59 @@ describe('from funded to on the shelf (#85)', () => {
     pop([{ ...ordered, received_at: 7 }]);
     const s = render(Wishlist);
     expect((await waitFor(() => s.getByTestId('request-state'))).textContent).toBe('On the shelf');
+  });
+
+  it('marks one received as a new spool POP adds to BAM!, named for the request', async () => {
+    const ordered = { ...req(1, 'Teal', 'Teal 1 kg', 2200), funded_at: 5, ordered_at: 6 };
+    const asked = pop([ordered], new Response(JSON.stringify({ ...ordered, received_at: 7 }), { status: 200 }), [], true);
+    const r = render(Wishlist);
+    const state = await waitFor(() => r.getByTestId('request-state'));
+    await waitFor(() => expect(within(state).getAllByRole('option')).toHaveLength(3));
+    expect(r.queryByTestId('adding-off')).toBeNull();
+    await fireEvent.change(within(state).getByLabelText('Came as'), { target: { value: 'new' } });
+    expect((within(state).getByLabelText('Name in BAM!') as HTMLInputElement).value).toBe('PLA Teal');
+    await fireEvent.click(within(state).getByRole('button', { name: 'Received' }));
+    expect(r.getByRole('alert').textContent).toContain('grams on the spool');
+    expect(asked.some((a) => a.method === 'POST')).toBe(false);
+    await fireEvent.input(within(state).getByLabelText('Name in BAM!'), { target: { value: 'PLA Teal 1' } });
+    await fireEvent.input(within(state).getByLabelText('Grams'), { target: { value: '1000' } });
+    await fireEvent.input(within(state).getByLabelText('Swatch'), { target: { value: '#008080' } });
+    await fireEvent.click(within(state).getByRole('button', { name: 'Received' }));
+    await waitFor(() => expect(r.getByRole('status').textContent).toBe('Teal PLA is on the shelf. Everyone who asked for it is told.'));
+    expect(asked.find((a) => a.method === 'POST')).toEqual({
+      method: 'POST',
+      url: '/api/admin/requests/1/received',
+      body: { new: { name: 'PLA Teal 1', brand: null, bought: 'communal', swatch: '#008080', tare: null, grams: 1000 } },
+    });
+  });
+
+  it('offers no new spool while POP may not add one, and says why', async () => {
+    const ordered = { ...req(1, 'Teal', 'Teal 1 kg', 2200), funded_at: 5, ordered_at: 6 };
+    pop([ordered]);
+    const r = render(Wishlist);
+    const state = await waitFor(() => r.getByTestId('request-state'));
+    await waitFor(() => expect(within(state).getAllByRole('option')).toHaveLength(2));
+    expect(within(state).queryByRole('option', { name: /new spool/ })).toBeNull();
+    expect(r.getByTestId('adding-off').textContent).toContain('add_spools');
+    expect(r.queryByTestId('add-spool')).toBeNull();
+  });
+
+  it('adds a spool that came without a request', async () => {
+    const asked = pop([], new Response(JSON.stringify({ id: 's-new', name: 'PLA Black 3', grams: 1000 }), { status: 201 }), [], true);
+    const r = render(Wishlist);
+    const form = await waitFor(() => r.getByTestId('add-spool'));
+    await fireEvent.input(within(form).getByLabelText('Material'), { target: { value: 'PLA' } });
+    await fireEvent.input(within(form).getByLabelText('Color'), { target: { value: 'Black' } });
+    await fireEvent.input(within(form).getByLabelText('Name in BAM!'), { target: { value: 'PLA Black 3' } });
+    await fireEvent.input(within(form).getByLabelText('Grams'), { target: { value: '1000' } });
+    await fireEvent.input(within(form).getByLabelText('Empty, g'), { target: { value: '250' } });
+    await fireEvent.click(within(form).getByRole('button', { name: 'Add the spool' }));
+    await waitFor(() => expect(r.getByRole('status').textContent).toBe('PLA Black 3 is in BAM!, 1000 g.'));
+    expect(asked.find((a) => a.method === 'POST')).toEqual({
+      method: 'POST',
+      url: '/api/admin/filament/spools',
+      body: { material: 'PLA', color: 'Black', spool: { name: 'PLA Black 3', brand: null, bought: 'space', swatch: null, tare: 250, grams: 1000 } },
+    });
   });
 
   it('offers nothing to do for one not yet chipped in', async () => {

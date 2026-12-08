@@ -641,6 +641,8 @@ pub enum AuditKind {
     RequestOrdered,
     /// A request came, and is on the shelf (#85).
     RequestReceived,
+    /// An admin added a spool to BAM!'s filament from POP (#259).
+    SpoolAdded,
     /// A kind this build does not know, written by a newer POP. Shown, never
     /// hidden.
     Other,
@@ -854,6 +856,10 @@ pub struct Filament {
     pub live: bool,
     /// What went wrong reading BAM! last, if the last read did not work.
     pub error: Option<String>,
+    /// Whether an admin may add a spool to BAM! from POP (#259): POP's
+    /// token needs `assets.write` in the filament's scope, which POP cannot
+    /// see, so an admin says so with `[filament] add_spools`.
+    pub adding: bool,
 }
 
 /// One spool of filament, a BAM! asset whose stock is its grams (#76).
@@ -945,15 +951,48 @@ pub struct FilamentRequest {
 }
 
 /// `POST /api/admin/requests/{id}/received` (#85): it came, as this spool,
-/// which an admin has added to BAM!'s filament (POP adds none). With
-/// `grams`, the spool was there already, and POP adds them to it in BAM!.
+/// already in BAM!'s filament; or (#259) as `new`, a spool POP adds to BAM!
+/// for it, of the request's material and color. One of the two. With
+/// `grams`, the spool named was there already, and POP adds them to it in
+/// BAM!.
 #[derive(Debug, Clone, Deserialize, TS)]
 pub struct Received {
     /// The spool's BAM! id.
-    pub spool: String,
+    #[serde(default)]
+    pub spool: Option<String>,
     #[serde(default)]
     #[ts(type = "number | null")]
     pub grams: Option<i64>,
+    #[serde(default)]
+    pub new: Option<NewSpool>,
+}
+
+/// A spool POP adds to BAM!'s filament (#259), as an admin fills it in. Its
+/// material and color are the request's when it came for one, or
+/// [`AddSpool`]'s.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct NewSpool {
+    /// Its name in BAM!: "PLA Teal 1".
+    pub name: String,
+    pub brand: Option<String>,
+    pub bought: Option<Bought>,
+    /// Its color as `#RRGGBB`, to draw it with.
+    pub swatch: Option<String>,
+    /// What the spool weighs empty, in grams.
+    #[ts(type = "number | null")]
+    pub tare: Option<i64>,
+    /// The grams of filament on it.
+    #[ts(type = "number")]
+    pub grams: i64,
+}
+
+/// `POST /api/admin/filament/spools` (#259): a spool that came without a
+/// request, such as the space's own black PLA, added to BAM!'s filament.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct AddSpool {
+    pub material: String,
+    pub color: String,
+    pub spool: NewSpool,
 }
 
 /// Throne's events for one item that matched no request (#84), as an admin

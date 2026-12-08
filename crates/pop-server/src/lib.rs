@@ -1056,6 +1056,15 @@ pub fn routes() -> Vec<Route> {
             reach: Reach::Anywhere,
             handler: post(requests::received),
         },
+        // ---- adding a spool to BAM! (#259): an admin's ----
+        Route {
+            method: Method::POST,
+            path: "/api/admin/filament/spools",
+            effect: Effect::Stock,
+            need: Need::Class(Class::Admin),
+            reach: Reach::Anywhere,
+            handler: post(filament::add_spool),
+        },
         // ---- linking a request to the Throne wishlist (#82): an admin's ----
         Route {
             method: Method::PUT,

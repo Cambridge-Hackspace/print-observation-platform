@@ -75,6 +75,11 @@ css_tool = "css_tool"
 # its subcategories (docs/integrations/bam.md#filament). Read through [bam]'s
 # address and token. Empty: no filament.
 category = ""
+# Whether an admin may add a spool to BAM! from POP's desk (#259), as a
+# request comes or for the space's own. Give POP's BAM! token assets.write in
+# the filament's scope first (docs/integrations/bam.md#adding-spools): POP
+# cannot ask BAM! what its token may do.
+add_spools = false
 
 [filament.fields]
 # Which field of the filament category, by its key, gives each spool's

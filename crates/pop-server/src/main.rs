@@ -378,6 +378,8 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 view,
                 fields: config.filament.fields.clone(),
                 client: Some(client.clone()),
+                category: config.filament.category.clone(),
+                adding: config.filament.add_spools,
             };
             // What a print took while BAM! couldn't be asked, taken once it
             // can (#78).

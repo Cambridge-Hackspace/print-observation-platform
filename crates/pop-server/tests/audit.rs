@@ -72,6 +72,11 @@ const WRITE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/admin/filament/spools",
+        "tests/filament.rs: an_admin_adds_a_spool_that_came_without_a_request",
+    ),
+    (
+        "POST",
         "/api/filament/{spool}/weigh",
         "tests/filament.rs: a_spool_weighed_back_in_tells_bam_and_is_recorded",
     ),

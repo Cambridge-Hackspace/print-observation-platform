@@ -47,6 +47,23 @@ struct Answer {
     body: Value,
 }
 
+/// What the fake needs to add assets as BAM! does (#259), from
+/// tests/recordings/v0.20.1/add_spool.json.
+#[derive(Clone)]
+struct Adding {
+    /// The asset BAM! made, to make new ones from.
+    made: Value,
+    /// The categories the token may put assets in: its `assets.write` scope.
+    in_scope: BTreeSet<String>,
+    /// The fields a new asset may not be without, by key.
+    required: Vec<String>,
+    /// BAM!'s refusal of a category outside the token's scope.
+    outside_scope: Answer,
+    /// BAM!'s refusal of one without a required field, with the field's
+    /// label and key where the recording has "Material" and material.
+    without_field: String,
+}
+
 #[derive(Clone)]
 enum Push {
     Frame(Value),
@@ -69,6 +86,9 @@ struct Shared {
     /// recorded, while it may not.
     forbid_stock: Mutex<bool>,
     forbidden: Answer,
+    /// Whether, and how, POP's token may add an asset (#259): none, as
+    /// BAM! refuses a token without `assets.write`.
+    adding: Mutex<Option<Adding>>,
     refuse_live: Mutex<bool>,
     requests: Mutex<Vec<String>>,
     category_reads: AtomicU32,
@@ -254,6 +274,7 @@ impl FakeBam {
             garbage: Mutex::new(None),
             forbid_stock: Mutex::new(false),
             forbidden,
+            adding: Mutex::new(None),
             refuse_live: Mutex::new(false),
             requests: Mutex::new(Vec::new()),
             category_reads: AtomicU32::new(0),
@@ -291,6 +312,37 @@ impl FakeBam {
     /// role lacks `stock.record`, or allow them again.
     pub fn forbid_stock(&self, forbid: bool) {
         *self.shared.forbid_stock.lock().unwrap() = forbid;
+    }
+
+    /// Let POP's token add assets (#259), as a role with `assets.write` in
+    /// a scope does: into `in_scope` (category ids) only, refusing any
+    /// other category and any asset without one of `required` (field keys),
+    /// in BAM!'s words from `recording` (tools/bam/record_add_spool.py).
+    /// Until this, every add is refused as BAM! refuses a token without
+    /// `assets.write`.
+    pub fn let_add(&self, recording: &str, in_scope: &[&str], required: &[&str]) {
+        let rec: Value = serde_json::from_str(recording).expect("a recording");
+        let r = &rec["recorded"];
+        let answer = |n: &str| Answer {
+            status: r[n]["status"].as_u64().expect("a status") as u16,
+            body: r[n]["body"].clone(),
+        };
+        let without_field = r["add_without_material"]["body"]["error"]
+            .as_str()
+            .expect("BAM!'s words")
+            .replace("\"Material\"", "\"{label}\"")
+            .replace("(material)", "({key})");
+        assert!(
+            without_field.contains("{label}") && without_field.contains("{key}"),
+            "the recording names the material: {without_field}"
+        );
+        *self.shared.adding.lock().unwrap() = Some(Adding {
+            made: r["add"]["body"]["asset"].clone(),
+            in_scope: in_scope.iter().map(|c| (*c).to_owned()).collect(),
+            required: required.iter().map(|k| (*k).to_owned()).collect(),
+            outside_scope: answer("add_outside_scope"),
+            without_field,
+        });
     }
 
     /// A spool's weight, as the fake has it now.
@@ -573,6 +625,10 @@ async fn answer(State(s): State<Arc<Shared>>, req: Request) -> Response {
         {
             return quantity(&s, id, body.unwrap_or(Value::Null));
         }
+        // A new asset is made, as BAM! makes it (#259).
+        if k == "POST /api/v1/assets" {
+            return add(&s, body.unwrap_or(Value::Null));
+        }
         match body {
             Some(body) => with_body(&k, &body),
             None => k,
@@ -603,6 +659,94 @@ fn notify_frame(s: &Shared, kind: &str, id: &str, name: Value, payload: impl FnO
     e["payload"]["asset"] = json!({ "id": id, "name": name });
     payload(&mut e["payload"]);
     let _ = s.pushes.send(Push::Frame(frame));
+}
+
+/// `POST /api/v1/assets` as BAM! v0.20.1's handleCreateAsset has it, in its
+/// words (recorded in tests/recordings/v0.20.1/add_spool.json): refused
+/// without `assets.write`, or into a category outside its scope, before
+/// anything is read of the asset; then refused without a required field;
+/// then made, 201, with BAM!'s events for its creation and its stock.
+fn add(s: &Shared, body: Value) -> Response {
+    let Some(adding) = s.adding.lock().unwrap().clone() else {
+        return respond(&s.forbidden);
+    };
+    let categories: Vec<String> = body["category_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c.as_str().map(str::to_owned))
+        .collect();
+    if categories.is_empty() || categories.iter().any(|c| !adding.in_scope.contains(c)) {
+        return respond(&adding.outside_scope);
+    }
+    let values = body["field_values"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let mut made = adding.made.clone();
+    for key in &adding.required {
+        let given = values
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.trim().is_empty());
+        if !given {
+            let label = made["effective_fields"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|f| f["field"]["key"] == key.as_str())
+                .and_then(|f| f["field"]["label"].as_str())
+                .unwrap_or(key)
+                .to_owned();
+            let words = adding
+                .without_field
+                .replace("{label}", &label)
+                .replace("{key}", key);
+            return json_response(400, &json!({ "error": words }));
+        }
+    }
+    let n = s.seq.fetch_add(1, Ordering::SeqCst);
+    let id = format!("00000000-0000-4000-8000-{n:012}");
+    let at = now();
+    let mut assets = s.assets.lock().unwrap();
+    // Each category as the fake has it on another asset, or as BAM! names
+    // it at least.
+    let shown: Vec<Value> = categories
+        .iter()
+        .map(|c| {
+            assets
+                .values()
+                .flat_map(|a| a["categories"].as_array().cloned().unwrap_or_default())
+                .find(|k| k["id"] == c.as_str())
+                .unwrap_or_else(|| json!({ "id": c, "name": format!("Category {c}") }))
+        })
+        .collect();
+    made["asset"]["id"] = json!(id);
+    made["asset"]["name"] = body["name"].clone();
+    made["asset"]["created_at"] = json!(at);
+    made["asset"]["updated_at"] = json!(at);
+    made["asset"]["stock"] = match body.get("stock").filter(|v| v.is_object()) {
+        Some(st) => json!({
+            "quantity": st["quantity"].as_i64().unwrap_or(0),
+            "unit": st["unit"].as_str().unwrap_or(""),
+            "low_stock_threshold": st["low_stock_threshold"].clone(),
+            "is_running_low": false,
+        }),
+        None => Value::Null,
+    };
+    made["categories"] = json!(shown);
+    made["field_values"] = Value::Object(values);
+    assets.insert(id.clone(), made.clone());
+    drop(assets);
+    let name = made["asset"]["name"].clone();
+    notify_frame(s, "asset.created", &id, name.clone(), |_| {});
+    if let Some(q) = made["asset"]["stock"]["quantity"].as_i64() {
+        notify_frame(s, "asset.quantity_changed", &id, name, |p| {
+            p["change"] = json!(q);
+            p["quantity"] = json!(q);
+        });
+    }
+    json_response(201, &json!({ "asset": made }))
 }
 
 /// `POST /api/v1/assets/{id}/quantity` on an asset the fake keeps, as BAM!

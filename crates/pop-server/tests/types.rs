@@ -82,6 +82,8 @@ fn export(dir: &Path) {
     pop_server::api::LinkUnmatched::export_all_to(dir).unwrap();
     // From funded to on the shelf (#85).
     pop_server::api::Received::export_all_to(dir).unwrap();
+    // Adding a spool to BAM! (#259).
+    pop_server::api::AddSpool::export_all_to(dir).unwrap();
     // The wishlist the tower shows (#57).
     pop_server::api::Wishlist::export_all_to(dir).unwrap();
     NewFilamentRequest::export_all_to(dir).unwrap();

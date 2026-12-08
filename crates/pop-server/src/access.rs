@@ -61,7 +61,8 @@ pub enum Effect {
     /// a printer.
     Content,
     /// Records what is on the shelf in BAM!: weighing a spool back in
-    /// (#79). As much a member's hand at the space as a printer is.
+    /// (#79), as much a member's hand at the space as a printer is, or an
+    /// admin adding a spool (#259).
     Stock,
 }
 

@@ -13,6 +13,13 @@
   import type { Spool } from '../generated/Spool';
   import { centsFrom, dollarsOf } from './money';
   import { dollars } from '../phone/asking';
+  import type { Bought } from '../generated/Bought';
+  import type { NewSpool } from '../generated/NewSpool';
+  import { newSpool, type Fresh } from './spools';
+
+  /** The value of the spool list's choice of a new spool. */
+  const NEW = 'new';
+  const blank = (): Fresh => ({ name: '', brand: '', grams: '', swatch: '', tare: '' });
 
   let requests: FilamentRequest[] | null = $state(null);
   let problem: string | null = $state(null);
@@ -29,6 +36,12 @@
   let spools: Spool[] = $state([]);
   let cameAs: Record<number, string> = $state({});
   let cameGrams: Record<number, string> = $state({});
+  /** Whether POP may add a spool to BAM! itself (#259), and what is typed
+   *  for one: for each request that came as a new spool, and for a spool
+   *  that came without a request. */
+  let adding = $state(false);
+  let fresh: Record<number, Fresh> = $state({});
+  let own: Fresh & { material: string; color: string; bought: Bought } = $state({ ...blank(), material: '', color: '', bought: 'space' });
 
   async function load() {
     const a = await call<FilamentRequest[]>('GET', '/api/requests');
@@ -44,7 +57,11 @@
     const w = await call<UnmatchedItem[]>('GET', '/api/admin/throne/unmatched');
     if (w.ok) waiting = w.data;
     const f = await call<Filament>('GET', '/api/filament');
-    if (f.ok) spools = f.data.spools;
+    if (f.ok) {
+      spools = f.data.spools;
+      adding = f.data.adding;
+    }
+    for (const r of a.data) fresh[r.id] ??= { ...blank(), name: `${r.material} ${r.color}` };
   }
 
   async function order(r: FilamentRequest) {
@@ -59,15 +76,48 @@
   async function came(r: FilamentRequest) {
     problem = null;
     confirmed = null;
+    if (cameAs[r.id] === NEW) {
+      const made = newSpool(fresh[r.id]!, 'communal');
+      if (typeof made === 'string') {
+        problem = made;
+        return;
+      }
+      await receive(r, { new: made });
+      return;
+    }
     const typed = (cameGrams[r.id] ?? '').trim();
     if (typed !== '' && !/^\d+$/.test(typed)) {
       problem = 'Give the grams that came as a whole number, or leave it empty for a new spool.';
       return;
     }
     const body = typed === '' ? { spool: cameAs[r.id] } : { spool: cameAs[r.id], grams: Number(typed) };
+    await receive(r, body);
+  }
+
+  async function receive(r: FilamentRequest, body: { spool?: string; grams?: number; new?: NewSpool }) {
     const a = await call<FilamentRequest>('POST', `/api/admin/requests/${r.id}/received`, body);
     if (a.ok) confirmed = `${a.data.color} ${a.data.material} is on the shelf. Everyone who asked for it is told.`;
     else problem = a.error;
+    await load();
+  }
+
+  async function addOwn() {
+    problem = null;
+    confirmed = null;
+    if (own.material.trim() === '' || own.color.trim() === '') {
+      problem = 'Give the spool’s material and color.';
+      return;
+    }
+    const made = newSpool(own, own.bought);
+    if (typeof made === 'string') {
+      problem = made;
+      return;
+    }
+    const a = await call<Spool>('POST', '/api/admin/filament/spools', { material: own.material.trim(), color: own.color.trim(), spool: made });
+    if (a.ok) {
+      confirmed = `${a.data.name} is in BAM!, ${a.data.grams} g.`;
+      own = { ...blank(), material: '', color: '', bought: own.bought };
+    } else problem = a.error;
     await load();
   }
 
@@ -130,9 +180,20 @@
               <label>Came as<select bind:value={cameAs[r.id]}>
                 <option value="">Choose the spool…</option>
                 {#each spools as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+                {#if adding}<option value={NEW}>A new spool, added to BAM!</option>{/if}
               </select></label>
-              <label>Grams, if added to it<input type="text" inputmode="numeric" bind:value={cameGrams[r.id]} placeholder="new spool" /></label>
+              {#if cameAs[r.id] === NEW && fresh[r.id]}
+                {@const f = fresh[r.id]!}
+                <label>Name in BAM!<input type="text" bind:value={f.name} maxlength="200" /></label>
+                <label>Grams<input type="text" inputmode="numeric" bind:value={f.grams} placeholder="1000" /></label>
+                <label>Brand<input type="text" bind:value={f.brand} maxlength="100" placeholder="optional" /></label>
+                <label>Swatch<input type="text" bind:value={f.swatch} maxlength="7" placeholder="#RRGGBB" /></label>
+                <label>Empty, g<input type="text" inputmode="numeric" bind:value={f.tare} placeholder="optional" /></label>
+              {:else}
+                <label>Grams, if added to it<input type="text" inputmode="numeric" bind:value={cameGrams[r.id]} placeholder="new spool" /></label>
+              {/if}
               <Button size="sm" disabled={!cameAs[r.id]} onclick={() => came(r)}>Received</Button>
+              {#if !adding}<p class="muted small" data-testid="adding-off">A new spool is added in BAM! first, then chosen here. POP can add it itself once an admin sets <code>[filament] add_spools</code>.</p>{/if}
             </div>
           {:else if r.funded_at !== null}
             <div class="came" data-testid="request-state">
@@ -143,6 +204,25 @@
         </li>
       {/each}
     </ul>
+  {/if}
+
+  {#if adding}
+    <h3>A spool that came without a request</h3>
+    <p class="muted">Such as the space’s own black and white PLA. POP adds it to BAM!, in its material’s category.</p>
+    <div class="own" data-testid="add-spool">
+      <label>Material<input type="text" bind:value={own.material} maxlength="100" placeholder="PLA" /></label>
+      <label>Color<input type="text" bind:value={own.color} maxlength="100" placeholder="Black" /></label>
+      <label>Name in BAM!<input type="text" bind:value={own.name} maxlength="200" placeholder="PLA Black 3" /></label>
+      <label>Grams<input type="text" inputmode="numeric" bind:value={own.grams} placeholder="1000" /></label>
+      <label>Brand<input type="text" bind:value={own.brand} maxlength="100" placeholder="optional" /></label>
+      <label>Swatch<input type="text" bind:value={own.swatch} maxlength="7" placeholder="#RRGGBB" /></label>
+      <label>Empty, g<input type="text" inputmode="numeric" bind:value={own.tare} placeholder="optional" /></label>
+      <label>Bought<select bind:value={own.bought}>
+        <option value="space">By the space</option>
+        <option value="communal">Communal</option>
+      </select></label>
+      <Button size="sm" onclick={addOwn}>Add the spool</Button>
+    </div>
   {/if}
 
   {#if waiting.length > 0}
@@ -186,6 +266,15 @@
     margin: 8px 0 0;
     font-size: 18px;
     font-weight: 600;
+  }
+  .own {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: end;
+    padding: 12px 14px;
+    background: var(--pop-panel-2);
+    border-radius: var(--pop-radius);
   }
   .came,
   .state {

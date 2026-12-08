@@ -24,4 +24,10 @@ live: boolean,
 /**
  * What went wrong reading BAM! last, if the last read did not work.
  */
-error: string | null, };
+error: string | null, 
+/**
+ * Whether an admin may add a spool to BAM! from POP (#259): POP's
+ * token needs `assets.write` in the filament's scope, which POP cannot
+ * see, so an admin says so with `[filament] add_spools`.
+ */
+adding: boolean, };
