@@ -97,10 +97,13 @@ and marks it **Ordered** on the desk (`POST
 /api/admin/requests/{id}/ordered`). When it comes:
 
 - **A new spool:** add it to BAM!'s filament first, as any spool is
-  (docs/integrations/bam.md#filament). POP's token reads and weighs, and
-  adds nothing to BAM!. Then mark the request **Received**, choosing that
-  spool (`POST /api/admin/requests/{id}/received`, `{"spool": "<its BAM!
-  id>"}`).
+  (docs/integrations/bam.md#filament), then mark the request **Received**,
+  choosing that spool (`POST /api/admin/requests/{id}/received`,
+  `{"spool": "<its BAM! id>"}`). Or, where an admin has let POP add
+  spools (docs/integrations/bam.md#adding-spools), choose **A new spool,
+  added to BAM!** and type its name and grams: POP adds it to BAM! with
+  the request's material and color, as `communal` (`{"new": {"name":
+  "PLA Teal 1", "grams": 1000, ...}}`), and the request comes as it.
 - **More of a spool already there:** choose that spool, and give the
   grams that came (`{"spool": "...", "grams": 1000}`): POP adds them to it
   in BAM!, as a restock. If BAM! won't take them, nothing is marked as

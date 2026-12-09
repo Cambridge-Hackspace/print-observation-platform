@@ -64,6 +64,37 @@ What it shows about BAM!, and what POP relies on:
 The fake keeps every listed category's assets as state, and lists each
 category's own, as BAM! does.
 
+## Adding a spool
+
+`v0.20.1/add_spool.json` holds a real BAM! v0.20.1's answers to POP adding a
+spool of filament (#259), recorded by `tools/bam/record_add_spool.py` on
+2026-12-08 from the same release binary as the filament, on a fresh
+database. It seeds a Filament category with a PLA subcategory, the
+filament fields (the material required), and a Tools category elsewhere;
+puts the filament category in a scope of its own, `filament`; and makes
+POP's token a role with `assets.read`, `events.read`, `stock.record` and
+`filament:assets.write`.
+
+What it shows about BAM!, and what POP relies on:
+
+- `POST /api/v1/assets` with a name, a category, field values and stock
+  in grams answers `201` with the asset, as a read of it would show it.
+- A token without `assets.write` is refused `403`, "Forbidden: insufficient
+  permissions"; one with it, putting an asset in a category outside its
+  scope, is refused `403` too, "Forbidden: you cannot put assets in
+  default", naming the scope.
+- A required field left out is refused `400`: `required field "Material"
+  (material) is missing`.
+- The new spool is in its category's list, and the event history has its
+  creation, then its stock.
+
+A token cannot ask BAM! what it may do: `GET /api/v1/auth/me` answers a
+token `403`, "This needs a person". So POP is told by `[filament]
+add_spools`.
+
+The fake makes new assets from the recorded one when a test lets it
+(`FakeBam::let_add`), and refuses as BAM! did otherwise.
+
 ## Recording again
 
 For a new BAM! version, on a fresh, empty BAM! listening on 127.0.0.1:18090:

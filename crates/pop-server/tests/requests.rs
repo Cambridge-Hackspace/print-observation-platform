@@ -38,6 +38,11 @@ struct Pop {
 }
 
 async fn pop() -> Pop {
+    pop_adding(false).await
+}
+
+/// POP, with `[filament] add_spools` as `adding` (#259).
+async fn pop_adding(adding: bool) -> Pop {
     let dir = tempfile::tempdir().unwrap();
     let db = db::open(&dir.path().join("pop.db")).await.unwrap();
     let mut cookies = Vec::new();
@@ -109,6 +114,8 @@ async fn pop() -> Pop {
             view,
             fields: config::FilamentFields::default(),
             client: Some(bam()),
+            category: fake.id("filament").to_owned(),
+            adding,
         })
         .with_outbox(outbox);
     state.kiosks.saw_at(
@@ -712,6 +719,214 @@ async fn a_delivery_to_a_spool_already_there_adds_its_grams_in_bam() {
         audit,
         ["Ada Lovelace received Black PLA, 1000 g added to \"PLA Black 1\""]
     );
+}
+
+// ---- a request that comes as a spool POP adds to BAM! (#259) --------------------
+
+const ADD: &str = include_str!("../../pop-integrations/tests/recordings/v0.20.1/add_spool.json");
+
+/// An ordered request for `color` `material`, by Grace, backed by Alan.
+async fn ordered(pop: &Pop, material: &str, color: &str) -> String {
+    let (_, r) = pop
+        .ask(&pop.grace, json!({"material": material, "color": color}))
+        .await;
+    let id = r["id"].as_i64().unwrap();
+    pop.send(
+        Method::POST,
+        &format!("/api/requests/{id}/support"),
+        ONLINE,
+        Some(&pop.alan),
+        Some(json!({})),
+    )
+    .await;
+    sqlx::query("UPDATE filament_requests SET funded_at = 5, ordered_at = 6 WHERE id = ?")
+        .bind(id)
+        .execute(&pop.db)
+        .await
+        .unwrap();
+    format!("/api/admin/requests/{id}/received")
+}
+
+/// The filament tree POP's token may add to, with the material required,
+/// as the add recording's BAM! had it.
+fn let_add(pop: &Pop) {
+    let tree: Vec<&str> = ["filament", "pla", "petg", "silk"]
+        .iter()
+        .map(|n| pop.fake.id(n))
+        .collect();
+    pop.fake.let_add(ADD, &tree, &["material"]);
+}
+
+fn teal() -> Value {
+    json!({"name": "PLA Teal 1", "brand": "Polymaker", "bought": "communal",
+           "swatch": "#008080", "tare": 250, "grams": 1000})
+}
+
+/// Whether POP asked BAM! to add anything.
+fn asked_to_add(pop: &Pop) -> bool {
+    pop.fake
+        .requests()
+        .iter()
+        .any(|r| r == "POST /api/v1/assets")
+}
+
+#[tokio::test]
+async fn a_request_comes_as_a_new_spool_pop_adds_to_bam() {
+    let pop = pop_adding(true).await;
+    let_add(&pop);
+    let received = ordered(&pop, "PLA", "Teal").await;
+    let (code, r) = pop
+        .send(
+            Method::POST,
+            &received,
+            ONLINE,
+            Some(&pop.ada),
+            Some(json!({"new": teal()})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK, "{r}");
+    assert!(r["received_at"].as_i64().is_some(), "{r}");
+    // In BAM!: in the PLA subcategory, with the request's material and
+    // color, what was typed, and its grams.
+    let bam = pop_integrations::bam::Bam::new(pop.fake.url(), pop_integrations::fakes::bam::TOKEN)
+        .unwrap();
+    let pla = bam.assets(pop.fake.id("pla"), false).await.unwrap();
+    let added = pla
+        .iter()
+        .find(|a| a.asset.name == "PLA Teal 1")
+        .expect("added to PLA");
+    let want: std::collections::HashMap<String, String> = [
+        ("material", "PLA"),
+        ("color", "Teal"),
+        ("brand", "Polymaker"),
+        ("bought", "communal"),
+        ("swatch", "#008080"),
+        ("tare", "250"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    assert_eq!(added.field_values, want);
+    let stock = added.asset.stock.as_ref().unwrap();
+    assert_eq!((stock.quantity, stock.unit.as_str()), (1000, "g"));
+    // Both backers are told, of the spool by its name.
+    let told = pop.told().await;
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(
+        told[0].2,
+        "The color you asked for came: PLA Teal 1, on the shelf now."
+    );
+    let audit: Vec<(String, String)> = sqlx::query_as(
+        "SELECT kind, summary FROM audit WHERE kind IN ('spool_added', 'request_received') ORDER BY id",
+    )
+    .fetch_all(&pop.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        audit,
+        [
+            (
+                "spool_added".to_owned(),
+                "Ada Lovelace added \"PLA Teal 1\" to BAM!, 1000 g of Teal PLA".to_owned()
+            ),
+            (
+                "request_received".to_owned(),
+                "Ada Lovelace received Teal PLA as \"PLA Teal 1\", a new spool POP added"
+                    .to_owned()
+            ),
+        ]
+    );
+    // Once.
+    let (code, _) = pop
+        .send(
+            Method::POST,
+            &received,
+            ONLINE,
+            Some(&pop.ada),
+            Some(json!({"new": teal()})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert_eq!(
+        bam.assets(pop.fake.id("pla"), false).await.unwrap().len(),
+        pla.len()
+    );
+}
+
+#[tokio::test]
+async fn a_new_spool_is_refused_before_bam_is_asked_when_it_cannot_be_one() {
+    let pop = pop_adding(true).await;
+    let_add(&pop);
+    let received = ordered(&pop, "PLA", "Teal").await;
+    let coral = pop.fake.id("coral").to_owned();
+    let with = |f: &dyn Fn(&mut Value)| {
+        let mut t = teal();
+        f(&mut t);
+        json!({"new": t})
+    };
+    for (why, body) in [
+        ("both", json!({"spool": coral, "new": teal()})),
+        ("neither", json!({})),
+        ("grams beside a new one", json!({"new": teal(), "grams": 5})),
+        ("no name", with(&|t| t["name"] = json!("  "))),
+        ("no grams", with(&|t| t["grams"] = json!(0))),
+        ("too many grams", with(&|t| t["grams"] = json!(10_001))),
+        ("a tare below nothing", with(&|t| t["tare"] = json!(-1))),
+        (
+            "a swatch that is no color",
+            with(&|t| t["swatch"] = json!("teal")),
+        ),
+    ] {
+        let (code, r) = pop
+            .send(Method::POST, &received, ONLINE, Some(&pop.ada), Some(body))
+            .await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{why}: {r}");
+    }
+    assert!(!asked_to_add(&pop));
+    assert!(pop.told().await.is_empty());
+    assert_eq!(pop.list(None).await[0]["received_at"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_new_spool_waits_for_an_admin_to_let_pop_add_them() {
+    // Off: today's flow, and the refusal says how to turn it on.
+    let pop = pop_adding(false).await;
+    let_add(&pop);
+    let received = ordered(&pop, "PLA", "Teal").await;
+    let (code, r) = pop
+        .send(
+            Method::POST,
+            &received,
+            ONLINE,
+            Some(&pop.ada),
+            Some(json!({"new": teal()})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::CONFLICT, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("add_spools"), "{r}");
+    assert!(!asked_to_add(&pop));
+    // On, but BAM!'s token may not add: BAM!'s refusal, and what the role
+    // needs. Nothing is marked as come, and no one is told.
+    let pop = pop_adding(true).await;
+    let received = ordered(&pop, "PLA", "Teal").await;
+    let (code, r) = pop
+        .send(
+            Method::POST,
+            &received,
+            ONLINE,
+            Some(&pop.ada),
+            Some(json!({"new": teal()})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::BAD_GATEWAY, "{r}");
+    let e = r["error"].as_str().unwrap();
+    assert!(
+        e.contains("insufficient permissions") && e.contains("assets.write"),
+        "{r}"
+    );
+    assert!(asked_to_add(&pop));
+    assert!(pop.told().await.is_empty());
+    assert_eq!(pop.list(None).await[0]["received_at"], Value::Null);
 }
 
 impl Pop {

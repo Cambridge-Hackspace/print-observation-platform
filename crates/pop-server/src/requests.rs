@@ -482,11 +482,11 @@ pub async fn ordered(
 pub const MOST_GRAMS: i64 = 10_000;
 
 /// `POST /api/admin/requests/{id}/received` (#85): an ordered request came,
-/// as a spool on the shelf. POP adds no spool to BAM! (its token reads and
-/// weighs, and adds nothing), so an admin adds the new spool there first,
-/// and names it here; or names a spool already there, with the grams that
-/// came, which POP adds to it in BAM!. Everyone backing the request is told
-/// (#70), once. Recorded.
+/// as a spool on the shelf. An admin names the new spool, added in BAM!
+/// already; or a spool already there, with the grams that came, which POP
+/// adds to it in BAM!; or (#259), where `[filament] add_spools` is set, a
+/// new one POP adds to BAM! itself, of the request's material and color.
+/// Everyone backing the request is told (#70), once. Recorded.
 pub async fn received(
     State(state): State<AppState>,
     Extension(me): Extension<User>,
@@ -516,6 +516,18 @@ pub async fn received(
     if already.is_some() {
         return said(StatusCode::CONFLICT, "It came already.");
     }
+    if body.spool.is_some() == body.new.is_some() {
+        return said(
+            StatusCode::BAD_REQUEST,
+            "Name the spool it came as, or a new spool to add.",
+        );
+    }
+    if body.new.is_some() && body.grams.is_some() {
+        return said(
+            StatusCode::BAD_REQUEST,
+            "A new spool's grams are its own: give no others.",
+        );
+    }
     if body.grams.is_some_and(|g| !(1..=MOST_GRAMS).contains(&g)) {
         return said(
             StatusCode::BAD_REQUEST,
@@ -528,12 +540,21 @@ pub async fn received(
             "POP reads no filament: an admin sets [filament] (docs/integrations/bam.md#filament)",
         );
     };
-    let shelf = crate::filament::filament(&source.view.borrow(), &source.fields);
-    let Some(spool) = shelf.spools.into_iter().find(|s| s.id == body.spool) else {
-        return said(
-            StatusCode::NOT_FOUND,
-            "There's no such spool on the shelf: add it in BAM! first.",
-        );
+    let spool = if let Some(new) = &body.new {
+        match crate::filament::add(source, &material, &color, new).await {
+            Ok(s) => s,
+            Err((code, words)) => return said(code, words),
+        }
+    } else {
+        let shelf = crate::filament::filament(&source.view.borrow(), &source.fields);
+        let named = body.spool.as_deref().unwrap_or_default();
+        let Some(spool) = shelf.spools.into_iter().find(|s| s.id == named) else {
+            return said(
+                StatusCode::NOT_FOUND,
+                "There's no such spool on the shelf: add it in BAM! first.",
+            );
+        };
+        spool
     };
     if let Some(g) = body.grams {
         let Some(bam) = &source.client else {
@@ -563,9 +584,23 @@ pub async fn received(
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
-        let added = match body.grams {
-            Some(g) => format!(", {g} g added to {:?}", spool.name),
-            None => format!(" as {:?}", spool.name),
+        if body.new.is_some() {
+            audit::record(
+                &mut tx,
+                &Actor::user(me.id, &me.name),
+                Event {
+                    kind: crate::api::AuditKind::SpoolAdded,
+                    printer: None,
+                    subject: None,
+                    summary: crate::filament::added_summary(&me.name, &spool),
+                },
+            )
+            .await?;
+        }
+        let added = match (body.grams, &body.new) {
+            (Some(g), _) => format!(", {g} g added to {:?}", spool.name),
+            (None, Some(_)) => format!(" as {:?}, a new spool POP added", spool.name),
+            (None, None) => format!(" as {:?}", spool.name),
         };
         audit::record(
             &mut tx,

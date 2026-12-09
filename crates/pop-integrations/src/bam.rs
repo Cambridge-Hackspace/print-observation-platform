@@ -4,7 +4,9 @@
 //! POP reads printers from a BAM! category, never writes them, and never
 //! keeps an inventory of its own (ADR 0001). It holds an API token whose role
 //! has `assets.read` and `events.read`, ideally narrowed with a BAM! scope to
-//! the printer category (docs/integrations/bam.md).
+//! the printer category (docs/integrations/bam.md). The one thing it may add
+//! is a spool of filament (#259), with `assets.write` in the filament's
+//! scope only.
 //!
 //! What BAM! does that the client works with, all checked against its source
 //! and recorded from a real one (tests/recordings):
@@ -179,7 +181,7 @@ impl std::fmt::Display for BamError {
             ),
             Self::Permission(m) => write!(
                 f,
-                "BAM! says POP's token may not do this ({m}); its role needs assets.read and events.read, and stock.record to use filament"
+                "BAM! says POP's token may not do this ({m}); its role needs assets.read and events.read, stock.record to use filament, and assets.write in the filament's scope to add spools"
             ),
             Self::NotFound => write!(f, "BAM! has no such thing, or POP's token may not see it"),
             Self::Unreachable(m) => write!(f, "BAM! cannot be reached: {m}"),
@@ -225,6 +227,27 @@ struct Events {
     #[serde(deserialize_with = "null_is_empty")]
     events: Vec<Event>,
     more: bool,
+}
+
+/// A new asset, as `POST /api/v1/assets` takes one (#259): its name, the
+/// categories it goes in, its fields by key, and its stock when it is
+/// counted by quantity. BAM! files it as confirmed unless its categories use
+/// review states, where it starts as a draft (BAM!'s docs/review.md).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct NewAsset {
+    pub name: String,
+    pub category_ids: Vec<String>,
+    pub field_values: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stock: Option<NewStock>,
+}
+
+/// A new asset's stock: how many, of what, with no threshold of its own.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct NewStock {
+    pub quantity: i64,
+    pub unit: String,
+    pub low_stock_threshold: Option<i64>,
 }
 
 /// A client for one BAM!.
@@ -383,6 +406,20 @@ impl Bam {
                 &format!("/api/v1/assets/{}/quantity", enc(id)),
                 Some(body),
             )
+            .await?
+            .asset)
+    }
+
+    /// Add an asset (#259), as a spool of filament is added: the asset as
+    /// BAM! made it. BAM! wants `assets.write` in the scopes of every
+    /// category it goes in ([`BamError::Permission`] otherwise, its words
+    /// naming the scope), and refuses one without a required field, saying
+    /// which ([`BamError::Unexpected`], with BAM!'s words).
+    pub async fn add(&self, asset: &NewAsset) -> Result<Asset, BamError> {
+        let body = serde_json::to_value(asset)
+            .map_err(|e| BamError::Unexpected(format!("cannot write the asset: {e}")))?;
+        Ok(self
+            .request::<One>(reqwest::Method::POST, "/api/v1/assets", Some(body))
             .await?
             .asset)
     }

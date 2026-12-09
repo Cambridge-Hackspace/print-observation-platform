@@ -49,10 +49,16 @@ struct Pop {
     fake: FakeBam,
     view: tokio::sync::watch::Receiver<pop_integrations::sync::View>,
     member: String,
+    admin: String,
     _dir: tempfile::TempDir,
 }
 
 async fn pop() -> Pop {
+    pop_adding(false).await
+}
+
+/// POP, with `[filament] add_spools` as `adding` (#259).
+async fn pop_adding(adding: bool) -> Pop {
     let dir = tempfile::tempdir().unwrap();
     let db = db::open(&dir.path().join("pop.db")).await.unwrap();
     let fake = FakeBam::start(RECORDING).await;
@@ -84,7 +90,25 @@ async fn pop() -> Pop {
         view: view.clone(),
         fields: FilamentFields::default(),
         client: Some(Bam::new(fake.url(), TOKEN).unwrap()),
+        category: fake.id("filament").to_owned(),
+        adding,
     };
+    let a = users::create(
+        &db,
+        NewAccount {
+            username: "ada",
+            name: "Ada",
+            role: Role::Admin,
+            password: "a long enough password",
+        },
+        &Actor::command_line(),
+    )
+    .await
+    .unwrap();
+    let admin = format!(
+        "pop_session={}",
+        users::start_session(&db, &a, false).await.unwrap()
+    );
     let state = AppState::new(db.clone(), Arc::new(Embedded))
         .with_access(config::Access {
             local_networks: vec!["192.168.1.0/24".parse().unwrap()],
@@ -103,6 +127,7 @@ async fn pop() -> Pop {
         fake,
         view,
         member,
+        admin,
         _dir: dir,
     }
 }
@@ -418,6 +443,7 @@ fn the_stock_is_each_material_in_each_color_added_up() {
         unweighed: vec!["Spool holder".into()],
         live: true,
         error: None,
+        adding: false,
     };
     let s = pop_server::filament::stock(&f);
     assert!(s.live);
@@ -1058,4 +1084,171 @@ fn an_empty_spools_weight_is_whole_grams_or_nothing() {
     ] {
         assert_eq!(tare(v), want, "{v:?}");
     }
+}
+
+// ---- adding a spool to BAM! (#259) ------------------------------------------------
+
+const ADD: &str = include_str!("../../pop-integrations/tests/recordings/v0.20.1/add_spool.json");
+
+impl Pop {
+    /// Let POP's token add to the filament tree, the material required, as
+    /// the add recording's BAM! had it.
+    fn let_add(&self) {
+        let tree: Vec<&str> = ["filament", "pla", "petg", "silk"]
+            .iter()
+            .map(|n| self.fake.id(n))
+            .collect();
+        self.fake.let_add(ADD, &tree, &["material"]);
+    }
+
+    async fn add(&self, from: &str, cookie: Option<&str>, body: Value) -> (StatusCode, Value) {
+        post(&self.app, "/api/admin/filament/spools", from, cookie, body).await
+    }
+
+    fn asked_to_add(&self) -> bool {
+        self.fake
+            .requests()
+            .iter()
+            .any(|r| r == "POST /api/v1/assets")
+    }
+}
+
+#[tokio::test]
+async fn an_admin_adds_a_spool_that_came_without_a_request() {
+    let pop = pop_adding(true).await;
+    pop.let_add();
+    let f = pop.until("its spools", |f| f.spools.len() == 5).await;
+    assert!(f.adding);
+    let body = serde_json::json!({"material": "ASA", "color": "White",
+        "spool": {"name": "ASA White", "bought": "space", "grams": 750}});
+    let (code, s) = pop.add(ONLINE, Some(&pop.admin), body).await;
+    assert_eq!(code, StatusCode::CREATED, "{s}");
+    let s: Spool = serde_json::from_value(s).unwrap();
+    assert_eq!(
+        (
+            s.name.as_str(),
+            s.material.as_deref(),
+            s.color.as_deref(),
+            s.bought,
+            s.grams
+        ),
+        (
+            "ASA White",
+            Some("ASA"),
+            Some("White"),
+            Some(Bought::Space),
+            750
+        )
+    );
+    // There's no ASA subcategory, so it is in the filament category itself;
+    // and the shelf has it, as BAM! said.
+    let bam = Bam::new(pop.fake.url(), TOKEN).unwrap();
+    let top = bam.assets(pop.fake.id("filament"), false).await.unwrap();
+    assert!(top.iter().any(|a| a.asset.id == s.id));
+    pop.until("the new spool", |f| f.spools.iter().any(|x| x.id == s.id))
+        .await;
+    // A material with its own subcategory goes in it.
+    let body = serde_json::json!({"material": "PETG", "color": "Red",
+        "spool": {"name": "PETG Red", "grams": 1000}});
+    let (code, r) = pop.add(ONLINE, Some(&pop.admin), body).await;
+    assert_eq!(code, StatusCode::CREATED, "{r}");
+    let petg = bam.assets(pop.fake.id("petg"), false).await.unwrap();
+    assert!(petg.iter().any(|a| a.asset.id == r["id"]), "{r}");
+    let audit: Vec<String> =
+        sqlx::query_scalar("SELECT summary FROM audit WHERE kind = 'spool_added' ORDER BY id")
+            .fetch_all(&pop.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        audit,
+        [
+            "Ada added \"ASA White\" to BAM!, 750 g of White ASA",
+            "Ada added \"PETG Red\" to BAM!, 1000 g of Red PETG",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn only_an_admin_adds_a_spool_and_only_when_pop_may() {
+    let pop = pop_adding(true).await;
+    pop.let_add();
+    let body = serde_json::json!({"material": "PLA", "color": "Teal",
+        "spool": {"name": "PLA Teal 1", "grams": 1000}});
+    for (from, cookie) in [
+        (LOCAL, None),
+        (LOCAL, Some(pop.member.as_str())),
+        (ONLINE, None),
+    ] {
+        let (code, said) = pop.add(from, cookie, body.clone()).await;
+        assert!(
+            code == StatusCode::UNAUTHORIZED || code == StatusCode::FORBIDDEN,
+            "{from} {cookie:?}: {code} {said}"
+        );
+    }
+    assert!(!pop.asked_to_add());
+    // Off: the shelf says so, and an add says how to turn it on.
+    let off = pop_adding(false).await;
+    off.let_add();
+    let f = off.until("its spools", |f| f.spools.len() == 5).await;
+    assert!(!f.adding);
+    let (code, said) = off.add(ONLINE, Some(&off.admin), body.clone()).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{said}");
+    assert!(
+        said["error"].as_str().unwrap().contains("add_spools"),
+        "{said}"
+    );
+    assert!(!off.asked_to_add());
+    let audit: Vec<String> =
+        sqlx::query_scalar("SELECT summary FROM audit WHERE kind = 'spool_added'")
+            .fetch_all(&off.db)
+            .await
+            .unwrap();
+    assert!(audit.is_empty());
+}
+
+#[tokio::test]
+async fn a_spool_bam_refuses_is_said_and_not_recorded() {
+    let pop = pop_adding(true).await;
+    // POP's token without assets.write.
+    let body = serde_json::json!({"material": "PLA", "color": "Teal",
+        "spool": {"name": "PLA Teal 1", "grams": 1000}});
+    let (code, said) = pop.add(ONLINE, Some(&pop.admin), body).await;
+    assert_eq!(code, StatusCode::BAD_GATEWAY, "{said}");
+    assert!(
+        said["error"].as_str().unwrap().contains("assets.write"),
+        "{said}"
+    );
+    let audit: Vec<String> =
+        sqlx::query_scalar("SELECT summary FROM audit WHERE kind = 'spool_added'")
+            .fetch_all(&pop.db)
+            .await
+            .unwrap();
+    assert!(audit.is_empty());
+}
+
+/// Where a new spool goes, by the rule docs/integrations/bam.md states:
+/// the filament category's own subcategory named for its material, matched
+/// without regard to case, or the filament category itself.
+#[test]
+fn a_new_spool_goes_in_its_materials_own_subcategory() {
+    use pop_integrations::bam::Category;
+    let cat = |id: &str, name: &str, parent: Option<&str>| Category {
+        id: id.into(),
+        name: name.into(),
+        parent_id: parent.map(Into::into),
+    };
+    let tree = [
+        cat("root", "Filament", None),
+        cat("pla", "PLA", Some("root")),
+        cat("silk", "Silk", Some("pla")),
+        // Named for a material, but not the filament category's own.
+        cat("petg-elsewhere", "PETG", Some("pla")),
+        cat("tools", "ASA", None),
+    ];
+    let to = |m: &str| pop_server::filament::category_for("root", m, &tree);
+    assert_eq!(to("PLA"), "pla");
+    assert_eq!(to(" pla "), "pla");
+    assert_eq!(to("PETG"), "root");
+    assert_eq!(to("ASA"), "root");
+    assert_eq!(to("Silk"), "root");
 }

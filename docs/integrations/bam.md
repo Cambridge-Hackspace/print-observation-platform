@@ -3,7 +3,8 @@
 POP reads its printers from BAM! (ADR 0001): a category of BAM! assets, and
 the fields that say how to reach each printer. It reads the filament from
 BAM! too ([below](#filament)). It never writes a printer to BAM!, and keeps
-no inventory of its own. This was built against BAM! v0.20.0, and the
+no inventory of its own; the one thing it may add is a spool of filament,
+where an admin lets it ([below](#adding-spools)). This was built against BAM! v0.20.0, and the
 filament against v0.20.1.
 
 ## Giving POP a token
@@ -14,7 +15,9 @@ events, and nothing more. In BAM!, a token holds roles, so:
 1. **Make a role** that holds `assets.read` and `events.read` (Settings →
    Roles), named for POP. Where POP reads the filament, it holds
    `stock.record` too: POP takes what a print uses from its spool
-   ([below](#using-filament-when-a-print-is-sent)).
+   ([below](#using-filament-when-a-print-is-sent)). To let POP add
+   spools, it holds `assets.write` in the filament's scope only
+   ([below](#adding-spools)).
 2. **Narrow it to the printers and filament** (recommended). BAM! limits
    what a role reaches with *scopes*, which are labels on categories: put a
    scope (say `pop`) on the printer category and the filament category,
@@ -189,11 +192,48 @@ weighing is in the audit log. A spool weighed on its reel whose `tare`
 BAM! doesn't give is refused rather than guessed at: weigh the filament
 alone, or put the empty spool's weight in BAM!.
 
+## Adding spools
+
+When a request comes (docs/requests.md), an admin can mark it received as
+**a new spool** that POP adds to BAM! itself (#259), rather than adding it
+in BAM! first and choosing it. The desk fills in the request's material and
+color; the admin types the spool's name in BAM!, the grams on it, and its
+brand, swatch and empty weight where they know them. A request's spool is
+`communal`. The same form adds a spool that came without a request, such
+as the space's own black PLA, as `space` or `communal`.
+
+POP adds it with `POST /api/v1/assets`: in the filament category's own
+subcategory named for its material (matched without regard to case), or
+in the filament category itself when there is none; with the fields
+`[filament.fields]` names; and with its stock in `g`. The spool and the
+request are in the audit log, and the request's backers are told as for
+any spool. POP edits and archives no spool: BAM! stays where a spool's
+details are kept.
+
+It is off until an admin turns it on, because POP can't ask BAM! what its
+token may do (BAM! answers a token's `GET /api/v1/auth/me` with 403):
+
+1. **Put the filament category in a scope of its own** (say `filament`),
+   as [Giving POP a token](#giving-pop-a-token) describes.
+2. **Give POP's role `filament:assets.write`**: `assets.write` in that
+   scope only. BAM! wants `assets.write` in the scopes of every category
+   an asset goes in, so POP can add a spool to the filament and nothing
+   else. Without the scope, BAM! refuses ("you cannot put assets in
+   default"), and POP says so.
+3. **Set `[filament] add_spools = true`.**
+
+While it is off, the desk offers only the spools already in BAM!, and says
+how to turn it on. A spool BAM! refuses (a token without the permission,
+a field the category requires left out) is refused in BAM!'s words, and
+the request stays as it was. Where the filament category uses BAM!'s
+review states, a spool POP adds starts as a draft.
+
 ## What POP was tested against
 
 `crates/pop-integrations/tests/recordings` holds a real BAM! v0.20.0's
 answers to everything POP asks of the printers, recorded with
 `tools/bam/record.py`, and a real BAM! v0.20.1's to what it asks of the
-filament, recorded with `tools/bam/record_filament.py`. POP's tests run
+filament, recorded with `tools/bam/record_filament.py`, and to adding a
+spool, recorded with `tools/bam/record_add_spool.py`. POP's tests run
 against a fake that serves them. A new BAM! version is recorded the same
 way.

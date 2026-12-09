@@ -439,6 +439,10 @@ pub struct Filament {
     pub category: String,
     /// Which of its fields give each spool's material, color and so on.
     pub fields: FilamentFields,
+    /// Whether an admin may add a spool to BAM! from POP (#259). Set it
+    /// once POP's BAM! token has `assets.write` in the filament's scope:
+    /// POP cannot ask BAM! what its token may do.
+    pub add_spools: bool,
 }
 
 /// Which BAM! field, by key, gives each of a spool's details.

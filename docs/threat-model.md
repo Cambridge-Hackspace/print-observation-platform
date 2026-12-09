@@ -361,6 +361,12 @@ what it installs is only what both release keys signed (docs/releases.md).
 on BAM! without naming its address.
 `crates/pop-integrations/tests/bam.rs::every_request_carries_the_token_and_asks_only_what_was_recorded`,
 `crates/pop-server/tests/printers.rs::healthz_reports_bam_by_name_and_without_detail`.
+- POP's one write to BAM! is adding a spool (#259), off unless an admin
+  sets `[filament] add_spools`, and only by an admin. BAM! itself bounds
+  it: the token holds `assets.write` in the filament's scope only, so an
+  asset anywhere else is refused by BAM!, not by POP.
+  `crates/pop-integrations/tests/add_spool.rs::a_category_outside_the_scope_is_refused`,
+  `crates/pop-server/tests/filament.rs::only_an_admin_adds_a_spool_and_only_when_pop_may`.
 
 **Cameras and go2rtc** (docs/integrations/go2rtc.md).
 - A camera's address is never shown to admins, and never in an error POP

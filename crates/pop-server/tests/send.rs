@@ -167,6 +167,8 @@ async fn pop_with(model: &str, training: &str, filament: bool) -> Pop {
             view: spools.clone(),
             fields: config::FilamentFields::default(),
             client: Some(Bam::new(fake.url(), TOKEN).unwrap()),
+            category: fake.id("filament.filament").to_owned(),
+            adding: false,
         };
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         while spools.borrow().reads == 0 {
