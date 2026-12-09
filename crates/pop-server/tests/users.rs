@@ -838,3 +838,193 @@ async fn managing_an_unknown_account_is_a_404() {
         assert_eq!(r.code, StatusCode::NOT_FOUND, "{what}: {}", r.body);
     }
 }
+
+// ---- failed sign-ins, limited (#135) -----------------------------------------------
+
+/// A POP whose failed sign-ins are limited as given, its limit kept so a
+/// test can count failures at a time of its choosing.
+async fn limited(
+    per_account: u32,
+    per_address: u32,
+    proxies: &[&str],
+) -> (Pop, pop_server::sign_in_limit::SignInLimit) {
+    let mut pop = pop().await;
+    let mut state = AppState::new(pop.db.clone(), Arc::new(Embedded)).with_sign_in_limit(
+        &pop_server::config::SignIn {
+            failures_per_account: per_account,
+            failures_per_address: per_address,
+            failure_window_secs: 900,
+            ..Default::default()
+        },
+    );
+    state.access.trusted_proxies = proxies.iter().map(|p| p.parse().unwrap()).collect();
+    let limit = state.sign_in_limit.clone();
+    pop.app = router(state);
+    (pop, limit)
+}
+
+struct Tried {
+    code: StatusCode,
+    body: Value,
+    cookie: bool,
+    retry_after: Option<i64>,
+}
+
+impl Pop {
+    /// `POST /api/session` from `peer`, forwarded for `xff` if given.
+    async fn try_sign_in(
+        &self,
+        peer: [u8; 4],
+        xff: Option<&str>,
+        username: &str,
+        password: &str,
+    ) -> Tried {
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/session")
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(x) = xff {
+            req = req.header("x-forwarded-for", x);
+        }
+        let mut req = req
+            .body(Body::from(
+                json!({"username": username, "password": password}).to_string(),
+            ))
+            .unwrap();
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                peer, 4000,
+            ))));
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let code = res.status();
+        let cookie = res.headers().get(header::SET_COOKIE).is_some();
+        let retry_after = res
+            .headers()
+            .get(header::RETRY_AFTER)
+            .map(|v| v.to_str().unwrap().parse().unwrap());
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        Tried {
+            code,
+            body,
+            cookie,
+            retry_after,
+        }
+    }
+
+    async fn failures_recorded(&self) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM audit WHERE kind = 'sign_in_failed'")
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
+    }
+}
+
+/// An account's failures, from anywhere, hold it: even the right password is
+/// refused, before it is checked (no failure recorded for the refusal), and
+/// an unknown username is held in exactly the same words, so the refusal
+/// says nothing about which accounts exist. Another account is not held.
+#[tokio::test]
+async fn failed_sign_ins_hold_the_username_whether_or_not_it_is_an_account() {
+    let (pop, _) = limited(3, 100, &[]).await;
+    let mut held = Vec::new();
+    for (n, who) in ["grace", "nobody"].into_iter().enumerate() {
+        for i in 0..3u8 {
+            let r = pop
+                .try_sign_in([203, 0, 113, i + 10 * n as u8], None, who, "not it")
+                .await;
+            assert_eq!(
+                r.code,
+                StatusCode::UNAUTHORIZED,
+                "{who} try {i}: {}",
+                r.body
+            );
+        }
+        let before = pop.failures_recorded().await;
+        let pw = if who == "grace" { MEMBER_PW } else { "not it" };
+        let r = pop.try_sign_in([198, 51, 100, 1], None, who, pw).await;
+        assert_eq!(r.code, StatusCode::TOO_MANY_REQUESTS, "{who}: {}", r.body);
+        assert!(!r.cookie, "{who} was signed in while held");
+        let wait = r.retry_after.expect("a Retry-After");
+        assert!((1..=900).contains(&wait), "{wait}");
+        assert_eq!(
+            pop.failures_recorded().await,
+            before,
+            "{who}: checked while held"
+        );
+        held.push(r.body);
+    }
+    assert_eq!(
+        held[0], held[1],
+        "a known and an unknown username told apart"
+    );
+    assert_eq!(
+        held[0]["error"], "too many failed sign-ins; try again in 15 minutes",
+        "{}",
+        held[0]
+    );
+    let r = pop
+        .try_sign_in([198, 51, 100, 1], None, "ada", ADMIN_PW)
+        .await;
+    assert_eq!(r.code, StatusCode::OK, "{}", r.body);
+}
+
+/// A client's failures hold it, whatever usernames it tries. Behind a
+/// trusted proxy the client is the one the proxy names, so two clients of
+/// one proxy are apart; from a peer that is not trusted, the forwarding
+/// header is not believed, so changing it does not get round the limit.
+#[tokio::test]
+async fn failed_sign_ins_hold_the_client_address_as_a_trusted_proxy_names_it() {
+    let (pop, _) = limited(100, 3, &["127.0.0.1/32"]).await;
+    let proxy = [127, 0, 0, 1];
+    for who in ["a", "b", "c"] {
+        let r = pop.try_sign_in(proxy, Some("203.0.113.5"), who, "x").await;
+        assert_eq!(r.code, StatusCode::UNAUTHORIZED, "{}", r.body);
+    }
+    let r = pop
+        .try_sign_in(proxy, Some("203.0.113.5"), "grace", MEMBER_PW)
+        .await;
+    assert_eq!(r.code, StatusCode::TOO_MANY_REQUESTS, "{}", r.body);
+    let r = pop
+        .try_sign_in(proxy, Some("203.0.113.6"), "grace", MEMBER_PW)
+        .await;
+    assert_eq!(r.code, StatusCode::OK, "another client held: {}", r.body);
+
+    let stranger = [198, 51, 100, 9];
+    for (i, who) in ["a", "b", "c"].into_iter().enumerate() {
+        let xff = format!("192.0.2.{i}");
+        let r = pop.try_sign_in(stranger, Some(&xff), who, "x").await;
+        assert_eq!(r.code, StatusCode::UNAUTHORIZED, "{}", r.body);
+    }
+    let r = pop
+        .try_sign_in(stranger, Some("192.0.2.99"), "grace", MEMBER_PW)
+        .await;
+    assert_eq!(
+        r.code,
+        StatusCode::TOO_MANY_REQUESTS,
+        "a header got round it: {}",
+        r.body
+    );
+}
+
+/// Failures a window old no longer count: the hold ends by itself.
+#[tokio::test]
+async fn a_held_sign_in_is_free_once_its_failures_are_a_window_old() {
+    let (pop, limit) = limited(3, 100, &[]).await;
+    let peer = Some(std::net::IpAddr::from([203, 0, 113, 1]));
+    let now = users::now();
+    for _ in 0..3 {
+        limit.failed("grace", peer, now - 900);
+    }
+    let r = pop
+        .try_sign_in([203, 0, 113, 1], None, "grace", MEMBER_PW)
+        .await;
+    assert_eq!(r.code, StatusCode::OK, "{}", r.body);
+    for _ in 0..3 {
+        limit.failed("grace", peer, now - 890);
+    }
+    let r = pop
+        .try_sign_in([203, 0, 113, 1], None, "grace", MEMBER_PW)
+        .await;
+    assert_eq!(r.code, StatusCode::TOO_MANY_REQUESTS, "{}", r.body);
+}

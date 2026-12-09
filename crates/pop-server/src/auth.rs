@@ -82,10 +82,33 @@ pub async fn sign_in(
         Ok(b) => b,
         Err(r) => return r.into_response(),
     };
+    let peer = connect.map(|Extension(c)| c.0.ip());
+    // Who is trying, for the limit (#135): the client a trusted proxy names,
+    // else the peer itself, whose address nobody can forge by a header.
+    let client = crate::access::client_address(&state.access, peer, &headers).or(peer);
+    let now = users::now();
+    // Refused before any hashing, and the same whether or not the account
+    // exists: the limit counts usernames as typed.
+    if let Some(wait) = state.sign_in_limit.held(&b.username, client, now) {
+        let minutes = (wait + 59) / 60;
+        let mut res = error(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!(
+                "too many failed sign-ins; try again in {minutes} minute{}",
+                if minutes == 1 { "" } else { "s" }
+            ),
+        );
+        res.headers_mut().insert(
+            header::RETRY_AFTER,
+            HeaderValue::from_str(&wait.to_string()).expect("digits are a valid header"),
+        );
+        return res;
+    }
     let user = match users::authenticate(&state.db, &b.username, &b.password).await {
         Ok(Some(u)) => u,
         // The same answer whichever was wrong.
         Ok(None) => {
+            state.sign_in_limit.failed(&b.username, client, now);
             if let Err(e) = users::sign_in_failed(&state.db, &b.username).await {
                 return e.into_response();
             }
@@ -93,7 +116,6 @@ pub async fn sign_in(
         }
         Err(e) => return e.into_response(),
     };
-    let peer = connect.map(|Extension(c)| c.0.ip());
     match begin(&state, peer, &headers, &user, None).await {
         Ok(token) => {
             let mut res = Json(user).into_response();

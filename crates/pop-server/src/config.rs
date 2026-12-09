@@ -200,13 +200,33 @@ impl fmt::Debug for CardSignIn {
     }
 }
 
-/// Signing in through OpenID Connect providers (#14), CS:S first (#16),
-/// beside POP's own passwords and cards. None configured: none offered.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+/// Signing in: how many failed password sign-ins are allowed (#135), and
+/// the OpenID Connect providers (#14), CS:S first (#16), beside POP's own
+/// passwords and cards. No providers configured: none offered.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct SignIn {
+    /// Failed sign-ins as one username, from anywhere, within the window,
+    /// after which signing in as it is refused until the oldest ages out.
+    pub failures_per_account: u32,
+    /// The same for one client address (an IPv6 client's /64), whatever
+    /// usernames it tries.
+    pub failures_per_address: u32,
+    /// The window failures are counted in, in seconds. 60 to 86400.
+    pub failure_window_secs: u32,
     /// Each a `[[sign_in.providers]]` table.
     pub providers: Vec<Provider>,
+}
+
+impl Default for SignIn {
+    fn default() -> Self {
+        Self {
+            failures_per_account: 10,
+            failures_per_address: 50,
+            failure_window_secs: 900,
+            providers: Vec::new(),
+        }
+    }
 }
 
 /// One OpenID Connect provider members may sign in with.
@@ -1213,6 +1233,22 @@ impl Config {
 
     /// Checks no type can express.
     fn validate(&self) -> Result<(), ConfigError> {
+        let s = &self.sign_in;
+        if s.failures_per_account == 0 {
+            return Err(err("sign_in.failures_per_account", "must be at least 1"));
+        }
+        if s.failures_per_address == 0 {
+            return Err(err("sign_in.failures_per_address", "must be at least 1"));
+        }
+        if !(60..=86400).contains(&s.failure_window_secs) {
+            return Err(err(
+                "sign_in.failure_window_secs",
+                format!(
+                    "{}: failures are counted over 60 to 86400 seconds",
+                    s.failure_window_secs
+                ),
+            ));
+        }
         if !(60..=3600).contains(&self.kiosk.turn_hold_secs) {
             return Err(err(
                 "kiosk.turn_hold_secs",
@@ -1542,6 +1578,49 @@ mod tests {
         let mut p = c.sign_in.providers[0].clone();
         p.client_secret = "s3cret".into();
         assert!(!format!("{p:?}").contains("s3cret"));
+    }
+
+    #[test]
+    fn failed_sign_ins_are_limited_by_default_and_the_limits_are_checked() {
+        let d = Config::default().sign_in;
+        assert_eq!(
+            (
+                d.failures_per_account,
+                d.failures_per_address,
+                d.failure_window_secs
+            ),
+            (10, 50, 900)
+        );
+        let c = Config::parse(
+            "[sign_in]\nfailures_per_account = 3\nfailures_per_address = 7\nfailure_window_secs = 60\n",
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                c.sign_in.failures_per_account,
+                c.sign_in.failures_per_address,
+                c.sign_in.failure_window_secs
+            ),
+            (3, 7, 60)
+        );
+        for (text, key) in [
+            ("failures_per_account = 0", "sign_in.failures_per_account"),
+            ("failures_per_address = 0", "sign_in.failures_per_address"),
+            ("failure_window_secs = 59", "sign_in.failure_window_secs"),
+            ("failure_window_secs = 86401", "sign_in.failure_window_secs"),
+        ] {
+            assert_eq!(
+                parse_err(&format!("[sign_in]\n{text}\n")).key,
+                key,
+                "{text}"
+            );
+        }
+        for text in ["failure_window_secs = 60", "failure_window_secs = 86400"] {
+            assert!(
+                Config::parse(&format!("[sign_in]\n{text}\n")).is_ok(),
+                "{text}"
+            );
+        }
     }
 
     fn parse_err(text: &str) -> ConfigError {

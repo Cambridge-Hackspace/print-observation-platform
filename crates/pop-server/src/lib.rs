@@ -38,6 +38,7 @@ pub mod secrets;
 pub mod send;
 pub mod settings;
 pub mod sign_in;
+pub mod sign_in_limit;
 pub mod slicer_upload;
 pub mod tell;
 pub mod throne;
@@ -148,6 +149,8 @@ pub struct AppState {
     pub sent: Arc<tokio::sync::Notify>,
     /// Who waits for which printer (#46).
     pub lines: line::Lines,
+    /// Failed password sign-ins, recently, and how many are allowed (#135).
+    pub sign_in_limit: sign_in_limit::SignInLimit,
 }
 
 impl AppState {
@@ -157,6 +160,7 @@ impl AppState {
             senders: run::Senders::default(),
             sent: Arc::new(tokio::sync::Notify::new()),
             lines: line::Lines::new(db.clone()),
+            sign_in_limit: sign_in_limit::SignInLimit::default(),
             checks: Arc::new(vec![Arc::new(Database(db.clone()))]),
             db,
             events: Events::new(),
@@ -232,6 +236,12 @@ impl AppState {
     pub fn with_email(mut self, m: messages::Mailer) -> Self {
         self.messages = Some("email".to_owned());
         self.email = Some(m);
+        self
+    }
+
+    /// Limit failed password sign-ins as `[sign_in]` says (#135).
+    pub fn with_sign_in_limit(mut self, c: &config::SignIn) -> Self {
+        self.sign_in_limit = sign_in_limit::SignInLimit::new(c);
         self
     }
 
