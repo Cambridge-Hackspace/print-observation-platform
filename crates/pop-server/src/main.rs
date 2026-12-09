@@ -347,6 +347,7 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .with_guides(config.guides.clone())
         .with_public(config.public.clone())
         .with_kiosk(config.kiosk.clone())
+        .with_sign_in_limit(&config.sign_in)
         .with_prints(config.prints.clone());
     // Where members chip in (#57).
     state = state.with_wishlist(&config.throne.wishlist_url);

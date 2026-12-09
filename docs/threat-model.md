@@ -148,6 +148,20 @@ factor for admins online is #175 (gap 18).
   `crates/pop-server/tests/users.rs::the_database_holds_neither_password_nor_session_token`.
 - **A wrong password and an unknown username get the same answer.**
   `crates/pop-server/tests/users.rs::a_wrong_password_and_an_unknown_user_get_the_same_answer`.
+- **Failed sign-ins are limited (#135)**, per username and per client
+  address, by `[sign_in] failures_per_account`, `failures_per_address` and
+  `failure_window_secs` (10 and 50 in 15 minutes by default). A held sign-in
+  is refused with 429 and `Retry-After` before its password is checked, so
+  it costs no hash and adds no audit row. The username is counted as typed,
+  account or not, so the refusal is the same for both. The client is the one
+  a trusted proxy names, else the peer, so a forwarding header from anyone
+  else does not get round it; an IPv6 client counts by its /64. The counts are
+  kept in memory, so a restart forgets them. Card taps and providers'
+  sign-ins check no password of POP's and are not limited.
+  `crates/pop-server/tests/users.rs::failed_sign_ins_hold_the_username_whether_or_not_it_is_an_account`,
+  `crates/pop-server/tests/users.rs::failed_sign_ins_hold_the_client_address_as_a_trusted_proxy_names_it`,
+  `crates/pop-server/tests/users.rs::a_held_sign_in_is_free_once_its_failures_are_a_window_old`,
+  `crates/pop-server/src/sign_in_limit.rs::tests::an_account_is_held_at_its_limit_and_free_once_the_oldest_ages_out`.
 - **The session cookie** is `HttpOnly` and `SameSite=Lax`.
   `crates/pop-server/tests/users.rs::signing_in_starts_a_session_that_says_who_you_are`.
 - **Sessions end:**
@@ -603,8 +617,9 @@ Each of these is true of POP today, or untested, and none is claimed above.
    names on it follow `[public] owner_names`; see "What anyone can reach".
 
 **Signing in.**
-5. **There is no rate limit or lockout on signing in.** Every failed try
-   costs an Argon2 hash and adds an audit row. Tracked in #135.
+5. **Closed (#135).** Failed sign-ins are limited per username and per
+   client address; see "Signing in".
+   `crates/pop-server/tests/users.rs::failed_sign_ins_hold_the_username_whether_or_not_it_is_an_account`.
 6. **The session cookie is not `Secure` (#93), and lasts 30 days.** Expired
    sessions are never deleted. (A sign-in at an enrolled kiosk now ends left
    alone, #12; one on a kiosk that is not enrolled is an ordinary session.)

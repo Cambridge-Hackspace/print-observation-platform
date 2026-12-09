@@ -166,6 +166,19 @@ roles = ["admin"]
 # Reports one person may file in an hour.
 per_hour = 10
 
+[sign_in]
+# Failed sign-ins with a password (#135). Once a username has had
+# failures_per_account failures within failure_window_secs, from anywhere,
+# signing in as it is refused until the oldest of them is that old; the same
+# for one client address (an IPv6 client's /64) and failures_per_address,
+# whatever usernames it tries. A username is counted whether or not it is an
+# account. Behind a proxy, the client is the one a trusted_proxies proxy
+# names. Card taps and providers are not limited. Kept in memory: a restart
+# forgets them.
+failures_per_account = 10
+failures_per_address = 50
+failure_window_secs = 900   # 60 to 86400
+
 # Signing in through OpenID Connect providers (#14), CS:S first (#16):
 # docs/integrations/sign-in.md. None by default; each is a table like this:
 #
